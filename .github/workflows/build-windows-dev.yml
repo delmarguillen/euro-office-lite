@@ -158,9 +158,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          EXE=$(find "src-tauri/target/$TARGET/release/bundle/nsis" -maxdepth 1 -name '*.exe' -print -quit)
-          node scripts/check-budget.mjs size "installer-$TARGET" "$EXE"
+        run: node scripts/check-budget.mjs size "installer-$TARGET" "src-tauri/target/$TARGET/release/bundle/nsis" exe
 
       - name: Upload logs on failure
         if: failure()

@@ -1,6 +1,7 @@
 // Checks scripts/check-budget.mjs: a measure within, over and without a
-// budget, the median open of harness logs, and that ci/budgets.json holds
-// only positive numbers.
+// budget, the installer of this version picked from a bundle folder, the
+// median open of harness logs, and that ci/budgets.json holds only positive
+// numbers.
 //
 // Run: node scripts/test-check-budget.mjs
 import { execFile } from 'node:child_process';
@@ -9,7 +10,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { BUDGETS_FILE, budgetFor, check, completeOpenTotals, describe, verdict } from './check-budget.mjs';
+import {
+  BUDGETS_FILE, budgetFor, check, completeOpenTotals, currentInstaller, describe, installerPrefix, verdict,
+} from './check-budget.mjs';
 
 const results = [];
 function expect(label, ok, detail = '') {
@@ -60,14 +63,48 @@ const totals = completeOpenTotals([
 ]);
 expect('only complete opens are counted', totals.join() === '3000,3400', totals.join());
 
+const PREFIX = 'Euro-Office-Lite_0.18.6-alpha_';
+// Older than any version tauri.conf.json will have, as the folder tests need.
+const OLD_DEB = 'Euro-Office-Lite_0.0.1-alpha_amd64.deb';
+const NEW_DEB = 'Euro-Office-Lite_0.18.6-alpha_amd64.deb';
+const NEW_EXE = 'Euro-Office-Lite_0.18.6-alpha_x64-setup.exe';
+
+// The error currentInstaller gives for these names, or null when it picks one.
+function pickError(names) {
+  try {
+    currentInstaller(names, PREFIX, 'deb');
+    return null;
+  } catch (error) {
+    return error.message;
+  }
+}
+
+expect('the installer of the version is picked beside an older one', currentInstaller([OLD_DEB, NEW_DEB], PREFIX, 'deb') === NEW_DEB);
+expect('... and so is the setup.exe of Windows', currentInstaller([NEW_EXE], PREFIX, 'exe') === NEW_EXE);
+const onlyOld = pickError([OLD_DEB]);
+expect('only the installer of an earlier version is an error', onlyOld !== null && onlyOld.includes(OLD_DEB), onlyOld);
+expect('an empty folder is an error', pickError([]) !== null);
+expect('two installers of the version are an error', pickError([NEW_DEB, 'Euro-Office-Lite_0.18.6-alpha_arm64.deb']) !== null);
+expect('a longer version that starts the same does not count', pickError(['Euro-Office-Lite_0.18.6-alpha.1_amd64.deb']) !== null);
+expect('another extension does not count', pickError([`${NEW_DEB}.sha256`]) !== null);
+
+const prefix = await installerPrefix();
+expect('the prefix is the product and version of src-tauri/tauri.conf.json', /^[^_]+_\d+\.\d+\.\d+[^_]*_$/.test(prefix), prefix);
+
 const work = await mkdtemp(path.join(os.tmpdir(), 'check-budget-'));
 try {
-  const installer = path.join(work, 'app.deb');
-  await writeFile(installer, Buffer.alloc(1001));
-  const tooBig = await check('size', 'deb', installer, BUDGETS);
+  const bundle = path.join(work, 'deb');
+  await mkdir(bundle);
+  await writeFile(path.join(bundle, `${prefix}amd64.deb`), Buffer.alloc(1001));
+  await writeFile(path.join(bundle, OLD_DEB), Buffer.alloc(10));
+  const tooBig = await check('size', 'deb', bundle, BUDGETS, 'deb');
   expect('an installer over its budget is reported as over', tooBig.over, tooBig.line);
-  const noBudget = await check('size', 'dmg', installer, BUDGETS);
+  expect('... measured on the installer of this version', tooBig.line.startsWith('size deb: 1001 bytes'), tooBig.line);
+  const noBudget = await check('size', 'dmg', bundle, BUDGETS, 'deb');
   expect('an installer without a budget passes', !noBudget.over, noBudget.line);
+  const stale = path.join(work, 'stale');
+  await mkdir(stale);
+  await writeFile(path.join(stale, OLD_DEB), Buffer.alloc(10));
 
   for (const [name, total] of [['one', 2900], ['two', 3050], ['three', 2950]]) {
     await mkdir(path.join(work, 'harness', name), { recursive: true });
@@ -81,10 +118,14 @@ try {
   const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-budget.mjs');
   const run = (args) => promisify(execFile)(process.execPath, [script, ...args])
     .then(({ stdout }) => ({ code: 0, stdout }), (error) => ({ code: error.code, stdout: error.stdout }));
-  const passing = await run(['size', 'not-a-key-of-the-file', installer]);
+  const passing = await run(['size', 'not-a-key-of-the-file', bundle, 'deb']);
   expect('the command passes a key without a budget', passing.code === 0 && passing.stdout.includes('no budget'), passing.stdout.trim());
-  const missing = await run(['size', 'deb', path.join(work, 'missing.deb')]);
-  expect('the command exits 2 when the file is missing', missing.code === 2, String(missing.code));
+  const onlyStale = await run(['size', 'not-a-key-of-the-file', stale, 'deb']);
+  expect('the command exits 2 when only an earlier version is there', onlyStale.code === 2, String(onlyStale.code));
+  const missing = await run(['size', 'deb', path.join(work, 'missing'), 'deb']);
+  expect('the command exits 2 when the folder is missing', missing.code === 2, String(missing.code));
+  const noExtension = await run(['size', 'deb', bundle]);
+  expect('the command exits 2 without the extension', noExtension.code === 2, String(noExtension.code));
   const usage = await run(['size']);
   expect('the command exits 2 without its arguments', usage.code === 2, String(usage.code));
 } finally {

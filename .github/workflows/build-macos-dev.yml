@@ -467,9 +467,7 @@ jobs:
       - name: Check the .dmg size budget
         env:
           TARGET: ${{ matrix.target }}
-        run: |
-          DMG=$(find "src-tauri/target/$TARGET/release/bundle/dmg" -maxdepth 1 -name '*.dmg' -print -quit)
-          node scripts/check-budget.mjs size "dmg-$TARGET" "$DMG"
+        run: node scripts/check-budget.mjs size "dmg-$TARGET" "src-tauri/target/$TARGET/release/bundle/dmg" dmg
 
       - name: Upload build logs on failure
         if: failure()

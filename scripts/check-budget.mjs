@@ -1,9 +1,11 @@
 // Fails a CI job when a measure is over the budget ci/budgets.json gives it.
 //
-//   node scripts/check-budget.mjs size <key> <installer file>
+//   node scripts/check-budget.mjs size <key> <bundle folder> <extension>
 //   node scripts/check-budget.mjs open <key> <harness output folder>
 //
-// size  the bytes of the installer, against size_bytes.<key>.
+// size  the bytes of the installer of the version in src-tauri/tauri.conf.json,
+//       the one file of <folder> named <productName>_<version>_*.<extension>,
+//       against size_bytes.<key>. No such file, or more than one, is an error.
 // open  the median time of the complete opens in <folder>/*/app.log, in
 //       milliseconds from the request to document_ready as
 //       scripts/measure-open.mjs counts it, against open_ms.<key>.
@@ -21,17 +23,39 @@ import { measureOpen, median, parseLog } from './measure-open.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 export const BUDGETS_FILE = path.join(scriptDir, '..', 'ci', 'budgets.json');
+export const TAURI_CONF = path.join(scriptDir, '..', 'src-tauri', 'tauri.conf.json');
 
 // kind: the name on the command line, the section of the budgets file and
-// the unit of its numbers.
+// the unit of its numbers. size also takes the installer's extension.
 const KINDS = {
-  size: { section: 'size_bytes', unit: 'bytes', measure: installerBytes },
-  open: { section: 'open_ms', unit: 'ms', measure: medianOpenMs },
+  size: { section: 'size_bytes', unit: 'bytes', measure: installerBytes, needsExtension: true },
+  open: { section: 'open_ms', unit: 'ms', measure: medianOpenMs, needsExtension: false },
 };
 
-async function installerBytes(file) {
+// The start of every installer name of this version: Tauri names them
+// <productName>_<version>_<arch>, and the macOS workflows name the .dmg alike.
+export async function installerPrefix() {
+  const conf = JSON.parse(await readFile(TAURI_CONF, 'utf8'));
+  return `${conf.productName}_${conf.version}_`;
+}
+
+// The one installer of this version among the names of a bundle folder. The
+// cache restores the folder from earlier builds, so it can also hold the
+// installer of an earlier version, which must never be the one measured.
+export function currentInstaller(names, prefix, extension) {
+  const isCurrent = (name) => name.startsWith(prefix) && name.endsWith(`.${extension}`);
+  const matches = names.filter(isCurrent);
+  if (matches.length === 1) return matches[0];
+  const found = names.length ? names.join(', ') : 'nothing';
+  throw new Error(`expected one ${prefix}*.${extension}, found ${matches.length} (the folder has ${found})`);
+}
+
+async function installerBytes(folder, extension) {
+  const names = await readdir(folder);
+  const file = path.join(folder, currentInstaller(names, await installerPrefix(), extension));
   const info = await stat(file);
   if (!info.isFile()) throw new Error(`${file} is not a file`);
+  console.log(`measuring ${file}`);
   return info.size;
 }
 
@@ -88,23 +112,25 @@ export function describe(kind, key, measured, budget) {
 }
 
 // The line to print for one measure, and whether it is over its budget.
-export async function check(kind, key, target, budgets) {
+export async function check(kind, key, target, budgets, extension) {
   const budget = budgetFor(budgets, KINDS[kind].section, key);
-  const measured = await KINDS[kind].measure(target);
+  const measured = await KINDS[kind].measure(target, extension);
   const line = describe(kind, key, measured, budget);
   return { line, over: verdict(measured, budget) === 'over' };
 }
 
 async function main(args) {
-  const [kind, key, target] = args;
-  if (!KINDS[kind] || !key || !target) {
-    console.error('usage: node scripts/check-budget.mjs size|open <key> <file or folder>');
+  const [kind, key, target, extension] = args;
+  const complete = KINDS[kind] && key && target && (extension || !KINDS[kind].needsExtension);
+  if (!complete) {
+    console.error('usage: node scripts/check-budget.mjs size <key> <bundle folder> <extension>');
+    console.error('       node scripts/check-budget.mjs open <key> <harness output folder>');
     return 2;
   }
   let result;
   try {
     const budgets = JSON.parse(await readFile(BUDGETS_FILE, 'utf8'));
-    result = await check(kind, key, target, budgets);
+    result = await check(kind, key, target, budgets, extension);
   } catch (error) {
     console.error(`check-budget: ${error.message}`);
     return 2;
