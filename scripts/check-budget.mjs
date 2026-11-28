@@ -14,6 +14,10 @@
 // measured, printed and passes. To move a budget, change its number in
 // ci/budgets.json in a commit.
 //
+// A .dmg is not the same size in every build of one tree: two macOS Dev
+// Builds of the same app gave 140201578 and 141302652 bytes for aarch64 (0.8%).
+// Its budgets are 3% over the largest size seen, not 1% like the others.
+//
 // Exit status: 0 within the budget or no budget for the key, 1 over the
 // budget, 2 the measure could not be taken.
 import { readdir, readFile, stat } from 'node:fs/promises';
