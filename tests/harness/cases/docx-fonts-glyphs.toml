@@ -2,14 +2,17 @@
 # for a character the font of the text does not have. The families of the
 # package must be listed on every system. The families of the system change
 # from one machine to another, so the case names none of them: it asks that
-# the letter A, the white smiling face and the arrow, which Liberation Sans
-# has, get a font ("drawn=no" is an empty box on screen).
+# the editor gives a family to the letter A, the white smiling face and the
+# arrow, which Liberation Sans has ("drawn=yes" means only that: the font
+# picker named a family; the font is not loaded and no glyph is looked at).
 # The app brings a font for the check mark (U+2713) and for an emoji
-# (U+1F44D): the family EOLite Emoji is listed and both are drawn even
+# (U+1F44D): the family EOLite Emoji is listed and both get a family even
 # where the system has no font for them. A build without it does not
-# list the family and draws them only where the system has a font,
+# list the family and gives them one only where the system has a font,
 # which is what control_expect holds.
-description = "DOCX: the editor lists the fonts of the package and draws A, U+263A, U+2192, U+2713 and U+1F44D; EOLite Emoji is listed"
+# What is really drawn is checked by docx-symbols-export-pdf (glyph 0 and
+# the text of the PDF).
+description = "DOCX: the editor lists the fonts of the package and gives a family to A, U+263A, U+2192, U+2713 and U+1F44D; EOLite Emoji is listed"
 generate = "mkdocx.py 1"
 input = "paragraph.docx"
 platforms = "linux"

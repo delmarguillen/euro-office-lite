@@ -1,6 +1,8 @@
 // fonts.js [U+XXXX | family:NAME]...: the families the editor has, the one it
 // takes for each code point the font of the text may lack, and whether each
 // family asked for is listed (a + in NAME stands for a space).
+// drawn.U+XXXX=yes only says that the font picker gave the code point a
+// family; it does not load the font nor look at its glyphs or the screen.
 function (words, editor, win, need) {
   var infos = need(win, "AscFonts.g_font_infos");
   var picker = need(win, "AscFonts.FontPickerByCharacter");

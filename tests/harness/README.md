@@ -412,7 +412,7 @@ sheet-cells.js B1          B1.text=0.25
 fonts.js U+263A family:X   fonts=44
                            font=Liberation Sans             one line per family
                            pick.U+263A=DejaVu Sans          or none
-                           drawn.U+263A=yes                 no: a box on screen
+                           drawn.U+263A=yes                 no: the picker named no family
                            family.X=listed                  or missing; a + in the name is a space
 word-text.js               pages=3
                            text=1 Preface heading           one line per paragraph; a tab reads " | "
@@ -430,7 +430,7 @@ start-screen.js            start=shown                      or hidden behind an 
 | probe | answers |
 |---|---|
 | `sheet-cells.js REF...` | for each cell: text, cell style, font, number format, fill, the border of each side with style and colour; for its column: width in px and mm |
-| `fonts.js U+XXXX... family:NAME...` | the font families the editor has, the family it takes for each code point (`none`, `drawn=no`: a box on screen) and whether each family asked for is listed |
+| `fonts.js U+XXXX... family:NAME...` | the font families the editor has, the family it takes for each code point (`none`, `drawn=no`: the picker named no family) and whether each family asked for is listed |
 | `word-text.js` | pages of the document and its text, with the numbers of numbered paragraphs and the results of the fields |
 | `start-screen.js` | whether the start screen is shown and takes clicks, whether something is opening, whether the page holds an editor, and the documents offered for recovery |
 | `word-update-fields.js` | for `do`: updates every field of the document |
