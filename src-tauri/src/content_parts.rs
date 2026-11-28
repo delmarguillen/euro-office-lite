@@ -62,7 +62,7 @@ fn ooxml_parts_are_whole<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> bo
     if !part_is_whole(archive, main) {
         return false;
     }
-    let Some(main_name) = archive.name_for_index(main).map(String::from) else {
+    let Some(main_name) = archive.name_for_index(main).map(with_forward_slashes) else {
         return false;
     };
     let folder = folder_of(&main_name);
@@ -91,9 +91,9 @@ fn odf_content_is_whole<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> boo
     part_is_whole(archive, content)
 }
 
-// The entries of a package by name, whatever the case of its letters: x2t
-// extracts a package into a folder, and on Windows and macOS a name finds
-// the file that differs from it only in case.
+// The entries of a package by name. x2t extracts a package into a folder,
+// where on Windows and macOS a name finds the file that differs from it only
+// in case, and on Windows "\" separates folders as "/" does.
 struct Entries {
     by_folded_name: HashMap<String, usize>,
 }
@@ -105,13 +105,13 @@ impl Entries {
             let Some(name) = archive.name_for_index(index) else {
                 continue;
             };
-            by_folded_name.entry(name.to_lowercase()).or_insert(index);
+            by_folded_name.entry(folded(name)).or_insert(index);
         }
         Entries { by_folded_name }
     }
 
     fn named(&self, name: &str) -> Option<usize> {
-        self.by_folded_name.get(&name.to_lowercase()).copied()
+        self.by_folded_name.get(&folded(name)).copied()
     }
 
     // The entry x2t reads for an internal target: it looks from the folder
@@ -123,6 +123,14 @@ impl Entries {
             .filter_map(|base| package_relationships::resolved_target(base, target))
             .find_map(|name| self.named(&name))
     }
+}
+
+fn folded(name: &str) -> String {
+    with_forward_slashes(name).to_lowercase()
+}
+
+fn with_forward_slashes(name: &str) -> String {
+    name.replace('\\', "/")
 }
 
 // "word" for word/document.xml, the package root for a part outside any
@@ -418,6 +426,24 @@ mod tests {
         let mut parts = docx(document(3));
         parts[1].1 = xml(strict);
         assert!(whole(parts), "strict");
+    }
+
+    #[test]
+    fn entries_named_with_backslashes_are_found() {
+        let sheet_rels = rels(&[("worksheet", "worksheets/sheet1.xml")]);
+        let workbook = |sheet: Vec<u8>| -> Parts {
+            vec![
+                ("[Content_Types].xml", content_types(XLSX_MAIN)),
+                ("_rels\\.rels", rels(&[("officeDocument", "xl/workbook.xml")])),
+                ("xl\\workbook.xml", xml("<workbook/>")),
+                ("xl\\_rels\\workbook.xml.rels", sheet_rels.clone()),
+                ("xl\\worksheets\\sheet1.xml", sheet),
+            ]
+        };
+        let names = zip::ZipArchive::new(Cursor::new(package(&workbook(whole_sheet())))).unwrap();
+        assert!(names.file_names().any(|name| name == "xl\\worksheets\\sheet1.xml"));
+        assert!(whole(workbook(whole_sheet())));
+        assert!(!whole(workbook(cut(whole_sheet()))));
     }
 
     #[test]
