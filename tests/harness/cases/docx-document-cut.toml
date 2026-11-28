@@ -1,0 +1,14 @@
+# A DOCX in a whole ZIP whose word/document.xml ends inside paragraph 1. The
+# converter reads what comes before the cut and reports no error: a build
+# without the check opens paragraph 0 alone, and a save writes that over the file.
+description = "DOCX with word/document.xml cut short: refused with the open error dialog, file unchanged"
+generate = "mkdocx.py 3 cut"
+input = "document-cut.docx"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = " Harness98"
+check = "zip-match"
+match_1 = 'word/document.xml Paragraph 2: the quick brown fox'
+expect = "rejected-with-dialog"
+control_expect = "saved-missing-content"
+screenshot = "on-failure"

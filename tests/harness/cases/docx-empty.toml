@@ -1,0 +1,12 @@
+# A DOCX with a whole word/document.xml and no paragraph in it: an empty
+# document, not a damaged one. It opens, and a save writes the typed word.
+description = "DOCX with no text: open, type, Ctrl+S; the saved XML has the new text"
+generate = "mkdocx.py 0"
+input = "empty.docx"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = "Harness98"
+check = "zip-match"
+match_1 = 'word/document.xml Harness98'
+expect = "saved-as-expected"
+screenshot = "on-failure"

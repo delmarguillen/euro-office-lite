@@ -368,7 +368,11 @@ refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
 | `csv-emoji-crlf` | the same CSV with CRLF | saved with the `Z`, CRLF kept |
 | `csv-emoji-utf16le-bom` | the same CSV in UTF-16 LE with a BOM | saved with the `Z`, encoding and BOM kept |
 | `csv-html-emoji` | `html-emoji.csv`: first cell `<html>`, and an emoji | opens as a sheet; saved with the `Z`, byte for byte |
+| `docx-document-cut` | DOCX whose `word/document.xml` ends inside its second paragraph, in a whole ZIP | refused with the open error dialog, file unchanged |
+| `docx-document-missing` | DOCX without the `word/document.xml` its `_rels/.rels` names | refused with the open error dialog, file unchanged |
+| `docx-document-text` | DOCX whose `word/document.xml` is plain text | refused with the open error dialog, file unchanged |
 | `docx-edit-save` | DOCX with three paragraphs | the saved XML has the typed word and the paragraphs |
+| `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
