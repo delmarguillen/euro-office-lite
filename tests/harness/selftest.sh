@@ -131,6 +131,13 @@ test_syntax() {
   python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/evaluate.py"
 }
 
+# The real ci/eo-inspect.py keeps a frame that comes with the handshake.
+test_inspector_reads_frames() {
+  python3 -I "$HARNESS/test_eo_inspect.py" "$HARNESS/../../ci/eo-inspect.py" > "$T/inspector.txt" && return
+  cat "$T/inspector.txt"
+  return 1
+}
+
 # Every probe, inside the expression the harness evaluates, is JavaScript.
 test_probes_parse() {
   local probe
@@ -350,6 +357,7 @@ EOF
 make_fake_inspector
 
 check "every script parses" test_syntax
+check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
 check_with node "every probe is JavaScript inside its expression" test_probes_parse
 check "every case with a probe is for Linux alone and names probes that exist" test_probe_cases_are_for_linux
 check "a probe whose matches are all there: state-as-expected" test_state_as_expected

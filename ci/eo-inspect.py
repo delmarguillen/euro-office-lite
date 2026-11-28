@@ -67,9 +67,13 @@ class Inspector:
             if not chunk:
                 raise RuntimeError("the server closed during the handshake")
             buf += chunk
-        status = buf.split(b"\r\n")[0].decode(errors="replace")
+        headers, _, after_headers = buf.partition(b"\r\n\r\n")
+        status = headers.split(b"\r\n")[0].decode(errors="replace")
         if "101" not in status:
             raise RuntimeError("handshake rejected: %s" % status)
+        # The first frame (Target.targetCreated) can come in the same read as
+        # the headers: _read_exact hands these bytes out before reading more.
+        self.pending = after_headers
         self.sock.settimeout(timeout)
         self.next_id = 1
 
@@ -91,7 +95,8 @@ class Inspector:
         self.sock.sendall(bytes(header) + masked)
 
     def _read_exact(self, n):
-        buf = b""
+        buf = self.pending[:n]
+        self.pending = self.pending[n:]
         while len(buf) < n:
             chunk = self.sock.recv(n - len(buf))
             if not chunk:
