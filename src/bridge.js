@@ -1834,6 +1834,14 @@ function _eoBaseName(path) {
   return path.replace(/\\/g, '/').split('/').pop();
 }
 
+// The spreadsheets x2t converts with its ODF reader. sdkjs reads their
+// columns by the eoOdfSource mark of the editor
+// (patches/sdkjs/0008-ods-column-without-style-default-width.patch).
+function _eoIsOdfSheet(name) {
+  var ext = String(name || '').split('.').pop().toLowerCase();
+  return ['ods', 'ots', 'fods'].indexOf(ext) !== -1;
+}
+
 function _eoBytesToB64(data) {
   if (typeof data === 'string') return btoa(data);
   var bytes = new Uint8Array(data);
@@ -2859,6 +2867,8 @@ function _loadEditorBin(b64data, fileName, options) {
     if (opts.recovery) {
       _recoveryEnqueue(ref, opts.recovery);
     }
+
+    ref.editor.eoOdfSource = _eoIsOdfSheet(opts.name || _eoBaseName(fileName));
 
     // A PDF arrives as the file itself, not as an Editor.bin.
     var isPdf = window.AscDesktopEditor._currentDocType === 'pdf';
