@@ -11,6 +11,10 @@ const SECTIONS_MAX: usize = 4096;
 // The most arrays and dictionaries one inside another, the one being read
 // included: qpdf and poppler stop at 500 too, so no file they open is refused.
 const NESTING_MAX: usize = 500;
+// The most objects PDF 1.7 allows a file (Annex C). A file also holds fewer
+// objects than bytes: a cross-reference stream of a few kilobytes can list
+// millions more, each of which would take its place in memory.
+const OBJECTS_MAX: usize = 8_388_607;
 
 pub fn page_count(pdf: &[u8]) -> Result<usize, String> {
     let index = Index::read(pdf)?;
@@ -38,12 +42,15 @@ enum Place {
 // The cross-reference data of the file, newest section first, and its catalog.
 struct Index {
     places: HashMap<u32, Place>,
+    // The most objects this file may place.
+    objects_max: usize,
     root: Option<u32>,
 }
 
 impl Index {
     fn read(pdf: &[u8]) -> Result<Index, String> {
-        let mut index = Index { places: HashMap::new(), root: None };
+        let objects_max = pdf.len().min(OBJECTS_MAX);
+        let mut index = Index { places: HashMap::new(), objects_max, root: None };
         let mut pending = vec![last_section(pdf)?];
         let mut seen = HashSet::new();
         while let Some(offset) = pending.pop() {
@@ -90,7 +97,7 @@ impl Index {
                 let kind = skip_space(pdf, after_generation);
                 pos = kind + 1;
                 if pdf.get(kind) == Some(&b'n') {
-                    self.place((first + number_in_run) as u32, Place::At(offset as usize));
+                    self.place((first + number_in_run) as u32, Place::At(offset as usize))?;
                 }
             }
         }
@@ -127,7 +134,7 @@ impl Index {
                     2 => Place::InStream(big_endian(second) as u32),
                     _ => continue,
                 };
-                self.place((run[0] + number_in_run) as u32, place);
+                self.place((run[0] + number_in_run) as u32, place)?;
             }
         }
         Ok(dict)
@@ -135,8 +142,12 @@ impl Index {
 
     // Sections are read newest first: the first place found for an object is
     // the one in force.
-    fn place(&mut self, number: u32, place: Place) {
+    fn place(&mut self, number: u32, place: Place) -> Result<(), String> {
         self.places.entry(number).or_insert(place);
+        if self.places.len() > self.objects_max {
+            return Err("the cross-reference data lists more objects than a PDF can hold".to_string());
+        }
+        Ok(())
     }
 
     fn object(&self, pdf: &[u8], number: u32) -> Result<Dict, String> {
@@ -644,6 +655,43 @@ mod tests {
         assert!(page_count(&two_object_pdf("0", "3")).is_err());
         assert!(page_count(&two_object_pdf("0", "999999999999")).is_err());
         assert!(page_count(&two_object_pdf("0", "999999999999999999")).is_err());
+    }
+
+    // A cross-reference stream of one byte per row that lists `rows` objects,
+    // all at offset 0. A million rows deflate to about a kilobyte.
+    fn pdf_listing_objects(rows: usize) -> Vec<u8> {
+        use std::io::Write;
+        let mut deflated = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        deflated.write_all(&vec![0; rows]).unwrap();
+        let deflated = deflated.finish().unwrap();
+        let mut pdf = format!(
+            "%PDF-1.5\n1 0 obj\n<< /Type /XRef /Size {} /W [0 1 0] /Root 2 0 R /Filter /FlateDecode /Length {} >>\nstream\n",
+            rows,
+            deflated.len()
+        )
+        .into_bytes();
+        pdf.extend_from_slice(&deflated);
+        pdf.extend_from_slice(b"\nendstream\nendobj\nstartxref\n9\n");
+        pdf
+    }
+
+    #[test]
+    fn cross_reference_data_that_lists_more_objects_than_the_file_has_bytes_is_an_error() {
+        let pdf = pdf_listing_objects(1_000_000);
+        assert!(pdf.len() < 4096, "{} bytes", pdf.len());
+        let index = Index::read(&pdf);
+        assert_eq!(
+            index.err().as_deref(),
+            Some("the cross-reference data lists more objects than a PDF can hold")
+        );
+    }
+
+    #[test]
+    fn cross_reference_data_within_the_bytes_of_the_file_is_read() {
+        let pdf = pdf_listing_objects(100);
+        let index = Index::read(&pdf).unwrap();
+        assert_eq!(index.places.len(), 100);
+        assert_eq!(index.root, Some(2));
     }
 
     // `depth` arrays or dictionaries, one inside another, in the catalog:
