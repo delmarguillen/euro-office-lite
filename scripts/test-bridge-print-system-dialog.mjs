@@ -8,8 +8,9 @@ import { check, finish, loadBridge } from './bridge-test-harness.mjs';
 const results = [];
 
 // A bridge with a document open, whose backend answers the dialog command
-// with `dialogAnswer` (a string, or a function that throws).
-async function printingBridge(dialogAnswer) {
+// with `dialogAnswer` and the viewer command with `viewerAnswer` (a string, or
+// a function that throws).
+async function printingBridge(dialogAnswer, viewerAnswer = 'ok') {
   const calls = [];
   const record = (command, answer) => (args) => {
     calls.push(command);
@@ -21,7 +22,7 @@ async function printingBridge(dialogAnswer) {
       print_document: record('print_document', 'ok'),
       print_to_printer: record('print_to_printer', 'ok'),
       print_with_system_dialog: record('print_with_system_dialog', dialogAnswer),
-      open_pdf_viewer: record('open_pdf_viewer', 'ok'),
+      open_pdf_viewer: record('open_pdf_viewer', viewerAnswer),
     },
   });
   const errors = [];
@@ -41,8 +42,8 @@ function afterThePdf(calls) {
   return calls.slice(calls.indexOf('print_document') + 1).join(',');
 }
 
-async function printed(dialogAnswer, optionsJson) {
-  const run = await printingBridge(dialogAnswer);
+async function printed(dialogAnswer, optionsJson, viewerAnswer) {
+  const run = await printingBridge(dialogAnswer, viewerAnswer);
   await run.bridge.sandbox.AscDesktopEditor.Print(optionsJson);
   run.bridge.stopTimers();
   return run;
@@ -68,6 +69,12 @@ check(results, 'without a system dialog the PDF viewer opens',
 run = await printed(null);
 check(results, 'an answer that is not a word of the dialog opens the viewer',
   afterThePdf(run.calls) === 'print_with_system_dialog,open_pdf_viewer', afterThePdf(run.calls));
+
+// The viewer is the fallback: when it cannot be opened either, that shows.
+run = await printed('unavailable', undefined, () => { throw new Error('the desktop could not open the PDF'); });
+check(results, 'a viewer that cannot be opened shows the error',
+  run.errors.length === 1 && run.editorWindow.endSaveCalls.join() === '1',
+  run.errors.length + ' error(s), end save ' + run.editorWindow.endSaveCalls.join());
 
 run = await printed(() => { throw new Error('the desktop could not print the document'); });
 check(results, 'a failed print shows the error and opens no viewer',

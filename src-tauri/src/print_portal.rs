@@ -1,6 +1,7 @@
 // Printing through org.freedesktop.portal.Print: the desktop shows its own
 // print dialog and sends the PDF to the printer picked there. The app needs
 // no access to CUPS, so it works the same installed and inside a Flatpak.
+// Without that portal, org.freedesktop.portal.OpenURI opens the PDF viewer.
 use gtk::gio;
 use gtk::gio::prelude::*;
 use gtk::glib;
@@ -14,12 +15,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PRINT_INTERFACE: &str = "org.freedesktop.portal.Print";
+const OPEN_URI_INTERFACE: &str = "org.freedesktop.portal.OpenURI";
 const REQUEST_INTERFACE: &str = "org.freedesktop.portal.Request";
 
-// How the print dialog was closed.
+// How a dialog of the portal was closed.
 #[derive(Debug, PartialEq)]
-pub enum Dialog {
-    Accepted(PrintChoice),
+pub enum Dialog<Accepted> {
+    Accepted(Accepted),
     Cancelled,
 }
 
@@ -35,20 +37,20 @@ pub struct PrintChoice {
 
 #[derive(Debug, PartialEq)]
 pub enum Failure {
-    // The portal, or its Print interface, is not there: no dialog was shown
-    // and the caller can still open the PDF viewer.
+    // The portal, or this interface of it, is not there: nothing was shown.
     Unavailable(String),
-    // The dialog was accepted and the document could not be handed over.
+    // The portal was asked and could not do it.
     Failed(String),
 }
 
 // The code of a Response signal: 0 when the request was carried out. The
 // other codes are a cancel (1) and "ended some other way" (2).
 const CARRIED_OUT: u32 = 0;
+const CANCELLED: u32 = 1;
 
 // Shows the print dialog. `parent` names the window it opens over, empty for
 // none. Blocks until the dialog is closed: call it from a worker thread.
-pub fn show_print_dialog(title: &str, parent: &str) -> Result<Dialog, Failure> {
+pub fn show_print_dialog(title: &str, parent: &str) -> Result<Dialog<PrintChoice>, Failure> {
     let portal = Portal::connect()?;
     let arguments = |handle_token: &str| prepare_arguments(parent, title, handle_token);
     let (code, results) = portal
@@ -75,6 +77,33 @@ pub fn print(pdf: &Path, title: &str, parent: &str, choice: &PrintChoice) -> Res
     portal
         .call(PRINT_INTERFACE, "Print", Some(&descriptors), &arguments)
         .map_err(Failure::Failed)
+}
+
+// Opens `pdf` in the PDF viewer of the desktop and waits until the portal
+// says whether it did. Cancelled is the "open with" dialog closed.
+pub fn open_in_viewer(pdf: &Path, parent: &str) -> Result<Dialog<()>, Failure> {
+    let portal = Portal::connect()?;
+    let file = File::open(pdf).map_err(|e| Failure::Failed(e.to_string()))?;
+    let descriptors = gio::UnixFDList::new();
+    let index = descriptors
+        .append(file.as_raw_fd())
+        .map_err(|e| Failure::Failed(e.to_string()))?;
+    let arguments = |handle_token: &str| open_file_arguments(parent, index, handle_token);
+    let (code, _results) = portal
+        .request(OPEN_URI_INTERFACE, "OpenFile", Some(&descriptors), arguments)
+        .map_err(Failure::Unavailable)?;
+    viewer_outcome(code)
+}
+
+// What the code of the Response to OpenFile means. A cancel is the user
+// closing the dialog that asks which program to use, or the one that says
+// there is none: nothing more to tell them.
+fn viewer_outcome(code: u32) -> Result<Dialog<()>, Failure> {
+    match code {
+        CARRIED_OUT => Ok(Dialog::Accepted(())),
+        CANCELLED => Ok(Dialog::Cancelled),
+        _ => Err(Failure::Failed("the desktop could not open the PDF".into())),
+    }
 }
 
 // The files handed over with Print, and which of them is the document.
@@ -281,6 +310,20 @@ fn print_arguments(
     ])
 }
 
+// (parent_window, fd, options). The viewer only reads the PDF, and the
+// desktop opens its default one without asking which.
+fn open_file_arguments(parent: &str, index: i32, handle_token: &str) -> glib::Variant {
+    let options = glib::VariantDict::new(None);
+    options.insert_value("handle_token", &handle_token.to_variant());
+    options.insert_value("writable", &false.to_variant());
+    options.insert_value("ask", &false.to_variant());
+    glib::Variant::tuple_from_iter([
+        parent.to_variant(),
+        glib::variant::Handle(index).to_variant(),
+        options.end(),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +394,7 @@ mod tests {
     fn a_response_of_another_shape_is_not_carried_out() {
         let (code, _) = response(&"unexpected".to_variant());
         assert_ne!(code, CARRIED_OUT);
+        assert_ne!(code, CANCELLED);
     }
 
     #[test]
@@ -421,5 +465,22 @@ mod tests {
             options.lookup::<String>("handle_token").unwrap(),
             Some("eurooffice_7_1".to_string())
         );
+    }
+
+    #[test]
+    fn a_viewer_the_desktop_could_not_open_is_a_failure() {
+        assert_eq!(viewer_outcome(0), Ok(Dialog::Accepted(())));
+        assert_eq!(viewer_outcome(1), Ok(Dialog::Cancelled));
+        assert!(matches!(viewer_outcome(2), Err(Failure::Failed(_))));
+    }
+
+    #[test]
+    fn open_file_has_the_signature_of_the_portal() {
+        let arguments = open_file_arguments("wayland:abc", 0, "eurooffice_7_2");
+        assert_eq!(arguments.type_().as_str(), "(sha{sv})");
+        assert_eq!(arguments.child_value(0).str(), Some("wayland:abc"));
+        let options = glib::VariantDict::new(Some(&arguments.child_value(2)));
+        assert_eq!(options.lookup::<bool>("writable").unwrap(), Some(false));
+        assert_eq!(options.lookup::<bool>("ask").unwrap(), Some(false));
     }
 }

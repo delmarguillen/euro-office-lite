@@ -1130,35 +1130,67 @@ pub(crate) fn last_printed_pdf(
 }
 
 #[tauri::command]
-pub fn open_pdf_viewer(state: State<'_, AppState>) -> Result<String, String> {
+pub async fn open_pdf_viewer(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let path = last_printed_pdf(last_print.as_deref(), &state.temp_dir).map_err(|e| {
         log_event(&state, &format!("[PRINT] viewer refused: {}", e));
         e
     })?;
+    let opened = open_in_viewer(&window, &path).await;
+    match &opened {
+        Ok(how) => log_event(&state, &format!("[PRINT] viewer: {}", how)),
+        Err(e) => log_event(&state, &format!("[PRINT] viewer failed: {}", e)),
+    }
+    opened.map(|_| "ok".to_string())
+}
 
+// Asks the portal, which says whether the viewer opened. xdg-open does not,
+// so it is only used where there is no portal to ask. Answers how it went.
+#[cfg(target_os = "linux")]
+async fn open_in_viewer(window: &tauri::WebviewWindow, pdf: &Path) -> Result<&'static str, String> {
+    use crate::print_portal::{Dialog, Failure};
+
+    let parent = PortalParent::of(window).await;
+    let (portal_pdf, portal_parent) = (pdf.to_path_buf(), parent.name.clone());
+    let opened =
+        blocking(move || crate::print_portal::open_in_viewer(&portal_pdf, &portal_parent)).await;
+    parent.release();
+    match opened? {
+        Ok(Dialog::Accepted(())) => Ok("opened by the portal"),
+        Ok(Dialog::Cancelled) => Ok("the choice of a viewer was cancelled"),
+        Err(Failure::Failed(reason)) => Err(reason),
+        Err(Failure::Unavailable(_)) => start_viewer(pdf).map(|_| "started without a portal"),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn open_in_viewer(_window: &tauri::WebviewWindow, pdf: &Path) -> Result<&'static str, String> {
+    start_viewer(pdf).map(|_| "started")
+}
+
+// Starts the default program for a PDF and does not wait for it.
+fn start_viewer(pdf: &Path) -> Result<(), String> {
     // explorer opens the file with its default program and, unlike cmd, does
     // not read & ^ % in the path as its own syntax.
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("explorer.exe")
-        .arg(&path)
+        .arg(pdf)
         .spawn();
 
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open")
-        .arg(&path)
+        .arg(pdf)
         .spawn();
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let result = std::process::Command::new("xdg-open")
-        .arg(&path)
+        .arg(pdf)
         .spawn();
 
-    result.map_err(|e| {
-        log_event(&state, &format!("[PRINT] viewer failed: {}", e));
-        e.to_string()
-    })?;
-    Ok("ok".to_string())
+    result.map(|_| ()).map_err(|e| e.to_string())
 }
 
 // Printer names in the list the printer plugin reads from Windows: Get-Printer
