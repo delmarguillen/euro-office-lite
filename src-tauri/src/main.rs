@@ -29,6 +29,7 @@ mod recent;
 mod recovery;
 #[cfg(test)]
 mod save_full_temp_tests;
+mod save_images;
 mod save_space;
 mod save_target;
 mod staged_output;
@@ -567,6 +568,7 @@ fn main() {
             last_print_pdf: Mutex::new(None),
             pasted_images: Mutex::new(Vec::new()),
             save_suggestion: Mutex::new(None),
+            shown_images: Mutex::new(save_images::ShownImages::default()),
             title_bar_args: launch_args::title_bar_options(&launch),
         })
         .manage(presentation::PresentationState::default())
@@ -649,12 +651,11 @@ fn main() {
 
             if decoded_path.starts_with("docmedia/") {
                 let state = ctx.app_handle().state::<AppState>();
-                let served = temp_layout::serve_media_path(
-                    &file_ops::open_document(&state),
-                    &decoded_path,
-                )
-                .and_then(|full_path| std::fs::read(full_path).ok());
-                if let Some(data) = served {
+                let document = file_ops::open_document(&state);
+                let served = temp_layout::serve_media_path(&document, &decoded_path)
+                    .and_then(|full_path| Some((std::fs::read(&full_path).ok()?, full_path)));
+                if let Some((data, full_path)) = served {
+                    file_ops::note_shown_image(&state, document.seq, &full_path);
                     let fp: &str = decoded_path.as_ref();
                     let ct = if fp.ends_with(".png") { "image/png" }
                         else if fp.ends_with(".jpg") || fp.ends_with(".jpeg") { "image/jpeg" }

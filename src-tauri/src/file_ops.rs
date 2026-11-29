@@ -69,6 +69,9 @@ pub struct AppState {
     // Where a recovered document was saved before the crash: offered by the
     // first Save As, never written to without asking.
     pub save_suggestion: Mutex<Option<PathBuf>>,
+    // The images of the open document the editor was served from media/: a
+    // save checks they are still there (save_images.rs).
+    pub shown_images: Mutex<crate::save_images::ShownImages>,
     // The title bar options this process was started with, for the processes
     // it starts (new_window.rs).
     pub title_bar_args: Vec<&'static str>,
@@ -101,6 +104,26 @@ pub(crate) fn roots_to_look_into(state: &AppState) -> Vec<&Path> {
         .map(PathBuf::as_path)
         .filter(|root| crate::temp_layout::is_usable_root(root));
     std::iter::once(state.temp_root.as_path()).chain(others).collect()
+}
+
+// docmedia/ served `image` from media/ for document `seq`.
+pub(crate) fn note_shown_image(state: &AppState, seq: u64, image: &Path) {
+    let Some(name) = image.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    state.shown_images.lock().unwrap().note(seq, name);
+}
+
+// Err when an image the editor showed and Editor.bin still uses is gone from
+// media/: x2t would write the document without it and report nothing.
+fn check_images_present(state: &AppState) -> Result<(), String> {
+    let seq = state.doc_seq.load(std::sync::atomic::Ordering::SeqCst);
+    let shown = state.shown_images.lock().unwrap().of(seq);
+    crate::save_images::check_present(
+        &state.temp_dir.join("Editor.bin"),
+        &state.temp_dir.join("media"),
+        &shown,
+    )
 }
 
 pub(crate) fn open_document(state: &AppState) -> crate::temp_layout::OpenDocument<'_> {
@@ -749,6 +772,7 @@ async fn save_editor_bin(
     format_to: i32,
     pdf_lcid: Option<u32>,
 ) -> Result<(), String> {
+    check_images_present(state)?;
     let input = state.temp_dir.join("Editor.bin");
     let temp_dir = state.temp_dir.to_string_lossy().to_string();
     let text_options = text_options_for_save(state, dest);
@@ -1646,6 +1670,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         last_print_pdf: Mutex::new(None),
         pasted_images: Mutex::new(Vec::new()),
         save_suggestion: Mutex::new(None),
+        shown_images: Mutex::new(crate::save_images::ShownImages::default()),
         title_bar_args: Vec::new(),
     }
 }
