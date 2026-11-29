@@ -39,6 +39,9 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 # The WebKitWebView is a GtkWidget; gtk provides the event hook used to claim
 # the touchpad pinch. Same version webkit2gtk resolves, so nothing new is pulled.
 gtk = "0.18"
+# The X11 id of the app window, which the print portal takes as the parent of
+# its dialog. Already built for tao, at this same version.
+gdkx11 = "0.18"
 
 # rfd 0.16.0 plus a NULL check on gtk_file_chooser_get_filename, in
 # vendor/rfd/src/backend/gtk3/file_dialog. rfd 0.18.0 has the check but needs

@@ -1237,14 +1237,17 @@ async fn send_to_printer(_app: tauri::AppHandle, _printer: &str, _pdf: &Path) ->
 // Answers "printed", "cancelled", or "unavailable" when there is no such
 // dialog and the caller should open the PDF viewer instead.
 #[tauri::command]
-pub async fn print_with_system_dialog(state: State<'_, AppState>) -> Result<String, String> {
+pub async fn print_with_system_dialog(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let pdf = last_printed_pdf(last_print.as_deref(), &state.temp_dir).map_err(|e| {
         log_event(&state, &format!("[PRINT] dialog refused: {}", e));
         e
     })?;
     let title = print_title(state.current_file.lock().unwrap().as_deref());
-    let shown = show_print_dialog(pdf.clone(), title).await;
+    let shown = show_print_dialog(window, pdf.clone(), title).await;
     log_event(&state, &format!("[PRINT] system dialog: {:?}", shown));
     // As in print_to_printer, the PDF goes once the printer has it.
     if shown == Ok(PrintDialog::Printed) {
@@ -1280,12 +1283,27 @@ pub(crate) fn print_title(current_file: Option<&Path>) -> String {
 }
 
 #[cfg(target_os = "linux")]
-async fn show_print_dialog(pdf: PathBuf, title: String) -> Result<PrintDialog, String> {
+async fn show_print_dialog(
+    window: tauri::WebviewWindow,
+    pdf: PathBuf,
+    title: String,
+) -> Result<PrintDialog, String> {
     use crate::print_portal::{print_pdf, Failure, Outcome};
 
-    let printed = tauri::async_runtime::spawn_blocking(move || print_pdf(&pdf, &title, ""))
-        .await
+    // GTK is only read on the main thread; the dialog is waited for off it.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let main_window = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = sender.send(portal_parent(&main_window));
+        })
         .map_err(|e| e.to_string())?;
+    let printed = tauri::async_runtime::spawn_blocking(move || {
+        let parent = receiver.recv().unwrap_or_default();
+        print_pdf(&pdf, &title, &parent)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     match printed {
         Ok(Outcome::Printed) => Ok(PrintDialog::Printed),
         Ok(Outcome::Cancelled) => Ok(PrintDialog::Cancelled),
@@ -1294,9 +1312,32 @@ async fn show_print_dialog(pdf: PathBuf, title: String) -> Result<PrintDialog, S
     }
 }
 
+// The app window as the portal names it, so that the dialog opens over it.
+// Only an X11 window has such a name at hand: elsewhere it is empty and the
+// dialog opens on its own.
+#[cfg(target_os = "linux")]
+fn portal_parent(window: &tauri::WebviewWindow) -> String {
+    use gtk::prelude::*;
+
+    let Ok(gtk_window) = window.gtk_window() else {
+        return String::new();
+    };
+    let Some(gdk_window) = gtk_window.window() else {
+        return String::new();
+    };
+    match gdk_window.downcast::<gdkx11::X11Window>() {
+        Ok(x11_window) => format!("x11:{:x}", x11_window.xid()),
+        Err(_) => String::new(),
+    }
+}
+
 // Windows prints on the printer picked in the editor; macOS opens the viewer.
 #[cfg(not(target_os = "linux"))]
-async fn show_print_dialog(_pdf: PathBuf, _title: String) -> Result<PrintDialog, String> {
+async fn show_print_dialog(
+    _window: tauri::WebviewWindow,
+    _pdf: PathBuf,
+    _title: String,
+) -> Result<PrintDialog, String> {
     Ok(PrintDialog::Unavailable)
 }
 
