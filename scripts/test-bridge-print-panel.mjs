@@ -66,7 +66,21 @@ function editorFrame(bridge, platform, nameSpace, pathname) {
   const view = nameSpace === 'SSE'
     ? { btnsPrint: [new FakeButton(), new FakeButton()] }
     : { btnPrint: new FakeButton() };
-  const leftMenu = { showMenu(tag) { shown.push(tag); return 'shown ' + tag; } };
+  // web-apps disables the Print buttons as the panel shows without a printer
+  // picked (onPrinterSelected).
+  view.show = function() {
+    (this.btnsPrint || [this.btnPrint]).forEach((button) => button.setDisabled(true));
+    return this;
+  };
+  // The title-bar button asks the left menu for the panel; File > Print
+  // shows the panel itself. Both end in the view's show().
+  const leftMenu = {
+    showMenu(tag) {
+      shown.push(tag);
+      if (tag === 'file:printpreview') view.show();
+      return 'shown ' + tag;
+    },
+  };
   const controllers = {
     LeftMenu: { mode: {}, leftMenu },
     Print: { printSettings: view },
@@ -85,7 +99,7 @@ function editorFrame(bridge, platform, nameSpace, pathname) {
   };
   win[nameSpace] = { getController: (name) => controllers[name] };
   const buttons = () => view.btnsPrint || [view.btnPrint];
-  return { win, styles, shown, leftMenu, buttons };
+  return { win, styles, shown, leftMenu, buttons, view };
 }
 
 const editors = [
@@ -106,6 +120,10 @@ for (const [nameSpace, pathname] of editors) {
     frame.shown.join() === 'file:printpreview' && answer === 'shown file:printpreview', frame.shown.join());
   check(results, nameSpace + ' on Linux: every Print button is enabled',
     frame.buttons().every((button) => button.disabled === false));
+  frame.buttons().forEach((button) => button.setDisabled(true));
+  const panel = frame.view.show();
+  check(results, nameSpace + ' on Linux: the panel shown again enables them again',
+    panel === frame.view && frame.buttons().every((button) => button.disabled === false));
 
   const rule = frame.styles.length === 1 ? frame.styles[0].textContent : '';
   const hides = (id) => rule.includes(id);
@@ -126,6 +144,42 @@ for (const [nameSpace, pathname] of editors) {
   frame.leftMenu.showMenu('file:save');
   check(results, nameSpace + ' on Linux: another panel leaves the buttons alone',
     frame.buttons().every((button) => button.disabled === true));
+  bridge.stop();
+}
+
+// Linux, File > Print without the printer button of the title bar ever
+// used: the File tab opens the menu, and its Print entry shows the panel.
+for (const [nameSpace, pathname] of editors) {
+  const bridge = await patchedBridge('Linux x86_64');
+  const frame = editorFrame(bridge, 'Linux x86_64', nameSpace, pathname);
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  frame.leftMenu.showMenu('file');
+  check(results, nameSpace + ' on Linux: opening the File menu leaves the buttons alone',
+    frame.buttons().every((button) => button.disabled === true));
+  frame.view.show();
+  check(results, nameSpace + ' on Linux: the panel opened from File > Print enables every Print button',
+    frame.buttons().every((button) => button.disabled === false));
+  bridge.stop();
+}
+
+// Linux, before web-apps has created the panel: nothing to hook yet, and
+// nothing breaks.
+{
+  const bridge = await patchedBridge('Linux x86_64');
+  const frame = editorFrame(bridge, 'Linux x86_64', 'DE', editors[0][1]);
+  const print = frame.win.DE.getController('Print');
+  const view = print.printSettings;
+  print.printSettings = undefined;
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  const answer = frame.leftMenu.showMenu('file');
+  print.printSettings = view;
+  frame.leftMenu.showMenu('file');
+  frame.view.show();
+  check(results, 'on Linux a File menu asked for before the panel exists still opens, and the panel is hooked later',
+    answer === 'shown file' && frame.buttons().every((button) => button.disabled === false)
+    && !bridge.logs.some((line) => line.includes('stays disabled')), bridge.logs.join(' | '));
   bridge.stop();
 }
 

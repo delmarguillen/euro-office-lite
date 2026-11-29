@@ -557,6 +557,22 @@
       }
     }
 
+    // The print panel is one view, shown by the printer button of the title
+    // bar and by File > Print. From the first time this finds the view, which
+    // web-apps creates with its later scripts, the Print buttons are enabled
+    // each time the panel is shown, whichever of the two opened it.
+    function _enablePrintButtonsOnShow(app) {
+      var view = app.getController('Print').printSettings;
+      if (!view || view._eoEnablesPrint) return;
+      view._eoEnablesPrint = true;
+      var show = view.show;
+      view.show = function() {
+        var shown = show.apply(this, arguments);
+        _enablePrintButtons(app);
+        return shown;
+      };
+    }
+
     function injectBridgeDeep(win) {
       installPinchZoomGuard(win);
       try {
@@ -1086,9 +1102,14 @@
                           }
                         }
                         var shown = origShowMenu.apply(this, arguments);
-                        if (tag === 'file:printpreview' && _isLinux(win)) {
+                        if (_isLinux(win)) {
                           try {
-                            _enablePrintButtons(printApp);
+                            // Every way into the File menu comes through
+                            // here, so the panel is hooked before File >
+                            // Print can show it. This time it is already
+                            // shown when the title bar asked for it.
+                            _enablePrintButtonsOnShow(printApp);
+                            if (tag === 'file:printpreview') _enablePrintButtons(printApp);
                           } catch(be) {
                             window._eoLog('[EO] Print: the Print button stays disabled: ' + be);
                           }
