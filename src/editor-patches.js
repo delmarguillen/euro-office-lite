@@ -1438,8 +1438,7 @@
       }
       // No session to end here: the start screen has no document open, so a
       // plain reload is the whole job.
-      localStorage.setItem('eo-pending-recover-id', candidate.id);
-      window.location.reload();
+      window._eoRecoverInEditor(candidate.id);
     }
 
     function _renderRecoverList(candidates) {
