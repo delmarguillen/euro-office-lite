@@ -19,7 +19,13 @@ pub fn page_count(pdf: &[u8]) -> Result<usize, String> {
     let pages = catalog.reference("Pages").ok_or("the catalog names no page tree")?;
     let tree = index.object(pdf, pages)?;
     let count = tree.integer("Count").ok_or("the page tree gives no /Count")?;
-    usize::try_from(count).map_err(|_| "the page count is negative".to_string())
+    let count = usize::try_from(count).map_err(|_| "the page count is negative".to_string())?;
+    // Each page is an object of its own: a /Count above the objects of the
+    // file is not a number of pages, whatever its size.
+    if count > index.places.len() {
+        return Err("the page tree counts more pages than the PDF has objects".to_string());
+    }
+    Ok(count)
 }
 
 // Where an object is: at an offset of the file, or inside an object stream.
@@ -532,7 +538,7 @@ mod tests {
     // A table that lists the page tree as free and points, with /XRefStm, at
     // a cross-reference stream that places it in an object stream.
     fn hybrid_pdf() -> Vec<u8> {
-        let page_tree = "2 0 <</Type /Pages /Count 7 /Kids []>>";
+        let page_tree = "2 0 <</Type /Pages /Count 2 /Kids []>>";
         let objects = [
             "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
             format!(
@@ -565,7 +571,7 @@ mod tests {
 
     #[test]
     fn counts_the_pages_of_a_hybrid_pdf() {
-        assert_eq!(page_count(&hybrid_pdf()), Ok(7));
+        assert_eq!(page_count(&hybrid_pdf()), Ok(2));
     }
 
     #[test]
@@ -615,12 +621,11 @@ mod tests {
         assert!(Dict::at(b"<< /A [ << /B 1 ] ", 0).is_err());
     }
 
-    // A catalog whose /Nested holds `depth` arrays or dictionaries, one
-    // inside another: with the catalog itself, `depth` + 1 levels.
-    fn pdf_with_nested(open: &str, close: &str, depth: usize) -> Vec<u8> {
-        let nested = format!("{}0{}", open.repeat(depth), close.repeat(depth));
+    // A file of two objects: a catalog with `nested` in it and a page tree
+    // with that /Count.
+    fn two_object_pdf(nested: &str, count: &str) -> Vec<u8> {
         let catalog = format!("1 0 obj\n<< /Pages 2 0 R /Nested {} >>\nendobj\n", nested);
-        let page_tree = "2 0 obj\n<< /Count 1 /Kids [] >>\nendobj\n";
+        let page_tree = format!("2 0 obj\n<< /Count {} /Kids [] >>\nendobj\n", count);
         let table = catalog.len() + page_tree.len();
         format!(
             "{}{}xref\n0 3\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \ntrailer\n<< /Root 1 0 R >>\nstartxref\n{}\n",
@@ -631,6 +636,21 @@ mod tests {
             table
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn a_page_count_above_the_objects_of_the_file_is_an_error() {
+        assert_eq!(page_count(&two_object_pdf("0", "2")), Ok(2));
+        assert!(page_count(&two_object_pdf("0", "3")).is_err());
+        assert!(page_count(&two_object_pdf("0", "999999999999")).is_err());
+        assert!(page_count(&two_object_pdf("0", "999999999999999999")).is_err());
+    }
+
+    // `depth` arrays or dictionaries, one inside another, in the catalog:
+    // with the catalog itself, `depth` + 1 levels.
+    fn pdf_with_nested(open: &str, close: &str, depth: usize) -> Vec<u8> {
+        let nested = format!("{}0{}", open.repeat(depth), close.repeat(depth));
+        two_object_pdf(&nested, "1")
     }
 
     #[test]
