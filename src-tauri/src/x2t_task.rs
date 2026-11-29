@@ -1351,6 +1351,216 @@ fn x2t_reads_as_mht(head: &[u8]) -> bool {
     contains(head, b"Content-Type: multipart/related") && contains(head, b"Content-Type: text/html")
 }
 
+// A format x2t 10.0.0.169 finds in the first X2T_HEAD_LEN bytes of a file.
+struct HeadSignature {
+    name: &'static str,
+    found: fn(&[u8]) -> bool,
+}
+
+// The checks of COfficeFileFormatChecker::isOfficeFile that come before the
+// HTML one, in its order (core/Common/OfficeFileFormatChecker2.cpp).
+const HEAD_SIGNATURES_BEFORE_HTML: [HeadSignature; 8] = [
+    // isBinaryDoctFormatFile, :199, called at :852.
+    HeadSignature { name: "an editor document (DOCY)", found: |head| head.starts_with(b"DOCY") },
+    // isBinaryXlstFormatFile, :209, called at :856.
+    HeadSignature { name: "an editor spreadsheet (XLSY)", found: |head| head.starts_with(b"XLSY") },
+    // isBinaryPpttFormatFile, :219, called at :860.
+    HeadSignature { name: "an editor presentation (PPTY)", found: |head| head.starts_with(b"PPTY") },
+    // isBinaryVsdtFormatFile, :229, called at :864.
+    HeadSignature { name: "an editor drawing (VSDY)", found: |head| head.starts_with(b"VSDY") },
+    // isOOXFlatFormatFile, :1656, called at :868.
+    HeadSignature { name: "an Office document in a single XML", found: |head| x2t_flat_ooxml(head).is_some() },
+    // isRtfFormatFile, :103, called at :872.
+    HeadSignature { name: "RTF", found: |head| head.starts_with(RTF_START) },
+    // isPdfFormatFile, :239, called at :876.
+    HeadSignature { name: "PDF", found: holds_pdf_header },
+    // isDjvuFormatFile, :2091, called at :883.
+    HeadSignature { name: "DjVu", found: |head| head.starts_with(b"AT&TFORM") },
+];
+
+// The checks that follow the HTML one, in the same order.
+const HEAD_SIGNATURES_AFTER_HTML: [HeadSignature; 6] = [
+    // isFB2FormatFile, :2114, called at :900.
+    HeadSignature { name: "FictionBook", found: fb2_start },
+    // isOpenOfficeFlatFormatFile, :1597, called at :904.
+    HeadSignature { name: "flat ODF", found: holds_flat_odf_lines },
+    // isDocFlatFormatFile, :522, called at :908.
+    HeadSignature { name: "Word 97-2003 without a container", found: starts_like_doc_flat },
+    // isXlsFlatFormatFile, :532, called at :912.
+    HeadSignature { name: "Excel 97-2003 without a container", found: starts_like_xls_flat },
+    // isMultiPartsHtmlFormatFile, :113, called at :916.
+    HeadSignature { name: "MHT", found: x2t_reads_as_mht },
+    // isHwpmlFile, :1635, called at :920.
+    HeadSignature { name: "HWPML", found: holds_hwpml_tag },
+];
+
+// "%PDF-" anywhere in the head but its last byte, which x2t overwrites, unless
+// the head starts with "PK".
+fn holds_pdf_header(head: &[u8]) -> bool {
+    if head.len() < 5 || head.starts_with(b"PK") {
+        return false;
+    }
+    contains(&head[..head.len() - 1], b"%PDF-")
+}
+
+// "FictionBook" inside a tag opened in the first 100 bytes.
+fn fb2_start(head: &[u8]) -> bool {
+    const NAME: &[u8] = b"FictionBook";
+    if head.len() < NAME.len() {
+        return false;
+    }
+    let mut tag_open = false;
+    for i in 0..(head.len() - NAME.len()).min(100) {
+        match head[i] {
+            b'<' => tag_open = true,
+            b'>' => tag_open = false,
+            _ if tag_open && head[i..].starts_with(NAME) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+const FLAT_ODF_NAMESPACE: &[u8] = b"xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"";
+const FLAT_ODF_TYPES: [&[u8]; 3] = [
+    b"application/vnd.oasis.opendocument.text",
+    b"application/vnd.oasis.opendocument.spreadsheet",
+    b"application/vnd.oasis.opendocument.presentation",
+];
+
+// The root name, the office namespace and one of the three document types,
+// each anywhere in a head of 78 bytes or more.
+fn holds_flat_odf_lines(head: &[u8]) -> bool {
+    if head.len() < 78 {
+        return false;
+    }
+    let named = contains(head, b"office:document") && contains(head, FLAT_ODF_NAMESPACE);
+    named && FLAT_ODF_TYPES.iter().any(|kind| contains(head, kind))
+}
+
+// The first two bytes of a Word 97-2003 stream (wIdent of its FIB).
+fn starts_like_doc_flat(head: &[u8]) -> bool {
+    matches!(head, [0xEC | 0xDC | 0xDB, 0xA5, ..])
+}
+
+// The first bytes of an Excel BOF record of BIFF8, BIFF4, BIFF3 or BIFF2.
+fn starts_like_xls_flat(head: &[u8]) -> bool {
+    matches!(head, [0x09, 0x08 | 0x04 | 0x02, ..] | [0x09, 0x00, 0x04, 0x00, ..])
+}
+
+// "<!DOCTYPE HWPML" or "<HWPML" starting anywhere but in the last 8 bytes.
+fn holds_hwpml_tag(head: &[u8]) -> bool {
+    let searched = head.len().saturating_sub(8);
+    (0..searched).any(|i| {
+        let tag = &head[i..];
+        tag.starts_with(b"<!DOCTYPE HWPML") || tag.starts_with(b"<HWPML")
+    })
+}
+
+// What isOfficeFile finds in the bytes it reads, before it looks at the
+// extension. An html tag in the first bytes ends its search there, whether or
+// not the file also ends like HTML (:887-899).
+fn head_signature(content: &ContentSample) -> Option<&'static str> {
+    let head = content.head.as_slice();
+    if let Some(signature) = HEAD_SIGNATURES_BEFORE_HTML.iter().find(|signature| (signature.found)(head)) {
+        return Some(signature.name);
+    }
+    if html_start(head) {
+        return x2t_reads_as_html(content).then_some("HTML");
+    }
+    let signature = HEAD_SIGNATURES_AFTER_HTML.iter().find(|signature| (signature.found)(head))?;
+    Some(signature.name)
+}
+
+// The containers isOfficeFile opens before it reads any byte itself: a CFB
+// (POLE::Storage::open, :715) and a ZIP (COfficeUtils::IsArchive, :790).
+fn container_signature(content: &ContentSample) -> Option<&'static str> {
+    if is_cfb(&content.head) {
+        return Some("a compound file");
+    }
+    if content.may_hold_a_package() {
+        return Some("a ZIP");
+    }
+    None
+}
+
+const UTF16_LE_BOM: &[u8] = &[0xFF, 0xFE];
+const UTF16_BE_BOM: &[u8] = &[0xFE, 0xFF];
+
+// x2t's TXT and CSV readers take a BOM over the encoding they are given
+// (TxtFile/Source/TxtFormat/TxtFile.cpp:64-66,
+// OOXML/Binary/Sheets/Reader/CSVReader.cpp:242-251).
+fn bom_of_another_encoding(head: &[u8], own_bom: &[u8]) -> Option<&'static str> {
+    let boms = [(UTF8_BOM, "UTF-8"), (UTF16_LE_BOM, "UTF-16 LE"), (UTF16_BE_BOM, "UTF-16 BE")];
+    let (_, name) = boms.iter().find(|(bom, _)| *bom != own_bom && head.starts_with(bom))?;
+    Some(name)
+}
+
+// The text libxml2 reads from a file without a BOM that starts with "<?" in
+// UTF-16 LE, the only start it takes for UTF-16 there (xmlDetectCharEncoding).
+// XmlLiteReader::FromFile skips the 00, line feed, tab and space bytes before
+// it (DesktopEditor/xml/src/xmllight_private.h:110-118), so UTF-16 BE reads the
+// same from its second byte.
+fn xml_libxml2_decodes(head: &[u8]) -> Option<Vec<u8>> {
+    let start = head.iter().position(|byte| !matches!(byte, 0x00 | b'\n' | b'\t' | b' '))?;
+    let stream = &head[start..];
+    if !stream.starts_with(&[b'<', 0, b'?', 0]) {
+        return None;
+    }
+    let units: Vec<u16> = stream
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units).into_bytes())
+}
+
+// The name, without its prefix, of the first element of an XML text: past the
+// declaration, processing instructions, comments and a DOCTYPE before it.
+fn first_element_local_name(xml: &[u8]) -> Option<&[u8]> {
+    let mut rest = skip_space(xml);
+    loop {
+        let skipped = match rest {
+            [b'<', b'?', ..] => skip_past(&rest[2..], b"?>"),
+            [b'<', b'!', b'-', b'-', ..] => skip_past(&rest[4..], b"-->"),
+            [b'<', b'!', ..] => skip_past(&rest[2..], b">"),
+            _ => break,
+        };
+        rest = skip_space(skipped?);
+    }
+    let tag = rest.strip_prefix(b"<")?;
+    let end = tag
+        .iter()
+        .position(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/'))?;
+    tag[..end].rsplit(|&byte| byte == b':').next()
+}
+
+// iXmlFile (:130, called at :942) takes a file for HTML or SVG when the first
+// element libxml2 reads from it has that name. A file with any other first
+// element it goes on to read by its extension.
+fn xml_signature(head: &[u8]) -> Option<&'static str> {
+    let xml = xml_libxml2_decodes(head)?;
+    match first_element_local_name(&xml)? {
+        b"html" => Some("HTML"),
+        b"svg" => Some("SVG"),
+        _ => None,
+    }
+}
+
+// What x2t 10.0.0.169 would read the copy of a TXT or CSV as, instead of the
+// text it is told to read; None when it reads it as that text. `own_bom` is the
+// BOM the copy was written with, empty for none.
+//
+// libxml2 does not decode UTF-32 without a BOM, so iXmlFile never reads such a
+// copy. It decodes UTF-16 after a BOM, and reads an element or not depending
+// on all the markup of its first block: that copy, only made for a CSV, is told
+// apart by the type of the Editor.bin x2t writes from it.
+pub fn text_copy_signature(content: &ContentSample, own_bom: &[u8]) -> Option<&'static str> {
+    bom_of_another_encoding(&content.head, own_bom)
+        .or_else(|| container_signature(content))
+        .or_else(|| head_signature(content))
+        .or_else(|| xml_signature(&content.head))
+}
+
 // The Office documents in a single XML isOOXFlatFormatFile finds
 // (OfficeFileFormatChecker2.cpp:1656), in the order it looks for them.
 #[derive(Debug, PartialEq, Eq)]
@@ -3390,6 +3600,225 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
             assert!(!matches(name, HTML_HEAD), "{name}");
             assert!(!matches(name, doctype), "{name}");
             assert!(!matches(name, spaced), "{name}");
+        }
+    }
+
+    fn utf32le(text: &str) -> Vec<u8> {
+        text.chars().flat_map(|c| (c as u32).to_le_bytes()).collect()
+    }
+
+    fn utf32be(text: &str) -> Vec<u8> {
+        text.chars().flat_map(|c| (c as u32).to_be_bytes()).collect()
+    }
+
+    fn utf16le_with_bom(text: &str) -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        UTF16_LE_BOM.iter().copied().chain(units).collect()
+    }
+
+    // What x2t would read a copy without a BOM holding `bytes` as.
+    fn signature(bytes: &[u8]) -> Option<&'static str> {
+        text_copy_signature(&ContentSample::of(bytes), &[])
+    }
+
+    const WORD_FLAT: &str = "Word 97-2003 without a container";
+    const EXCEL_FLAT: &str = "Excel 97-2003 without a container";
+
+    // Texts that start like a format, with what x2t finds in them as plain bytes.
+    const TEXTS_LIKE_A_FORMAT: [(&str, &str); 14] = [
+        ("DOCY;v10;0;AAAA", "an editor document (DOCY)"),
+        ("XLSY;v10;0;AAAA", "an editor spreadsheet (XLSY)"),
+        ("PPTY;v10;0;AAAA", "an editor presentation (PPTY)"),
+        ("VSDY;v10;0;AAAA", "an editor drawing (VSDY)"),
+        (
+            "<w:wordDocument xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\">",
+            "an Office document in a single XML",
+        ),
+        ("{\\rtf1\\ansi hello}", "RTF"),
+        ("text, then %PDF-1.4", "PDF"),
+        ("AT&TFORM and more", "DjVu"),
+        ("<html><body>x</body></html>", "HTML"),
+        ("<?xml version=\"1.0\"?><FictionBook>x</FictionBook>", "FictionBook"),
+        (
+            "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+             office:mimetype=\"application/vnd.oasis.opendocument.text\">",
+            "flat ODF",
+        ),
+        ("Content-Type: multipart/related\nContent-Type: text/html\n", "MHT"),
+        ("<?xml version=\"1.0\"?><HWPML Version=\"2.8\">text</HWPML>", "HWPML"),
+        ("PK\x03\x04 and more", "a ZIP"),
+    ];
+
+    #[test]
+    fn x2t_finds_each_format_in_the_plain_bytes_of_a_text() {
+        for (text, format) in TEXTS_LIKE_A_FORMAT {
+            assert_eq!(signature(text.as_bytes()), Some(format), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_utf32_copy_of_the_same_texts_is_read_as_text() {
+        for (text, _) in TEXTS_LIKE_A_FORMAT {
+            assert_eq!(signature(&utf32le(text)), None, "{text}");
+            assert_eq!(signature(&utf32be(text)), None, "{text}");
+        }
+    }
+
+    // The first characters whose UTF-32 LE bytes start like a format.
+    const SIGNATURE_STARTS: [(char, &str); 7] = [
+        ('\u{409}', EXCEL_FLAT),
+        ('\u{809}', EXCEL_FLAT),
+        ('\u{209}', EXCEL_FLAT),
+        ('\u{40009}', EXCEL_FLAT),
+        ('\u{A5DB}', WORD_FLAT),
+        ('\u{A5DC}', WORD_FLAT),
+        ('\u{A5EC}', WORD_FLAT),
+    ];
+
+    #[test]
+    fn a_utf32_le_copy_that_starts_with_some_characters_is_read_as_a_sheet_or_a_document() {
+        for (first, format) in SIGNATURE_STARTS {
+            let text = format!("{first}abc\n");
+            assert_eq!(signature(&utf32le(&text)), Some(format), "{first:?}");
+        }
+    }
+
+    #[test]
+    fn the_other_copies_of_those_texts_are_read_as_text() {
+        for (first, _) in SIGNATURE_STARTS {
+            let text = format!("{first}abc\n");
+            assert_eq!(signature(&utf32be(&text)), None, "{first:?}");
+            let utf16 = ContentSample::of(&utf16le_with_bom(&text));
+            assert_eq!(text_copy_signature(&utf16, UTF16_LE_BOM), None, "{first:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_characters_past_the_start_are_read_as_text() {
+        for (second, _) in SIGNATURE_STARTS {
+            let text = format!("a{second}bc\n");
+            assert_eq!(signature(&utf32le(&text)), None, "{second:?}");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_starts_with_the_bom_of_another_encoding_is_read_in_that_encoding() {
+        assert_eq!(signature(&utf32le("\u{FFFE}abc")), Some("UTF-16 BE"));
+        assert_eq!(signature(&utf32le("\u{FEFF}abc")), Some("UTF-16 LE"));
+        assert_eq!(signature(b"\xEF\xBB\xBFabc"), Some("UTF-8"));
+        assert_eq!(signature(&utf32be("\u{FFFE}abc")), None);
+        assert_eq!(signature(&utf32be("\u{FEFF}abc")), None);
+    }
+
+    #[test]
+    fn a_utf16_copy_is_read_after_its_own_bom() {
+        let copy = ContentSample::of(&utf16le_with_bom("a,\u{1F600}\n\u{20000},1"));
+        assert_eq!(text_copy_signature(&copy, UTF16_LE_BOM), None);
+        assert_eq!(text_copy_signature(&copy, &[]), Some("UTF-16 LE"));
+    }
+
+    #[test]
+    fn x2t_decodes_a_utf16_copy_to_look_for_an_office_document_in_a_single_xml() {
+        let namespace = "xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"";
+        let copy = ContentSample::of(&utf16le_with_bom(&format!("a,{namespace}\n")));
+        assert_eq!(text_copy_signature(&copy, UTF16_LE_BOM), Some("an Office document in a single XML"));
+    }
+
+    // U+5025 U+4644 "-" in UTF-16 LE are the bytes of "%PDF-" and one more.
+    #[test]
+    fn x2t_finds_a_pdf_in_the_code_units_of_a_utf16_copy() {
+        let copy = ContentSample::of(&utf16le_with_bom("a,\u{5025}\u{4644}-\n"));
+        assert_eq!(text_copy_signature(&copy, UTF16_LE_BOM), Some("PDF"));
+        assert_eq!(signature(&utf32le("a,\u{5025}\u{4644}-\n")), None);
+    }
+
+    #[test]
+    fn a_pdf_header_counts_anywhere_but_at_the_very_end_or_after_pk() {
+        assert_eq!(signature(b"some text %PDF-1.4 more"), Some("PDF"));
+        assert_eq!(signature(b"some text %PDF-"), None);
+        assert_eq!(signature(b"PK is not a ZIP here %PDF-1.4"), None);
+    }
+
+    #[test]
+    fn an_html_tag_at_the_start_ends_the_search_when_the_file_does_not_end_like_html() {
+        let mht = "<html>\nContent-Type: multipart/related\nContent-Type: text/html\n";
+        assert_eq!(signature(mht.as_bytes()), None);
+        assert_eq!(signature(&mht.as_bytes()[1..]), Some("MHT"));
+    }
+
+    #[test]
+    fn the_end_of_a_zip_or_the_start_of_a_compound_file_is_a_container() {
+        assert_eq!(signature(&[b"text before ", EMPTY_ZIP].concat()), Some("a ZIP"));
+        assert_eq!(signature(&[CFB_SIGNATURE, b"text after"].concat()), Some("a compound file"));
+    }
+
+    fn utf16le(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+    }
+
+    fn utf16be(text: &str) -> Vec<u8> {
+        text.encode_utf16().flat_map(u16::to_be_bytes).collect()
+    }
+
+    // U+2020 is 20 20 in UTF-16, two of the bytes skipped before the markup.
+    const XML_TEXTS: [(&str, Option<&str>); 11] = [
+        ("<?xml version='1.0'?><html><body>x</body></html>", Some("HTML")),
+        ("<?xml version='1.0'?>\n<!-- c --><!DOCTYPE html>\n<x:html xmlns:x='u'>", Some("HTML")),
+        ("<?php echo 1; ?>\n<html>x", Some("HTML")),
+        ("<?xml version='1.0'?><svg width='1'/>", Some("SVG")),
+        (" \n\t<?xml version='1.0'?><svg>x", Some("SVG")),
+        ("\u{2020}<?xml version='1.0'?><svg>x", Some("SVG")),
+        ("<?xml version='1.0'?><a>b</a>", None),
+        ("<?xml version='1.0'?><HTML>x", None),
+        ("<?php echo 1; ?>", None),
+        ("\r\n<?xml version='1.0'?><html>x", None),
+        ("<html><body>x</body></html>", None),
+    ];
+
+    #[test]
+    fn a_utf16_copy_without_a_bom_that_starts_with_xml_markup_is_read_by_its_first_element() {
+        for (text, format) in XML_TEXTS {
+            assert_eq!(signature(&utf16le(text)), format, "LE {text:?}");
+            assert_eq!(signature(&utf16be(text)), format, "BE {text:?}");
+        }
+    }
+
+    #[test]
+    fn the_utf32_copies_of_the_same_xml_are_read_as_text() {
+        for (text, _) in XML_TEXTS {
+            assert_eq!(signature(&utf32le(text)), None, "LE {text:?}");
+            assert_eq!(signature(&utf32be(text)), None, "BE {text:?}");
+        }
+    }
+
+    // "{\rtf1" as the code units U+5C7B U+7472 U+3166.
+    #[test]
+    fn a_utf16_le_copy_without_a_bom_starts_like_a_format_where_utf16_be_does_not() {
+        let cases = [
+            ("\u{5C7B}\u{7472}\u{3166}\u{1F600}", "RTF"),
+            ("\u{409}\u{443} \u{1F600}", EXCEL_FLAT),
+            ("\u{A5DB}a \u{1F600}", WORD_FLAT),
+            ("\u{BBEF}\u{BF} \u{1F600}", "UTF-8"),
+        ];
+        for (text, format) in cases {
+            assert_eq!(signature(&utf16le(text)), Some(format), "{text:?}");
+            assert_eq!(signature(&utf16be(text)), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_utf16_copy_without_a_bom_that_starts_with_u_fffe_is_read_after_a_bom_either_way() {
+        assert_eq!(signature(&utf16le("\u{FFFE}a \u{1F600}")), Some("UTF-16 BE"));
+        assert_eq!(signature(&utf16be("\u{FFFE}a \u{1F600}")), Some("UTF-16 LE"));
+    }
+
+    #[test]
+    fn ordinary_text_is_read_as_text_in_every_copy() {
+        for text in ["abc\nxyz\n", "\u{443}\u{431}\u{430}\u{432}\n", "\u{4E2D}\u{6587}\n", "\t\u{4}b\n"] {
+            assert_eq!(signature(&utf32le(text)), None, "{text:?}");
+            assert_eq!(signature(&utf32be(text)), None, "{text:?}");
+            let utf16 = ContentSample::of(&utf16le_with_bom(text));
+            assert_eq!(text_copy_signature(&utf16, UTF16_LE_BOM), None, "{text:?}");
         }
     }
 
