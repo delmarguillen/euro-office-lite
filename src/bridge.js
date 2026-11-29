@@ -1725,7 +1725,7 @@ function _eoShowNewWindowError() {
 // way: otherwise in a new one.
 function _eoOpensHere() {
   if (window.AscDesktopEditor._currentDocType) return false;
-  return !_eoLeavingForMarkdown;
+  return !_eoLeavingPage;
 }
 
 // The editor's recent list names entries by path. The backend's own list
@@ -1755,16 +1755,17 @@ function _eoIsMarkdownPath(name) {
 }
 window._eoIsMarkdownPath = _eoIsMarkdownPath;
 
-// Set once this page is going to the Markdown page, which shows no opening
-// indicator: from then on nothing opens here (_eoOpensHere).
-var _eoLeavingForMarkdown = false;
+// Set once another page is about to replace this one: the Markdown page, or
+// this page loaded again to recover a document. No opening indicator shows
+// that, so from then on nothing opens here (_eoOpensHere).
+var _eoLeavingPage = false;
 
 // What the Markdown page is to open goes in its address, one key and value,
 // which the page reads and takes out at once (markdown.js, takePending). Not
 // in localStorage: on WebKitGTK, with another process of the app open, the
 // page did not see what the start screen had just written there.
 function _eoGoToMarkdownPage(key, value) {
-  _eoLeavingForMarkdown = true;
+  _eoLeavingPage = true;
   window.location.href = EO_MARKDOWN_PAGE + '?' + key + '=' + encodeURIComponent(value);
 }
 
@@ -1786,6 +1787,15 @@ function _eoRecoverMarkdown(id) {
   _eoGoToMarkdownPage('recover', id);
 }
 window._eoRecoverMarkdown = _eoRecoverMarkdown;
+
+// The start screen's Recover for any other document: the page loads again and
+// mounts the editor for it (editor-patches.js, checkPendingRecoverId).
+function _eoRecoverInEditor(id) {
+  _eoLeavingPage = true;
+  localStorage.setItem('eo-pending-recover-id', id);
+  window.location.reload();
+}
+window._eoRecoverInEditor = _eoRecoverInEditor;
 
 // A PDF is read as it is by open_pdf; everything else is converted by open_file.
 function _eoOpenCommandForPath(name) {
@@ -4503,10 +4513,10 @@ async function _eoDrainPendingOpens() {
   }
 }
 
-// False when nothing was waiting or the page is going to the Markdown page,
-// which takes what is still waiting when it loads.
+// False when nothing was waiting or another page is about to replace this
+// one: that page takes what is still waiting when it loads.
 async function _eoOpenNextPending() {
-  if (_eoLeavingForMarkdown) return false;
+  if (_eoLeavingPage) return false;
   var file = await invoke('take_pending_open_file');
   if (!file) return false;
   await window.AscDesktopEditor.LocalFileOpen(file);
