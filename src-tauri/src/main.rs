@@ -25,6 +25,8 @@ mod path_grants;
 mod pending_open;
 #[cfg(target_os = "linux")]
 mod pdf_pages;
+#[cfg(target_os = "linux")]
+mod portal_window;
 mod presentation;
 #[cfg(target_os = "linux")]
 mod print_pages;

@@ -1311,24 +1311,19 @@ async fn show_print_dialog(
 ) -> Result<PrintDialog, String> {
     use crate::print_portal::{Dialog, Failure};
 
-    // GTK is only read on the main thread; the dialog is waited for off it.
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let main_window = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let _ = sender.send(portal_parent(&main_window));
-        })
-        .map_err(|e| e.to_string())?;
-    let parent = blocking(move || receiver.recv().unwrap_or_default()).await?;
-    let (dialog_title, dialog_parent) = (title.clone(), parent.clone());
+    let parent = PortalParent::of(window).await;
+    let (dialog_title, dialog_parent) = (title.clone(), parent.name.clone());
     let shown =
-        blocking(move || crate::print_portal::show_print_dialog(&dialog_title, &dialog_parent)).await?;
-    match shown {
-        Ok(Dialog::Accepted(choice)) => print_as_picked(app, pdf, title, &parent, choice).await,
-        Ok(Dialog::Cancelled) => Ok(PrintDialog::Cancelled),
-        Err(Failure::Unavailable(_)) => Ok(PrintDialog::Unavailable),
-        Err(Failure::Failed(reason)) => Err(reason),
-    }
+        blocking(move || crate::print_portal::show_print_dialog(&dialog_title, &dialog_parent)).await;
+    let printed = match shown {
+        Ok(Ok(Dialog::Accepted(choice))) => print_as_picked(app, pdf, title, &parent.name, choice).await,
+        Ok(Ok(Dialog::Cancelled)) => Ok(PrintDialog::Cancelled),
+        Ok(Err(Failure::Unavailable(_))) => Ok(PrintDialog::Unavailable),
+        Ok(Err(Failure::Failed(reason))) => Err(reason),
+        Err(reason) => Err(reason),
+    };
+    parent.release();
+    printed
 }
 
 // Sends `pdf`, or only the pages picked in the dialog, to the printer picked
@@ -1394,22 +1389,52 @@ async fn cut_to_pages(
     Ok(Some(cut))
 }
 
-// The app window as the portal names it, so that the dialog opens over it.
-// Only an X11 window has such a name at hand: elsewhere it is empty and the
-// dialog opens on its own.
+// How long the name of the app window is waited for. A Wayland compositor
+// that never answers leaves the dialog without a window to open over.
 #[cfg(target_os = "linux")]
-fn portal_parent(window: &tauri::WebviewWindow) -> String {
-    use gtk::prelude::*;
+const PARENT_NAME_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-    let Ok(gtk_window) = window.gtk_window() else {
-        return String::new();
-    };
-    let Some(gdk_window) = gtk_window.window() else {
-        return String::new();
-    };
-    match gdk_window.downcast::<gdkx11::X11Window>() {
-        Ok(x11_window) => format!("x11:{:x}", x11_window.xid()),
-        Err(_) => String::new(),
+// The app window as the portal names it (portal_window.rs), for the time a
+// dialog of the portal is open. Empty where the window has no such name: the
+// dialog then opens on its own.
+#[cfg(target_os = "linux")]
+struct PortalParent {
+    window: tauri::WebviewWindow,
+    name: String,
+}
+
+#[cfg(target_os = "linux")]
+impl PortalParent {
+    // GTK is only used on the main thread; the name is waited for off it.
+    async fn of(window: &tauri::WebviewWindow) -> PortalParent {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let main_window = window.clone();
+        let asked = window.run_on_main_thread(move || {
+            if let Ok(gtk_window) = main_window.gtk_window() {
+                crate::portal_window::send_name(&gtk_window, sender);
+            }
+        });
+        let name = match asked {
+            Ok(()) => blocking(move || receiver.recv_timeout(PARENT_NAME_WAIT).unwrap_or_default())
+                .await
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        PortalParent { window: window.clone(), name }
+    }
+
+    // A Wayland handle is given back to the compositor; an X11 id needs
+    // nothing.
+    fn release(self) {
+        if !self.name.starts_with("wayland:") {
+            return;
+        }
+        let main_window = self.window.clone();
+        let _ = self.window.run_on_main_thread(move || {
+            if let Ok(gtk_window) = main_window.gtk_window() {
+                crate::portal_window::forget_name(&gtk_window);
+            }
+        });
     }
 }
 

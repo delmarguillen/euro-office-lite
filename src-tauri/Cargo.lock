@@ -818,6 +818,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "flate2",
+ "gdkwayland-sys",
  "gdkx11",
  "getrandom 0.3.4",
  "gtk",
