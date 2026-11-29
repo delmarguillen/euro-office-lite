@@ -8,6 +8,9 @@ use std::io::Read;
 const INFLATED_MAX_BYTES: u64 = 64 * 1024 * 1024;
 // The most cross-reference sections followed back through /Prev.
 const SECTIONS_MAX: usize = 4096;
+// The most arrays and dictionaries one inside another, the one being read
+// included: qpdf and poppler stop at 500 too, so no file they open is refused.
+const NESTING_MAX: usize = 500;
 
 pub fn page_count(pdf: &[u8]) -> Result<usize, String> {
     let index = Index::read(pdf)?;
@@ -409,16 +412,53 @@ fn unsigned(bytes: &[u8], pos: usize) -> Option<(i64, usize)> {
     Some((text.parse().ok()?, pos + digits))
 }
 
-// The offset after the value that starts at `pos`. A reference, "12 0 R", is
-// one value.
-fn value_end(bytes: &[u8], pos: usize) -> Result<usize, String> {
-    let rest = bytes.get(pos..).unwrap_or_default();
-    if rest.starts_with(b"<<") {
-        return Ok(Dict::at(bytes, pos)?.end);
+// The offset after the value that starts at `pos`. An array or a dictionary
+// is walked to its end in a loop, not by recursion: however deep a file nests
+// them, the stack does not grow.
+fn value_end(bytes: &[u8], mut pos: usize) -> Result<usize, String> {
+    // The mark that closes each array and dictionary still open.
+    let mut open: Vec<&[u8]> = Vec::new();
+    loop {
+        let rest = bytes.get(pos..).unwrap_or_default();
+        let end = if let Some(close) = closing_mark_of(rest) {
+            open.push(close);
+            pos + close.len()
+        } else if open.last().is_some_and(|close| rest.starts_with(close)) {
+            pos + open.pop().map_or(0, <[u8]>::len)
+        } else if rest.is_empty() && !open.is_empty() {
+            return Err("an array or a dictionary without an end".to_string());
+        } else {
+            plain_value_end(bytes, pos)?
+        };
+        // The dictionary this value is in counts as one level.
+        if open.len() >= NESTING_MAX {
+            return Err("arrays and dictionaries nested too deep".to_string());
+        }
+        if open.is_empty() {
+            return Ok(end);
+        }
+        pos = skip_space(bytes, end);
     }
+}
+
+// "<<" opens a dictionary, which ">>" closes, and "[" an array, which "]"
+// closes. None for any other value.
+fn closing_mark_of(rest: &[u8]) -> Option<&'static [u8]> {
+    if rest.starts_with(b"<<") {
+        return Some(b">>");
+    }
+    if rest.starts_with(b"[") {
+        return Some(b"]");
+    }
+    None
+}
+
+// The offset after a value that holds no other value. A reference, "12 0 R",
+// is one value.
+fn plain_value_end(bytes: &[u8], pos: usize) -> Result<usize, String> {
+    let rest = bytes.get(pos..).unwrap_or_default();
     match rest.first() {
         None => Err("a value was expected".to_string()),
-        Some(b'[') => array_end(bytes, pos),
         Some(b'(') => string_end(bytes, pos),
         Some(b'<') => Ok(pos + distance_to(rest, b">")? + 1),
         Some(b'/') => Ok(token_end(bytes, pos + 1)),
@@ -431,17 +471,6 @@ fn reference_end(bytes: &[u8], pos: usize) -> Option<usize> {
     let (_, after_generation) = unsigned(bytes, skip_space(bytes, after_object))?;
     let mark = skip_space(bytes, after_generation);
     (bytes.get(mark) == Some(&b'R')).then_some(mark + 1)
-}
-
-fn array_end(bytes: &[u8], pos: usize) -> Result<usize, String> {
-    let mut pos = skip_space(bytes, pos + 1);
-    while pos < bytes.len() {
-        if bytes[pos] == b']' {
-            return Ok(pos + 1);
-        }
-        pos = skip_space(bytes, value_end(bytes, pos)?);
-    }
-    Err("an array without an end".to_string())
 }
 
 // A string in parentheses: they nest, and a backslash escapes the next byte.
@@ -577,6 +606,50 @@ mod tests {
         assert_eq!(dict.value("E"), Some(&b"<AB>"[..]));
         assert_eq!(dict.name("F"), Some("G".to_string()));
         assert_eq!(dict.integer("H"), Some(5));
+    }
+
+    #[test]
+    fn a_value_that_does_not_end_is_an_error() {
+        assert!(Dict::at(b"<< /A [1 [2] ", 0).is_err());
+        assert!(Dict::at(b"<< /A << /B 1 ", 0).is_err());
+        assert!(Dict::at(b"<< /A [ << /B 1 ] ", 0).is_err());
+    }
+
+    // A catalog whose /Nested holds `depth` arrays or dictionaries, one
+    // inside another: with the catalog itself, `depth` + 1 levels.
+    fn pdf_with_nested(open: &str, close: &str, depth: usize) -> Vec<u8> {
+        let nested = format!("{}0{}", open.repeat(depth), close.repeat(depth));
+        let catalog = format!("1 0 obj\n<< /Pages 2 0 R /Nested {} >>\nendobj\n", nested);
+        let page_tree = "2 0 obj\n<< /Count 1 /Kids [] >>\nendobj\n";
+        let table = catalog.len() + page_tree.len();
+        format!(
+            "{}{}xref\n0 3\n0000000000 65535 f \n{:010} 00000 n \n{:010} 00000 n \ntrailer\n<< /Root 1 0 R >>\nstartxref\n{}\n",
+            catalog,
+            page_tree,
+            0,
+            catalog.len(),
+            table
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn values_nested_up_to_the_limit_are_read() {
+        assert_eq!(page_count(&pdf_with_nested("[", "]", NESTING_MAX - 1)), Ok(1));
+        assert_eq!(page_count(&pdf_with_nested("<</A ", ">>", NESTING_MAX - 1)), Ok(1));
+    }
+
+    #[test]
+    fn values_nested_one_level_past_the_limit_are_an_error() {
+        assert!(page_count(&pdf_with_nested("[", "]", NESTING_MAX)).is_err());
+        assert!(page_count(&pdf_with_nested("<</A ", ">>", NESTING_MAX)).is_err());
+    }
+
+    // Read by recursion, this depth overflows the stack and ends the process.
+    #[test]
+    fn values_nested_far_past_the_limit_are_an_error() {
+        assert!(page_count(&pdf_with_nested("[", "]", 1_000_000)).is_err());
+        assert!(page_count(&pdf_with_nested("<</A ", ">>", 1_000_000)).is_err());
     }
 
     #[test]
