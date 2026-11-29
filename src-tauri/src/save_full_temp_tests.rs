@@ -119,6 +119,7 @@ impl Setup {
             self.fontdata.as_deref().expect("a PDF needs editors/"),
             &|_| {},
             None,
+            crate::x2t_task::SheetsInPdf::Active,
         )
     }
 }
