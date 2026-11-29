@@ -1293,6 +1293,55 @@ function _eoWithSheetLocale(ref, args) {
   return args;
 }
 
+// c_oAscPrintType.EntireWorkbook in sdkjs: "All sheets" in the print panel
+// and in the PDF export of the spreadsheet editor.
+var EO_PRINT_ENTIRE_WORKBOOK = 1;
+
+// The arguments of a command that writes a PDF of the open spreadsheet, with
+// all its sheets when the editor asked for them. The backend prints the
+// active sheet when told nothing, so the active sheets and the selection of
+// the editor are sent as nothing: what they print does not change.
+function _eoWithAllSheets(args, printType, ignorePrintArea) {
+  if (window.AscDesktopEditor._currentDocType !== 'cell') return args;
+  if (printType !== EO_PRINT_ENTIRE_WORKBOOK) return args;
+  args.allSheets = true;
+  if (ignorePrintArea === true) args.ignorePrintArea = true;
+  return args;
+}
+
+// What the print panel picked. sdkjs leaves it in the editor window for the
+// native print of the desktop app to read (_printDesktop in cell/api.js). It
+// is taken out as it is read: Ctrl+P prints without the panel and must not
+// print what an earlier panel picked.
+function _eoTakePrintPanelChoice(ref) {
+  if (!ref.ew) return null;
+  var options = ref.ew.AscDesktopEditor_PrintOptions;
+  ref.ew.AscDesktopEditor_PrintOptions = undefined;
+  var picked = options && options.advancedOptions;
+  if (!picked || typeof picked.asc_getPrintType !== 'function') return null;
+  return picked;
+}
+
+function _eoWithSheetsOfPrintPanel(args, picked) {
+  if (!picked) return args;
+  var ignorePrintArea = typeof picked.asc_getIgnorePrintArea === 'function' && picked.asc_getIgnorePrintArea();
+  return _eoWithAllSheets(args, picked.asc_getPrintType(), ignorePrintArea);
+}
+
+// What the PDF export picked: sdkjs hands it to LocalFileSave as JSON
+// (DesktopOfflineAppDocumentStartSave in cell/Local/api.js).
+function _eoWithSheetsOfExport(args, jsonOptions) {
+  var options = null;
+  try {
+    options = JSON.parse(jsonOptions);
+  } catch(e) {
+    return args;
+  }
+  if (!options || !options.adjustOptions) return args;
+  var layout = options.spreadsheetLayout || {};
+  return _eoWithAllSheets(args, options.adjustOptions.printType, layout.ignorePrintArea);
+}
+
 // The PDF editor's changes to the open PDF, in base64. They describe the file
 // as it was opened; the backend applies them to it.
 function _eoPdfChanges(ref) {
@@ -3876,7 +3925,10 @@ window.AscDesktopEditor = {
           var pathExt = target.name.split('.').pop().toLowerCase();
           try {
             var saveArgs = { token: target.token };
-            if (pathExt === 'pdf') saveArgs = _eoWithSheetLocale(ref, saveArgs);
+            if (pathExt === 'pdf') {
+              saveArgs = _eoWithSheetLocale(ref, saveArgs);
+              saveArgs = _eoWithSheetsOfExport(saveArgs, jsonOptions);
+            }
             var answer = await invoke('save_file_as', saveArgs);
             keepsDocument = pathExt === 'pdf' || answer === _EO_SAVED_COPY;
             if (!keepsDocument) {
@@ -4195,6 +4247,7 @@ window.AscDesktopEditor = {
 
     var ref = _getEditor();
     if (!ref.editor) return;
+    var picked = _eoTakePrintPanelChoice(ref);
     if (_eoPrintRunning) {
       await _eoRefusePrint();
       return;
@@ -4213,7 +4266,8 @@ window.AscDesktopEditor = {
         await invoke('print_document', { pdfChanges: _eoPdfChanges(ref) });
       } else {
         await _eoWriteEditorBin(ref);
-        await invoke('print_document', _eoWithSheetLocale(ref, {}));
+        var printArgs = _eoWithSheetsOfPrintPanel(_eoWithSheetLocale(ref, {}), picked);
+        await invoke('print_document', printArgs);
       }
 
       if (printerName) {

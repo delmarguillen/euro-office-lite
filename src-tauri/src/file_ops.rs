@@ -559,6 +559,7 @@ async fn open_file_inner(
         &state.temp_dir.to_string_lossy(),
         input_copy.options.or(text_options),
         None,
+        crate::x2t_task::SheetsInPdf::Active,
     )
     .await;
     drop(input_copy);
@@ -627,7 +628,8 @@ pub async fn save_file(
     crate::save_target::check_writable_destination(&dest)?;
 
     let format_to = detect_format(&dest);
-    save_editor_bin(&app, &state, &dest, format_to, None).await?;
+    let active = crate::x2t_task::SheetsInPdf::Active;
+    save_editor_bin(&app, &state, &dest, format_to, None, active).await?;
 
     // The 0-byte file this document was opened from now holds a real document,
     // so it earns its place in the recent list (#33).
@@ -657,15 +659,20 @@ pub async fn save_file_as(
     token: String,
     // The locale chosen in the spreadsheet editor, for a PDF export.
     lcid: Option<i64>,
+    // "All sheets" in the spreadsheet editor's PDF export, and whether print
+    // areas are ignored with it.
+    all_sheets: Option<bool>,
+    ignore_print_area: Option<bool>,
 ) -> Result<String, String> {
     let lcid = crate::x2t_task::checked_lcid(lcid)?;
+    let sheets = crate::x2t_task::SheetsInPdf::chosen(all_sheets, ignore_print_area);
     let dest = state.grants.resolve(&token, GrantKind::Save)?;
     let claim = crate::new_window::claim_for_save(&state, &dest)?;
     crate::save_target::check_writable_destination(&dest)?;
     let path = dest.to_string_lossy().to_string();
     let current = state.current_file.lock().unwrap().clone();
     let plan = save_as_plan(current.as_deref(), &dest);
-    save_editor_bin(&app, &state, &dest, plan.format_to, lcid).await?;
+    save_editor_bin(&app, &state, &dest, plan.format_to, lcid, sheets).await?;
 
     // A copy leaves the document itself untouched (current_file keeps pointing
     // at the editable file), so it does not belong in the list either.
@@ -723,6 +730,7 @@ async fn save_editor_bin(
     dest: &Path,
     format_to: i32,
     pdf_lcid: Option<u32>,
+    pdf_sheets: crate::x2t_task::SheetsInPdf,
 ) -> Result<(), String> {
     let input = state.temp_dir.join("Editor.bin");
     let temp_dir = state.temp_dir.to_string_lossy().to_string();
@@ -737,6 +745,7 @@ async fn save_editor_bin(
             &temp_dir,
             text_options,
             pdf_lcid,
+            pdf_sheets,
         )
         .await
     };
@@ -1004,15 +1013,20 @@ pub async fn write_editor_bin(
 
 // `pdf_changes` is set when a PDF is open: what prints is that PDF with the
 // editor's changes applied. Otherwise the Editor.bin written before, with
-// `lcid`, the locale chosen in the spreadsheet editor, when there is one.
+// `lcid`, the locale chosen in the spreadsheet editor, when there is one, and
+// with every sheet when its print panel said "All sheets" (`all_sheets`,
+// and `ignore_print_area` with it).
 #[tauri::command]
 pub async fn print_document(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     pdf_changes: Option<String>,
     lcid: Option<i64>,
+    all_sheets: Option<bool>,
+    ignore_print_area: Option<bool>,
 ) -> Result<String, String> {
     let lcid = crate::x2t_task::checked_lcid(lcid)?;
+    let sheets = crate::x2t_task::SheetsInPdf::chosen(all_sheets, ignore_print_area);
     // A failed print leaves nothing for the viewer to open.
     *state.last_print_pdf.lock().unwrap() = None;
 
@@ -1050,6 +1064,7 @@ pub async fn print_document(
         &state.temp_dir.to_string_lossy(),
         None,
         lcid,
+        sheets,
     )
     .await
     .map_err(|error| {
@@ -1646,6 +1661,7 @@ pub async fn convert_for_insert(
         &insert_dir.to_string_lossy(),
         None,
         None,
+        crate::x2t_task::SheetsInPdf::Active,
     )
     .await;
     drop(input_copy);

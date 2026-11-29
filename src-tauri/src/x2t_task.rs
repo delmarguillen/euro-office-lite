@@ -622,8 +622,47 @@ fn locale_params(lcid: Option<u32>) -> String {
     }
 }
 
-// `lcid` is the locale chosen in the spreadsheet editor; None for the other
-// editors.
+// Which sheets of a spreadsheet go into its PDF, as chosen in the editor's
+// print panel or PDF export. The other editors have nothing to choose.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SheetsInPdf {
+    // What x2t prints when it is told nothing: the active sheet.
+    #[default]
+    Active,
+    // Every visible sheet, in the order of the tabs. `ignore_print_area`
+    // prints each one whole, not only the print area set on it.
+    All { ignore_print_area: bool },
+}
+
+impl SheetsInPdf {
+    // The choice as the bridge sends it: `all_sheets` for "All sheets", and
+    // `ignore_print_area` when the editor said so with it.
+    pub fn chosen(all_sheets: Option<bool>, ignore_print_area: Option<bool>) -> SheetsInPdf {
+        if all_sheets != Some(true) {
+            return SheetsInPdf::Active;
+        }
+        SheetsInPdf::All { ignore_print_area: ignore_print_area == Some(true) }
+    }
+}
+
+// c_oAscPrintType.EntireWorkbook in sdkjs (common/commonDefines.js).
+const PRINT_ENTIRE_WORKBOOK: u32 = 1;
+
+// x2t hands m_sJsonParams to sdkjs as the options of the PDF (asc_nativePrint
+// in cell/api.js). Without them sdkjs prints the active sheet and nothing
+// else; with them, the sheets of the print type, hidden ones left out.
+fn sheets_params(sheets: SheetsInPdf) -> String {
+    let SheetsInPdf::All { ignore_print_area } = sheets else {
+        return String::new();
+    };
+    format!(
+        "<m_sJsonParams>{{\"spreadsheetLayout\":{{\"ignorePrintArea\":{}}},\"adjustOptions\":{{\"printType\":{}}}}}</m_sJsonParams>\n",
+        ignore_print_area, PRINT_ENTIRE_WORKBOOK
+    )
+}
+
+// `lcid` is the locale chosen in the spreadsheet editor, and `sheets` the
+// sheets chosen there; None and Active for the other editors.
 #[allow(clippy::too_many_arguments)]
 pub fn convert_to_pdf(
     binaries_dir: &std::path::Path,
@@ -634,8 +673,9 @@ pub fn convert_to_pdf(
     fontdata_dir: &std::path::Path,
     log: &dyn Fn(&str),
     lcid: Option<u32>,
+    sheets: SheetsInPdf,
 ) -> Result<String, String> {
-    let extra = locale_params(lcid);
+    let extra = locale_params(lcid) + &sheets_params(sheets);
     run_x2t_to_pdf(
         binaries_dir,
         exe_dir,
@@ -2455,6 +2495,39 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
     }
 
     #[test]
+    fn all_sheets_of_a_spreadsheet_are_asked_of_x2t_as_the_entire_workbook() {
+        let all = SheetsInPdf::All { ignore_print_area: false };
+        assert_eq!(
+            sheets_params(all),
+            "<m_sJsonParams>{\"spreadsheetLayout\":{\"ignorePrintArea\":false},\"adjustOptions\":{\"printType\":1}}</m_sJsonParams>\n"
+        );
+        let whole = SheetsInPdf::All { ignore_print_area: true };
+        assert!(sheets_params(whole).contains("\"ignorePrintArea\":true"));
+        let xml = pdf_params_xml_with("/d/in.bin", "/d/out.pdf", "/f", "/f/AllFonts.js", &sheets_params(all));
+        assert!(xml.contains("</m_sAllFontsPath>\n<m_sJsonParams>"), "{xml}");
+        assert!(xml.contains("</m_sJsonParams>\n<options>"), "{xml}");
+    }
+
+    // x2t prints the active sheet when it gets no options at all: the active
+    // sheets and the selection of the editor are left as they were.
+    #[test]
+    fn the_active_sheet_is_asked_of_x2t_with_no_options() {
+        assert_eq!(sheets_params(SheetsInPdf::Active), "");
+        let xml = pdf_params_xml_with("/d/in.bin", "/d/out.pdf", "/f", "/f/AllFonts.js", &sheets_params(SheetsInPdf::Active));
+        assert!(!xml.contains("m_sJsonParams"), "{xml}");
+    }
+
+    #[test]
+    fn all_sheets_are_only_what_the_editor_asked_for_in_so_many_words() {
+        assert_eq!(SheetsInPdf::chosen(None, None), SheetsInPdf::Active);
+        assert_eq!(SheetsInPdf::chosen(Some(false), Some(true)), SheetsInPdf::Active);
+        assert_eq!(SheetsInPdf::chosen(None, Some(true)), SheetsInPdf::Active);
+        assert_eq!(SheetsInPdf::chosen(Some(true), None), SheetsInPdf::All { ignore_print_area: false });
+        assert_eq!(SheetsInPdf::chosen(Some(true), Some(false)), SheetsInPdf::All { ignore_print_area: false });
+        assert_eq!(SheetsInPdf::chosen(Some(true), Some(true)), SheetsInPdf::All { ignore_print_area: true });
+    }
+
+    #[test]
     fn a_pdf_without_x2t_logs_the_discovery_failure() {
         let (root, binaries, fontdata) = app_without_cache("pdf-no-x2t");
         let temp = root.join("temp/1-1");
@@ -2463,6 +2536,7 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
         let lines = logged(|log| {
             result = Some(convert_to_pdf(
                 &binaries, None, "/d/in.docx", "/d/out.pdf", &temp, &fontdata, log, None,
+                SheetsInPdf::Active,
             ));
         });
 
@@ -2489,6 +2563,7 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
         let lines = logged(|log| {
             result = Some(convert_to_pdf(
                 &binaries, None, "/d/in.docx", "/d/out.pdf", &temp, &fontdata, log, None,
+                SheetsInPdf::Active,
             ));
         });
 
@@ -2803,6 +2878,7 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
             fontdata,
             &|_: &str| {},
             None,
+            SheetsInPdf::Active,
         )
     }
 
