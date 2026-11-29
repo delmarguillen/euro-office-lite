@@ -5,21 +5,16 @@ use gtk::gio;
 use gtk::gio::prelude::*;
 use gtk::glib;
 use std::cell::RefCell;
+use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 
 const PORTAL_BUS: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PRINT_INTERFACE: &str = "org.freedesktop.portal.Print";
 const REQUEST_INTERFACE: &str = "org.freedesktop.portal.Request";
-
-// xdg-desktop-portal-gtk closes file descriptor 0 while it removes its dialog,
-// after answering PreparePrint. A file that arrives meanwhile can get that
-// number and be closed with it: the print is lost and still reported as done.
-const DIALOG_REMOVAL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -46,14 +41,13 @@ fn carried_out(code: u32) -> bool {
 // `parent` names the window the dialog opens over, empty for none.
 // Blocks until the dialog is closed: call it from a worker thread.
 pub fn print_pdf(pdf: &Path, title: &str, parent: &str) -> Result<Outcome, Failure> {
-    let file = std::fs::File::open(pdf).map_err(|e| Failure::Failed(e.to_string()))?;
     let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
         .map_err(|e| Failure::Unavailable(e.to_string()))?;
     // The Response signals arrive in this context, on this thread.
     let context = glib::MainContext::new();
     let portal = Portal { connection: &connection, context: &context, title, parent };
     context
-        .with_thread_default(|| portal.print(&file))
+        .with_thread_default(|| portal.print(pdf))
         .map_err(|e| Failure::Unavailable(e.to_string()))?
 }
 
@@ -68,7 +62,7 @@ impl Portal<'_> {
     // PreparePrint shows the dialog and answers with a token for the settings
     // chosen in it. Print with that token sends the file without asking again.
     // The KDE portal prints nothing without the token.
-    fn print(&self, file: &std::fs::File) -> Result<Outcome, Failure> {
+    fn print(&self, pdf: &Path) -> Result<Outcome, Failure> {
         let (code, results) = self.prepare().map_err(Failure::Unavailable)?;
         if !carried_out(code) {
             return Ok(Outcome::Cancelled);
@@ -78,12 +72,7 @@ impl Portal<'_> {
             .ok()
             .flatten()
             .ok_or_else(|| Failure::Failed("the print dialog gave no token".into()))?;
-        std::thread::sleep(DIALOG_REMOVAL);
-
-        let descriptors = gio::UnixFDList::new();
-        let index = descriptors
-            .append(file.as_raw_fd())
-            .map_err(|e| Failure::Failed(e.to_string()))?;
+        let (descriptors, index) = descriptors_for(pdf).map_err(Failure::Failed)?;
         let arguments =
             print_arguments(self.parent, self.title, index, print_token, &next_handle_token());
         // The Response to Print is not waited for, as GTK does not: the KDE
@@ -155,6 +144,22 @@ impl Portal<'_> {
             .map_err(|e| e.to_string())?;
         accepted(&reply)
     }
+}
+
+// The files handed over with Print, and which of them is the document.
+// xdg-desktop-portal-gtk closes file descriptor 0 when it removes the dialog
+// of PreparePrint; in a portal with 0 free, the first file of a message that
+// arrives before that gets that number and is closed with it. The document
+// goes second, behind another handle to the same PDF.
+fn descriptors_for(pdf: &Path) -> Result<(gio::UnixFDList, i32), String> {
+    let descriptors = gio::UnixFDList::new();
+    let mut index = 0;
+    for _ in 0..2 {
+        let file = File::open(pdf).map_err(|e| e.to_string())?;
+        // The list keeps its own duplicate; `file` closes here.
+        index = descriptors.append(file.as_raw_fd()).map_err(|e| e.to_string())?;
+    }
+    Ok((descriptors, index))
 }
 
 // The code and the results of a Response signal, (ua{sv}). A signal of any
@@ -270,6 +275,16 @@ mod tests {
     }
 
     #[test]
+    fn the_document_is_not_the_first_file_handed_over() {
+        let pdf = std::env::temp_dir().join(format!("eo-print-portal-{}.pdf", std::process::id()));
+        std::fs::write(&pdf, b"%PDF-1.4\n").unwrap();
+        let (descriptors, index) = descriptors_for(&pdf).unwrap();
+        std::fs::remove_file(&pdf).unwrap();
+        assert_eq!(descriptors.length(), 2);
+        assert_eq!(index, 1);
+    }
+
+    #[test]
     fn prepare_print_has_the_signature_of_the_portal() {
         let arguments = prepare_arguments("x11:2a", "report.docx", "eurooffice_7_0");
         assert_eq!(arguments.type_().as_str(), "(ssa{sv}a{sv}a{sv})");
@@ -283,8 +298,10 @@ mod tests {
 
     #[test]
     fn print_carries_the_file_and_the_token_of_the_dialog() {
-        let arguments = print_arguments("", "report.docx", 0, 99, "eurooffice_7_1");
+        let arguments = print_arguments("", "report.docx", 1, 99, "eurooffice_7_1");
         assert_eq!(arguments.type_().as_str(), "(ssha{sv})");
+        let file = arguments.child_value(2).get::<glib::variant::Handle>();
+        assert_eq!(file.map(|handle| handle.0), Some(1));
         let options = glib::VariantDict::new(Some(&arguments.child_value(3)));
         assert_eq!(options.lookup::<u32>("token").unwrap(), Some(99));
         assert_eq!(
