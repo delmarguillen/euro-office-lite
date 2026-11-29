@@ -68,9 +68,10 @@ function Get-ConfigDir {
     return (Join-Path $env:APPDATA $AppIdentifier)
 }
 
-# temp_layout.rs: logs and per-instance folders live in %TEMP%\euro-office-lite.
+# temp_layout.rs: logs and per-instance folders live in the app's folder of
+# %LOCALAPPDATA%, in tmp.
 function Get-TempRoot {
-    return (Join-Path ([System.IO.Path]::GetTempPath()) $AppName)
+    return (Join-Path (Join-Path $env:LOCALAPPDATA $AppIdentifier) 'tmp')
 }
 
 function Get-RecoverEntries {

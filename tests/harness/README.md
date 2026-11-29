@@ -227,7 +227,7 @@ Exit status as in run.sh.
   from the installed one, and stops (exit 2) unless
   `codesign --verify --deep --strict` passes.
 - The app is started with `open -a`; its log is
-  `/tmp/euro-office-lite-<uid>/js-debug-*.log`. `mac/follow_log.py` copies
+  `~/Library/Caches/org.euro-office.lite/tmp/js-debug-*.log`. `mac/follow_log.py` copies
   to the `app.log` of the case the lines that log gets after the start, and
   the standard output and error of the app, which `open --stdout --stderr`
   write next to it (`app.log.stdout`, `app.log.stderr`).
