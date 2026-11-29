@@ -353,7 +353,7 @@ pub fn prepare_editor_input_in(
     Ok(input)
 }
 
-// A TXT or CSV copy is UTF-32: up to four bytes for each byte of the file.
+// A TXT or CSV copy is at most UTF-32: up to four bytes for each byte of the file.
 const TEXT_COPY_FACTOR: u64 = 4;
 
 fn copy_dir_for(
@@ -579,7 +579,8 @@ fn read_copy(
 pub const EMPTY_FILE_ERROR: &str = "empty-file";
 
 // Start of the error of a TXT or CSV that is not opened because x2t would not
-// read the text it holds: text that is not valid in its encoding, or a NUL.
+// read the text it holds: text that is not valid in its encoding, a NUL, or a
+// text x2t would read as another format from any copy.
 // The bridge has a message for it (_eoOpenErrorText).
 pub const TEXT_NOT_READABLE_ERROR: &str = "text-not-readable";
 
@@ -1591,6 +1592,28 @@ mod tests {
             assert_eq!(refused.err(), Some(format!("{}: {}", TEXT_NOT_READABLE_ERROR, detail)), "{name}");
             assert_eq!(files_in(&work_dir), 0, "{name}");
         }
+    }
+
+    #[test]
+    fn a_text_whose_utf32_le_copy_starts_like_a_sheet_opens_from_utf32_be() {
+        for name in ["people.txt", "people.csv"] {
+            let (input, _) = text_editor_input(name, "\u{409}\u{443}\u{434}\u{438},1\n".as_bytes());
+
+            let options = input.unwrap().options.unwrap();
+            assert_eq!(options.encoding, crate::text_import::ENCODING_UTF32_BE, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_csv_x2t_would_read_as_another_format_is_not_readable_and_leaves_no_copy() {
+        let namespace = "xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"";
+        let text = format!("\u{409}\u{443},\u{1F600}\n{namespace},2\n");
+
+        let (refused, work_dir) = text_editor_input("people.csv", text.as_bytes());
+
+        let detail = "a text x2t would read as an Office document in a single XML";
+        assert_eq!(refused.err(), Some(format!("{}: {}", TEXT_NOT_READABLE_ERROR, detail)));
+        assert_eq!(files_in(&work_dir), 0);
     }
 
     #[test]
