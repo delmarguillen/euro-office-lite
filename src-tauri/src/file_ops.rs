@@ -583,6 +583,18 @@ async fn open_file_inner(
         );
         return Err(error);
     }
+    // Nor is it proof that x2t read a TXT or CSV as the text it is.
+    if let Some(kind) = text_kind {
+        super::converter::check_text_editor_bin(kind, &output).map_err(|error| {
+            log_event(
+                &state,
+                &format!("[OPEN] failed file={} error={}", file_name, error),
+            );
+            // What is not the document must not be left for a save or a print.
+            let _ = std::fs::remove_file(&output);
+            error
+        })?;
+    }
     let media_count = std::fs::read_dir(state.temp_dir.join("media"))
         .map(|entries| entries.filter_map(Result::ok).count())
         .unwrap_or(0);

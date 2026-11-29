@@ -87,6 +87,7 @@ fn open_and_save(name: &str, content: &[u8]) -> Result<Vec<u8>, String> {
     let opened = convert(input.path(), &editor_bin, EDITOR_BIN, &dir, input.options.or(Some(options)));
     drop(input);
     opened?;
+    crate::converter::check_text_editor_bin(kind, &editor_bin)?;
 
     let saved = dir.join("saved").join(name);
     std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
@@ -424,4 +425,34 @@ fn real_x2t_is_not_given_a_txt_outside_the_bmp_that_is_xml_with_an_html_or_svg_r
         let refused = open_and_save("a.txt", text.as_bytes()).expect_err(label);
         assert!(refused.starts_with(crate::converter::TEXT_NOT_READABLE_ERROR), "{label}: {refused}");
     }
+}
+
+// Whether the type check accepts the Editor.bin x2t writes from the UTF-32 LE
+// copy of a text that starts with `first`: the copy the app no longer makes.
+fn utf32_le_copy_passes_the_type_check(name: &str, first: char) -> bool {
+    let dir = fresh_dir();
+    let kind = TextKind::for_path(Path::new(name)).unwrap();
+    let text = format!("{first}\u{443}\u{434}\u{438},1\nb,2");
+    let copy = dir.join(name);
+    let utf32le: Vec<u8> = text.chars().flat_map(|c| (c as u32).to_le_bytes()).collect();
+    std::fs::write(&copy, utf32le).unwrap();
+    let detected = crate::text_import::detect(text.as_bytes(), true, kind);
+    let options = TextOptions { encoding: crate::text_import::ENCODING_UTF32_LE, ..detected };
+    let editor_bin = dir.join("Editor.bin");
+    convert(&copy, &editor_bin, EDITOR_BIN, &dir, Some(options)).expect(name);
+    let passes = crate::converter::check_text_editor_bin(kind, &editor_bin).is_ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    passes
+}
+
+// x2t exits with 0 for all four. It reads the copy that starts with U+0409 as
+// an Excel sheet and the one that starts with U+A5DB as a Word document, so the
+// type check only refuses the TXT of the first and the CSV of the second.
+#[test]
+#[ignore]
+fn real_x2t_writes_another_editor_bin_from_a_copy_that_starts_like_a_sheet_or_a_document() {
+    assert!(!utf32_le_copy_passes_the_type_check("sheet.txt", '\u{409}'));
+    assert!(utf32_le_copy_passes_the_type_check("sheet.csv", '\u{409}'));
+    assert!(utf32_le_copy_passes_the_type_check("document.txt", '\u{A5DB}'));
+    assert!(!utf32_le_copy_passes_the_type_check("document.csv", '\u{A5DB}'));
 }

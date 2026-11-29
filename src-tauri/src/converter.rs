@@ -579,8 +579,9 @@ fn read_copy(
 pub const EMPTY_FILE_ERROR: &str = "empty-file";
 
 // Start of the error of a TXT or CSV that is not opened because x2t would not
-// read the text it holds: text that is not valid in its encoding, a NUL, or a
-// text x2t would read as another format from any copy.
+// read the text it holds: text that is not valid in its encoding, a NUL, a
+// text x2t would read as another format from any copy, or one it did read as
+// another kind of document.
 // The bridge has a message for it (_eoOpenErrorText).
 pub const TEXT_NOT_READABLE_ERROR: &str = "text-not-readable";
 
@@ -597,6 +598,35 @@ fn read_copy_error(error: std::io::Error) -> String {
         return format!("{}: {}", TEXT_NOT_READABLE_ERROR, error);
     }
     format!("read copy: {}", error)
+}
+
+// The first bytes of the Editor.bin x2t writes for the document editor and for
+// the spreadsheet editor.
+const DOCUMENT_EDITOR_BIN: &[u8] = b"DOCY";
+const SPREADSHEET_EDITOR_BIN: &[u8] = b"XLSY";
+
+// x2t picks what a file is from its bytes and can exit with 0 after reading a
+// TXT as a sheet or a CSV as a document. Such an Editor.bin does not hold the
+// text, and saving it would replace the file.
+pub fn check_text_editor_bin(
+    kind: crate::text_import::TextKind,
+    editor_bin: &std::path::Path,
+) -> Result<(), String> {
+    use crate::text_import::TextKind;
+    use std::io::Read;
+    let (expected, read_as) = match kind {
+        TextKind::Txt => (DOCUMENT_EDITOR_BIN, "x2t did not read the TXT as a text document"),
+        TextKind::Csv => (SPREADSHEET_EDITOR_BIN, "x2t did not read the CSV as a spreadsheet"),
+    };
+    let file = std::fs::File::open(editor_bin).map_err(|e| e.to_string())?;
+    let mut start = Vec::new();
+    file.take(expected.len() as u64)
+        .read_to_end(&mut start)
+        .map_err(|e| e.to_string())?;
+    if start == expected {
+        return Ok(());
+    }
+    Err(format!("{}: {}", TEXT_NOT_READABLE_ERROR, read_as))
 }
 
 // The copy x2t reads an ODF package from when one of its picture references has
@@ -1614,6 +1644,31 @@ mod tests {
         let detail = "a text x2t would read as an Office document in a single XML";
         assert_eq!(refused.err(), Some(format!("{}: {}", TEXT_NOT_READABLE_ERROR, detail)));
         assert_eq!(files_in(&work_dir), 0);
+    }
+
+    fn editor_bin_check(name: &str, content: &[u8]) -> Result<(), String> {
+        use crate::text_import::TextKind;
+        let (editor_bin, _) = original_and_work_dir("Editor.bin", content);
+        let kind = TextKind::for_path(std::path::Path::new(name)).unwrap();
+        check_text_editor_bin(kind, &editor_bin)
+    }
+
+    #[test]
+    fn the_editor_bin_of_a_txt_is_a_document_and_that_of_a_csv_a_spreadsheet() {
+        assert_eq!(editor_bin_check("a.txt", b"DOCY;v10;0;AAAA"), Ok(()));
+        assert_eq!(editor_bin_check("a.csv", b"XLSY;v10;0;AAAA"), Ok(()));
+        assert_eq!(editor_bin_check("A.TXT", b"DOCY;v10;0;AAAA"), Ok(()));
+    }
+
+    #[test]
+    fn an_editor_bin_of_another_editor_is_refused_as_text_that_is_not_readable() {
+        let txt = Err(format!("{}: x2t did not read the TXT as a text document", TEXT_NOT_READABLE_ERROR));
+        let csv = Err(format!("{}: x2t did not read the CSV as a spreadsheet", TEXT_NOT_READABLE_ERROR));
+        assert_eq!(editor_bin_check("a.txt", b"XLSY;v10;0;AAAA"), txt);
+        assert_eq!(editor_bin_check("a.txt", b"PPTY;v10;0;AAAA"), txt);
+        assert_eq!(editor_bin_check("a.csv", b"DOCY;v10;0;AAAA"), csv);
+        assert_eq!(editor_bin_check("a.txt", b"DOC"), txt);
+        assert_eq!(editor_bin_check("a.csv", b""), csv);
     }
 
     #[test]
