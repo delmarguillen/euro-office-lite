@@ -2002,8 +2002,52 @@ async function _eoFailSave(ref, err, wasModified) {
   _eoEndSaveKeepingModified(ref, wasModified);
 }
 
+// A print and a save hand the document to the backend in the same file of
+// the instance folder (Editor.bin; for a PDF, the pdf_save folder), and x2t
+// reads it for both. They take turns: a save asked for while a print runs is
+// made when the print ends.
+var _eoPrintRunning = null;
+var _eoSavesWaitingForPrint = 0;
 // Whether the print that runs has already refused another one with a notice.
 var _eoPrintBusyTold = false;
+
+function _eoBeginPrint() {
+  var print = {};
+  print.ended = new Promise(function(resolve) { print.end = resolve; });
+  _eoPrintRunning = print;
+  _eoPrintBusyTold = false;
+  window.AscDesktopEditor._isPrinting = true;
+  return print;
+}
+
+function _eoEndPrint(print) {
+  _eoPrintRunning = null;
+  window.AscDesktopEditor._isPrinting = false;
+  print.end();
+}
+
+async function _eoWaitForPrint() {
+  if (!_eoPrintRunning) return;
+  window._eoLog('[SAVE] waiting for the print to end');
+  _eoSavesWaitingForPrint += 1;
+  try {
+    await _eoPrintRunning.ended;
+  } finally {
+    _eoSavesWaitingForPrint -= 1;
+  }
+}
+
+// Tells sdkjs how a print ended, the way a save is ended, and puts back the
+// modified mark a print that went well would otherwise take away. Not while a
+// save waits for this print: sdkjs has that save open, and how it ends says
+// whether the document is saved.
+function _eoReportPrintEnd(ref, code, wasModified) {
+  if (_eoSavesWaitingForPrint > 0) return;
+  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
+    ref.ew.DesktopOfflineAppDocumentEndSave(code);
+  }
+  if (code === 0) _eoRestoreModified(wasModified);
+}
 
 // A second print would write over the PDF the first one is still printing,
 // so it is refused. The notice comes once per print: a held Ctrl+P asks again
@@ -2016,6 +2060,18 @@ async function _eoRefusePrint() {
     await window.__TAURI__.dialog.message(_t('printBusyMsg'), { title: _t('printBusy'), kind: 'info' });
   } catch(dialogErr) {
     window._eoLog('[EO] Print: notice dialog failed: ' + dialogErr);
+  }
+}
+
+// Without this a failed print looks like nothing happened.
+async function _eoTellPrintFailed(error) {
+  try {
+    await window.__TAURI__.dialog.message(
+      _eoIsFontCacheError(error) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg'),
+      { title: _t('printError'), kind: 'error' }
+    );
+  } catch(dialogErr) {
+    window._eoLog('[EO] Print: error dialog failed: ' + dialogErr);
   }
 }
 
@@ -3738,9 +3794,9 @@ window.AscDesktopEditor = {
   },
 
   LocalFileSave: async function(param, password, docinfo, fileType, jsonOptions) {
-    if (window.AscDesktopEditor._isPrinting) return;
     var begun = _eoBeginSave();
     try {
+      await _eoWaitForPrint();
       await window.AscDesktopEditor._saveDocument(param, password, docinfo, fileType, jsonOptions);
     } finally {
       _eoEndSave(begun);
@@ -4139,7 +4195,7 @@ window.AscDesktopEditor = {
 
     var ref = _getEditor();
     if (!ref.editor) return;
-    if (window.AscDesktopEditor._isPrinting) {
+    if (_eoPrintRunning) {
       await _eoRefusePrint();
       return;
     }
@@ -4147,10 +4203,10 @@ window.AscDesktopEditor = {
     // Counted with the saves while it runs. sdkjs reports nothing as saved
     // for a print: asc_Print calls this without going through asc_Save.
     var begun = _eoBeginSave();
+    var print = _eoBeginPrint();
+    var wasModified = _eoUnsavedChanges;
+    var failure = null;
     try {
-      window.AscDesktopEditor._isPrinting = true;
-      _eoPrintBusyTold = false;
-      var wasModified = _eoUnsavedChanges;
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.
@@ -4171,28 +4227,18 @@ window.AscDesktopEditor = {
         }
       }
 
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(0);
-      }
-      _eoRestoreModified(wasModified);
+      _eoReportPrintEnd(ref, 0, wasModified);
     } catch(e) {
       window._eoLog('[EO] Print: ERROR: ' + (e.message || e));
-      // Without this a failed print looks like nothing happened.
-      try {
-        await window.__TAURI__.dialog.message(
-          _eoIsFontCacheError(e) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg'),
-          { title: _t('printError'), kind: 'error' }
-        );
-      } catch(dialogErr) {
-        window._eoLog('[EO] Print: error dialog failed: ' + dialogErr);
-      }
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(1);
-      }
+      failure = e;
+      _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
-      window.AscDesktopEditor._isPrinting = false;
+      _eoEndPrint(print);
       _eoEndSave(begun);
     }
+    // After the print has ended: a save that waited for it does not also
+    // wait for this dialog to be closed.
+    if (failure) await _eoTellPrintFailed(failure);
   },
   IsSupportNativePrint: () => true,
 
