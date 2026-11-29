@@ -1,7 +1,9 @@
 // Where the app keeps its temporary files.
 //
 // The root is shared by every running instance and only holds what is safe
-// to share: the font cache and the logs. Everything that belongs to the open
+// to share: the logs and the lock instances announce their files under. It
+// is a folder of the app in the user's cache, which no cleanup of the system
+// empties while the app runs (see "Root"). Everything that belongs to the open
 // document (the Editor.bin the editor saves from, the images x2t resolves
 // next to it, x2t's own scratch) lives in instances/<millis>-<pid>/, one
 // folder per process. A folder is alive while its process holds the lock
@@ -1000,6 +1002,16 @@ pub fn recovery_media_source(root: &Path, instance: Option<&str>) -> PathBuf {
     }
 }
 
+// The images of a crashed document in the first of `roots` that has them:
+// the instance that had it open may have run under another root than the one
+// recovering it (see "Root"). None when no root has them.
+pub fn find_recovery_media(roots: &[&Path], instance: Option<&str>) -> Option<PathBuf> {
+    roots
+        .iter()
+        .map(|root| recovery_media_source(root, instance))
+        .find(|media| media.is_dir())
+}
+
 // Copies, never moves: the source can belong to an instance of an older
 // version that is still running.
 pub fn copy_media(src: &Path, dest: &Path) -> std::io::Result<usize> {
@@ -1351,25 +1363,74 @@ pub struct RootChoice {
     // Why the folder first in line is where it is, for the log. None when
     // the order is the usual one.
     pub why: Option<&'static str>,
+    // The other folders a root of this user can be: where an instance of an
+    // earlier version, or of a start that could not use the cache, has its
+    // folder. Looked into and swept (is_usable_root), never written by this
+    // instance.
+    pub others: Vec<PathBuf>,
 }
 
-// %TEMP% is already per user on Windows.
+// The folder of the root inside the app's cache folder.
+const CACHE_ROOT_DIR: &str = "tmp";
+
+// %TEMP% and %LOCALAPPDATA% are already per user on Windows. Storage Sense
+// can delete the user's temporary files that are not in use, and the files
+// of an open document are not held open, so the root is in the app's cache
+// folder; %TEMP% is where earlier versions had it.
 #[cfg(target_os = "windows")]
-pub fn temp_root(_identifier: &str) -> Result<RootChoice, String> {
-    Ok(RootChoice {
-        path: std::env::temp_dir().join("euro-office-lite"),
+pub fn temp_root(identifier: &str) -> Result<RootChoice, String> {
+    let in_temp = std::env::temp_dir().join("euro-office-lite");
+    let in_cache = user_cache_dir().map(|cache| cache.join(identifier).join(CACHE_ROOT_DIR));
+    Ok(choose_plain_root(&in_temp, in_cache.as_deref(), ensure_cache_dir))
+}
+
+// temp_root on Windows apart from the environment. The cache comes first
+// unless an instance of any version is alive in %TEMP%: instances only see
+// each other's open files in the root they share. A cache folder that cannot
+// be used leaves the root in %TEMP%, as before.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn choose_plain_root(
+    in_temp: &Path,
+    in_cache: Option<&Path>,
+    ensure: impl Fn(&Path) -> Result<(), String>,
+) -> RootChoice {
+    let Some(in_cache) = in_cache else {
+        return plain_root(in_temp, None);
+    };
+    if has_live_instance(in_temp) {
+        let mut choice = plain_root(in_temp, Some(in_cache));
+        choice.why = Some(WHY_IN_USE);
+        return choice;
+    }
+    match ensure(in_cache) {
+        Ok(()) => plain_root(in_cache, Some(in_temp)),
+        Err(reason) => {
+            let mut choice = plain_root(in_temp, Some(in_cache));
+            choice.note = Some(format!("{}: {}", in_cache.display(), reason));
+            choice
+        }
+    }
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn plain_root(path: &Path, other: Option<&Path>) -> RootChoice {
+    RootChoice {
+        path: path.to_path_buf(),
         note: None,
         why: None,
-    })
+        others: other.map(Path::to_path_buf).into_iter().collect(),
+    }
 }
 
-// On Linux and macOS the temp folder is shared by every account on the
-// machine, so the root is one folder per user, private to that user. If it
-// cannot be had (something else already sits under that name), the app's
-// cache folder in the user's home is next, which also keeps the font cache
-// across restarts. After that, a folder made new for this start: first in the
-// user's cache folder, then in the temp folder. Err when none can be had.
-// Inside a Flatpak the order of the first two can change (first_choice).
+// On Linux and macOS the root is a private folder in the app's cache folder
+// in the user's home, next to the font cache. The system's temp folder is
+// where earlier versions had it: systemd-tmpfiles and the daily cleanup of
+// macOS delete from there what has not been used for some days, also under a
+// running app, and a restart can empty it. That folder, one per user, is
+// still next in line when the cache cannot be had, and comes first while an
+// instance is alive in it (first_choice). After that, a folder made new for
+// this start: first in the cache folder, then in the temp folder. Err when
+// none can be had.
 #[cfg(unix)]
 pub fn temp_root(identifier: &str) -> Result<RootChoice, String> {
     let uid = unsafe { libc::getuid() };
@@ -1380,7 +1441,7 @@ pub fn temp_root(identifier: &str) -> Result<RootChoice, String> {
 
     let app_cache = user_cache_dir().map(|cache| cache.join(identifier));
     let counter = std::sync::atomic::AtomicU32::new(0);
-    choose_temp_root(&shared_tmp, uid, app_cache.as_deref(), in_flatpak(), || {
+    choose_temp_root(&shared_tmp, uid, app_cache.as_deref(), || {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
@@ -1402,17 +1463,26 @@ fn choose_temp_root(
     shared_tmp: &Path,
     uid: u32,
     app_cache: Option<&Path>,
-    in_flatpak: bool,
     fresh_name: impl Fn() -> String,
 ) -> Result<RootChoice, String> {
     let in_tmp = tmp_root_in(shared_tmp, uid);
-    let first = first_choice(in_flatpak, || tmp_root_in_use(&in_tmp, uid));
+    let first = first_choice(|| tmp_root_in_use(&in_tmp, uid));
     let roots = root_candidates(shared_tmp, uid, app_cache, first);
     let mut choice = choose_root(&roots.candidates, &roots.fresh_in, uid, fresh_name)?;
     if roots.candidates.first() == Some(&choice.path) {
         choice.why = roots.why_first;
     }
+    choice.others = candidates_not_chosen(&roots.candidates, &choice.path);
     Ok(choice)
+}
+
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn candidates_not_chosen(candidates: &[PathBuf], chosen: &Path) -> Vec<PathBuf> {
+    candidates
+        .iter()
+        .filter(|candidate| candidate.as_path() != chosen)
+        .cloned()
+        .collect()
 }
 
 #[cfg_attr(target_os = "windows", allow(dead_code))]
@@ -1424,25 +1494,19 @@ fn tmp_root_in(shared_tmp: &Path, uid: u32) -> PathBuf {
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FirstChoice {
-    // Outside a Flatpak.
-    TempFolder,
-    // Inside a Flatpak, while an instance is alive in its temp folder.
+    // While an instance is alive in the temp folder.
     TempFolderInUse,
-    // Inside a Flatpak, with none alive there.
+    // With none alive there.
     AppCache,
 }
 
-// Inside a Flatpak the temp folder belongs to the sandbox and is emptied when
-// the app's last process ends, but recovering a crashed document needs that
-// instance's folder afterwards: there the cache comes first. While an
-// instance of any version is alive in the temp folder, the new one joins it
-// instead: instances only see each other's open files and images in the
-// root they share. `tmp_root_in_use` is only asked inside a Flatpak.
+// The cache comes first: nothing but the app removes files from it, and it
+// is still there after a restart, when recovering a crashed document needs
+// that instance's folder. While an instance of any version is alive in the
+// temp folder, the new one joins it instead: instances only see each other's
+// open files and images in the root they share.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-fn first_choice(in_flatpak: bool, tmp_root_in_use: impl FnOnce() -> bool) -> FirstChoice {
-    if !in_flatpak {
-        return FirstChoice::TempFolder;
-    }
+fn first_choice(tmp_root_in_use: impl FnOnce() -> bool) -> FirstChoice {
     if tmp_root_in_use() {
         return FirstChoice::TempFolderInUse;
     }
@@ -1458,14 +1522,11 @@ struct RootCandidates {
     why_first: Option<&'static str>,
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 const WHY_IN_USE: &str = "a live instance is there";
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-const WHY_APP_CACHE: &str = "app cache inside the Flatpak";
 
 // `app_cache` is the app's folder in the user's cache, None when there is no
-// cache folder. The temp folder stays behind the cache, so the app still
-// starts when the cache cannot be used.
+// cache folder: then the temp folder is the only one. The temp folder stays
+// behind the cache, so the app still starts when the cache cannot be used.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn root_candidates(
     shared_tmp: &Path,
@@ -1474,27 +1535,26 @@ fn root_candidates(
     first: FirstChoice,
 ) -> RootCandidates {
     let in_tmp = tmp_root_in(shared_tmp, uid);
-    let why_tmp = (first == FirstChoice::TempFolderInUse).then_some(WHY_IN_USE);
     let Some(app_cache) = app_cache else {
         return RootCandidates {
             candidates: vec![in_tmp],
             fresh_in: vec![shared_tmp.to_path_buf()],
-            why_first: why_tmp,
+            why_first: None,
         };
     };
-    let in_cache = app_cache.join("tmp");
+    let in_cache = app_cache.join(CACHE_ROOT_DIR);
     let fresh_in = vec![app_cache.to_path_buf(), shared_tmp.to_path_buf()];
     if first == FirstChoice::AppCache {
         return RootCandidates {
             candidates: vec![in_cache, in_tmp],
             fresh_in,
-            why_first: Some(WHY_APP_CACHE),
+            why_first: None,
         };
     }
     RootCandidates {
         candidates: vec![in_tmp, in_cache],
         fresh_in,
-        why_first: why_tmp,
+        why_first: Some(WHY_IN_USE),
     }
 }
 
@@ -1507,10 +1567,21 @@ fn tmp_root_in_use(root: &Path, uid: u32) -> bool {
     has_live_instance(root)
 }
 
+// Whether a root this instance does not live in may be looked into and
+// swept: the checks temp_root makes of it, without creating anything.
+#[cfg(unix)]
+pub fn is_usable_root(root: &Path) -> bool {
+    check_private_dir(root, unsafe { libc::getuid() }).is_ok()
+}
+
+#[cfg(target_os = "windows")]
+pub fn is_usable_root(root: &Path) -> bool {
+    is_plain_dir(root)
+}
+
 // Whether an instance of any version holds its lock in `root`: the check
 // instance_alive makes. It only looks, so where no one is, nothing is created
 // or left behind.
-#[cfg_attr(target_os = "windows", allow(dead_code))]
 fn has_live_instance(root: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(root.join(INSTANCES_DIR)) else {
         return false;
@@ -1715,7 +1786,7 @@ pub fn font_root(identifier: &str, temp_root: &Path) -> RootChoice {
         return font_root_fallback(temp_root, "no user cache folder".to_string());
     };
     let preferred = font_cache_path(&user_cache, identifier);
-    choose_font_root(&preferred, temp_root, ensure_font_dir)
+    choose_font_root(&preferred, temp_root, ensure_cache_dir)
 }
 
 pub fn choose_font_root(
@@ -1728,6 +1799,7 @@ pub fn choose_font_root(
             path: preferred.to_path_buf(),
             note: None,
             why: None,
+            others: Vec::new(),
         },
         Err(reason) => font_root_fallback(temp_root, format!("{}: {}", preferred.display(), reason)),
     }
@@ -1738,24 +1810,33 @@ fn font_root_fallback(temp_root: &Path, reason: String) -> RootChoice {
         path: temp_root.to_path_buf(),
         note: Some(reason),
         why: None,
+        others: Vec::new(),
     }
 }
 
+// A folder of the app in the user's cache: the font cache, or the root.
 #[cfg(unix)]
-fn ensure_font_dir(path: &Path) -> Result<(), String> {
+fn ensure_cache_dir(path: &Path) -> Result<(), String> {
     ensure_private_dir(path, unsafe { libc::getuid() })
 }
 
 // %LOCALAPPDATA% is already private to the user; what is checked is that the
 // folder is a real one and not a link to somewhere else.
 #[cfg(target_os = "windows")]
-fn ensure_font_dir(path: &Path) -> Result<(), String> {
+fn ensure_cache_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
+    if !is_plain_dir(path) {
         return Err("not a plain folder".to_string());
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn is_plain_dir(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    !meta.file_type().is_symlink() && meta.is_dir()
 }
 
 // Names tried per folder before moving on to the next one.
@@ -1781,6 +1862,7 @@ pub fn choose_root(
                     path: candidate.clone(),
                     note: (!reasons.is_empty()).then(|| reasons.join("; ")),
                     why: None,
+                    others: Vec::new(),
                 })
             }
             Err(reason) => reasons.push(format!("{}: {}", candidate.display(), reason)),
@@ -1804,6 +1886,7 @@ pub fn choose_root(
                         path,
                         note: Some(reasons.join("; ")),
                         why: None,
+                        others: Vec::new(),
                     });
                 }
                 Err(reason) => last_error = reason,

@@ -11,9 +11,10 @@ PLATFORM_LABEL=macOS
 APP_NAME=Euro-Office-Lite
 # HARNESS_MAC_APP and HARNESS_MAC_LOGDIR are there for selftest.sh.
 APP_DIR=${HARNESS_MAC_APP:-/Applications/$APP_NAME.app}
-LOG_DIR=${HARNESS_MAC_LOGDIR:-/tmp/euro-office-lite-$(id -u)}
 CONFIG_DIR="$HOME/Library/Application Support/org.euro-office.lite"
 CACHE_DIR="$HOME/Library/Caches/org.euro-office.lite"
+# temp_layout.rs: the logs and the folders of the instances are in the cache.
+LOG_DIR=${HARNESS_MAC_LOGDIR:-$CACHE_DIR/tmp}
 PLISTBUDDY=${PLISTBUDDY:-/usr/libexec/PlistBuddy}
 # The modifier the "ctrl" of a case file presses. Cmd+S saves on macOS; Cmd
 # for the other shortcuts is an assumption, HARNESS_MAC_CTRL=control tries Ctrl.

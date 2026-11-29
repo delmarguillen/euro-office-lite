@@ -192,7 +192,7 @@ case ok, 1 some case failed, 2 the harness could not run.
   which one, and its version, when it starts. Without either, the case ends
   in `no-pdftotext` and is not ok.
 - The 17 TXT, CSV, `docx-edit-save` and `xlsx-save` cases take under
-  4 minutes: about 13 s per save, 2-3 s per refused file, 38 s for `txt-nul`.
+  4 minutes: about 13 s per save, 2-3 s per refused file.
   The other cases have not been timed.
 - `csv-html-emoji` fails today on Windows: the app does not open the file,
   a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
@@ -244,7 +244,7 @@ Exit status as in run.sh.
   from the installed one, and stops (exit 2) unless
   `codesign --verify --deep --strict` passes.
 - The app is started with `open -a`; its log is
-  `/tmp/euro-office-lite-<uid>/js-debug-*.log`. `mac/follow_log.py` copies
+  `~/Library/Caches/org.euro-office.lite/tmp/js-debug-*.log`. `mac/follow_log.py` copies
   to the `app.log` of the case the lines that log gets after the start, and
   the standard output and error of the app, which `open --stdout --stderr`
   write next to it (`app.log.stdout`, `app.log.stderr`).
@@ -490,6 +490,12 @@ every system. A template (`.dotx`, `.xltx`, `.potx`) is only opened: Ctrl+S
 writes in place the formats of `SAVE_IN_PLACE_EXTENSIONS`
 (`src-tauri/src/file_dialogs.rs`), and the others go through Save As.
 
+`txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end` fail on Linux: there
+the app opens a TXT with a character above U+FFFF, from a UTF-16 copy that the
+x2t of Windows and of macOS has not been tried with. On those two systems the
+file is still refused, as the cases say. The cases stay as they are until the
+three systems open such a file.
+
 `docx-xlsx-content` fails today on both systems: the app takes any ZIP under
 `.docx` and the converter reads this one as a spreadsheet, so the open is not
 refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
@@ -507,6 +513,7 @@ arrives, and the comment of its file says what to change then. Its
 | `csv-emoji-crlf` | the same CSV with CRLF | saved with the `Z`, CRLF kept |
 | `csv-emoji-utf16le-bom` | the same CSV in UTF-16 LE with a BOM | saved with the `Z`, encoding and BOM kept |
 | `csv-html-emoji` | `html-emoji.csv`: first cell `<html>`, and an emoji | opens as a sheet; saved with the `Z`, byte for byte |
+| `csv-lje` | UTF-8 CSV whose first character is U+0409 | saved with the `Z`, byte for byte |
 | `docx-document-cut` | DOCX whose `word/document.xml` ends inside its second paragraph, in a whole ZIP | refused with the open error dialog, file unchanged |
 | `docx-document-missing` | DOCX without the `word/document.xml` its `_rels/.rels` names | refused with the open error dialog, file unchanged |
 | `docx-document-text` | DOCX whose `word/document.xml` is plain text | refused with the open error dialog, file unchanged |
@@ -542,7 +549,8 @@ arrives, and the comment of its file says what to change then. Its
 | `txt-crlf` | ASCII TXT with CRLF | saved with the `Z`, CRLF kept |
 | `txt-emoji` | UTF-8 TXT with an emoji | refused with the open error dialog, file unchanged |
 | `txt-html` | TXT holding HTML | opens as text; saved with the `Z`, byte for byte |
-| `txt-nul` | `hello world` and one NUL | opens, and Ctrl+S without edits writes nothing |
+| `txt-lje` | UTF-8 TXT whose first character is U+0409 | saved with the `Z`, byte for byte |
+| `txt-nul` | `hello world` and one NUL | refused with the open error dialog, file unchanged |
 | `txt-utf16-bom-emoji` | UTF-16 LE TXT with a BOM and an emoji | refused with the open error dialog, file unchanged |
 | `txt-utf16be-nobom` | UTF-16 BE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `txt-utf16le-nobom` | UTF-16 LE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |

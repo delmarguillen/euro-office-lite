@@ -36,11 +36,18 @@ mod print_portal;
 mod protocol_limits;
 mod recent;
 mod recovery;
+#[cfg(test)]
+mod save_full_temp_tests;
+mod save_images;
+mod save_space;
 mod save_target;
+mod staged_output;
 mod temp_layout;
 #[cfg(test)]
 mod template_round_trip_tests;
 mod text_import;
+#[cfg(test)]
+mod text_round_trip_tests;
 mod title_bar_setting;
 mod window_state;
 mod x2t_task;
@@ -387,6 +394,7 @@ fn main() {
         }
     };
     let temp_root = root_choice.path;
+    let other_temp_roots = root_choice.others;
     std::fs::create_dir_all(&temp_root).ok();
     let font_choice = temp_layout::font_root(&context.config().identifier, &temp_root);
     let font_root = font_choice.path;
@@ -546,6 +554,7 @@ fn main() {
             current_file: Mutex::new(None),
             temp_dir,
             temp_root: temp_root.clone(),
+            other_temp_roots: other_temp_roots.clone(),
             font_root: font_root.clone(),
             read_copies: read_copies_root
                 .as_ref()
@@ -568,6 +577,7 @@ fn main() {
             last_print_pdf: Mutex::new(None),
             pasted_images: Mutex::new(Vec::new()),
             save_suggestion: Mutex::new(None),
+            shown_images: Mutex::new(save_images::ShownImages::default()),
             title_bar_args: launch_args::title_bar_options(&launch),
         })
         .manage(presentation::PresentationState::default())
@@ -652,12 +662,11 @@ fn main() {
 
             if decoded_path.starts_with("docmedia/") {
                 let state = ctx.app_handle().state::<AppState>();
-                let served = temp_layout::serve_media_path(
-                    &file_ops::open_document(&state),
-                    &decoded_path,
-                )
-                .and_then(|full_path| std::fs::read(full_path).ok());
-                if let Some(data) = served {
+                let document = file_ops::open_document(&state);
+                let served = temp_layout::serve_media_path(&document, &decoded_path)
+                    .and_then(|full_path| Some((std::fs::read(&full_path).ok()?, full_path)));
+                if let Some((data, full_path)) = served {
+                    file_ops::note_shown_image(&state, document.seq, &full_path);
                     let fp: &str = decoded_path.as_ref();
                     let ct = if fp.ends_with(".png") { "image/png" }
                         else if fp.ends_with(".jpg") || fp.ends_with(".jpeg") { "image/jpeg" }
@@ -987,12 +996,18 @@ fn main() {
 
             // Off the startup path: nothing on screen waits for it.
             let sweep_root = temp_root.clone();
+            let sweep_other_roots = other_temp_roots.clone();
             let sweep_font_root = font_root.clone();
             let sweep_id = instance_id.clone();
             let sweep_handle = app.handle().clone();
             let sweep_read_copies_root = read_copies_root.clone();
             std::thread::spawn(move || {
                 sweep_leftovers(&sweep_handle, &sweep_root);
+                for root in &sweep_other_roots {
+                    if temp_layout::is_usable_root(root) {
+                        sweep_leftovers(&sweep_handle, root);
+                    }
+                }
                 if let Some(read_copies) = &sweep_read_copies_root {
                     temp_layout::sweep_read_copies(read_copies);
                 }
@@ -1115,7 +1130,8 @@ fn main() {
         });
 }
 
-// Folders and logs of instances that are gone. Which folders a crashed
+// Folders and logs of instances that are gone, in the root of this instance
+// or in another one instances can have run in. Which folders a crashed
 // document still needs is only known from the recovery folders, so without
 // them nothing is removed.
 fn sweep_leftovers(app: &tauri::AppHandle, root: &std::path::Path) {
@@ -1130,9 +1146,10 @@ fn sweep_leftovers(app: &tauri::AppHandle, root: &std::path::Path) {
     });
     if !removed.is_empty() || !pruned.is_empty() {
         log_startup(&format!(
-            "Removed {} folders and {} logs of closed instances",
+            "Removed {} folders and {} logs of closed instances from {}",
             removed.len(),
-            pruned.len()
+            pruned.len(),
+            root.display()
         ));
     }
 }

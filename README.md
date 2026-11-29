@@ -110,9 +110,12 @@ Only English and Spanish come preinstalled for now; every other language is adde
 
 Each window of the app writes its own log, `js-debug-<number>-<number>.log`. The newest one has the highest first number.
 
-- **Windows**: `%TEMP%\euro-office-lite\`
-- **macOS / Linux**: `/tmp/euro-office-lite-<user id>/` (`id -u` shows your user id)
+- **Windows**: `%LOCALAPPDATA%\org.euro-office.lite\tmp\`
+- **macOS**: `~/Library/Caches/org.euro-office.lite/tmp/`
+- **Linux**: `~/.cache/org.euro-office.lite/tmp/`
 - **Flatpak**: `~/.var/app/org.eurooffice.Lite/cache/org.euro-office.lite/tmp/`
+
+Up to version 0.18.5 the logs were in `%TEMP%\euro-office-lite\` on Windows and in `/tmp/euro-office-lite-<user id>/` on macOS and Linux (`id -u` shows your user id). A window opened while one of those versions is still running writes its log there too.
 
 ## Building from source
 

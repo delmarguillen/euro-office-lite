@@ -14,6 +14,9 @@ pub struct AppState {
     pub temp_dir: PathBuf,
     // Shared by every instance: the logs and the leftovers of other instances.
     pub temp_root: PathBuf,
+    // The other folders a root can be (temp_layout::RootChoice): only looked
+    // into for what instances that ran there left.
+    pub other_temp_roots: Vec<PathBuf>,
     // Shared by every instance: the font cache.
     pub font_root: PathBuf,
     // This instance's folder in the user's cache for a read copy the temp
@@ -66,6 +69,9 @@ pub struct AppState {
     // Where a recovered document was saved before the crash: offered by the
     // first Save As, never written to without asking.
     pub save_suggestion: Mutex<Option<PathBuf>>,
+    // The images of the open document the editor was served from media/: a
+    // save checks they are still there (save_images.rs).
+    pub shown_images: Mutex<crate::save_images::ShownImages>,
     // The title bar options this process was started with, for the processes
     // it starts (new_window.rs).
     pub title_bar_args: Vec<&'static str>,
@@ -88,6 +94,36 @@ pub const IMAGE_GRANT_PREFIX: &str = "eo-grant:";
 pub(crate) fn log_event(_state: &AppState, msg: &str) {
     println!("{}", msg);
     crate::temp_layout::append_log(msg);
+}
+
+// The root of this instance first, then the others that pass the checks.
+pub(crate) fn roots_to_look_into(state: &AppState) -> Vec<&Path> {
+    let others = state
+        .other_temp_roots
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|root| crate::temp_layout::is_usable_root(root));
+    std::iter::once(state.temp_root.as_path()).chain(others).collect()
+}
+
+// docmedia/ served `image` from media/ for document `seq`.
+pub(crate) fn note_shown_image(state: &AppState, seq: u64, image: &Path) {
+    let Some(name) = image.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    state.shown_images.lock().unwrap().note(seq, name);
+}
+
+// Err when an image the editor showed and Editor.bin still uses is gone from
+// media/: x2t would write the document without it and report nothing.
+fn check_images_present(state: &AppState) -> Result<(), String> {
+    let seq = state.doc_seq.load(std::sync::atomic::Ordering::SeqCst);
+    let shown = state.shown_images.lock().unwrap().of(seq);
+    crate::save_images::check_present(
+        &state.temp_dir.join("Editor.bin"),
+        &state.temp_dir.join("media"),
+        &shown,
+    )
 }
 
 pub(crate) fn open_document(state: &AppState) -> crate::temp_layout::OpenDocument<'_> {
@@ -584,6 +620,18 @@ async fn open_file_inner(
         );
         return Err(error);
     }
+    // Nor is it proof that x2t read a TXT or CSV as the text it is.
+    if let Some(kind) = text_kind {
+        super::converter::check_text_editor_bin(kind, &output).map_err(|error| {
+            log_event(
+                &state,
+                &format!("[OPEN] failed file={} error={}", file_name, error),
+            );
+            // What is not the document must not be left for a save or a print.
+            let _ = std::fs::remove_file(&output);
+            error
+        })?;
+    }
     let media_count = std::fs::read_dir(state.temp_dir.join("media"))
         .map(|entries| entries.filter_map(Result::ok).count())
         .unwrap_or(0);
@@ -732,6 +780,7 @@ async fn save_editor_bin(
     pdf_lcid: Option<u32>,
     pdf_sheets: crate::x2t_task::SheetsInPdf,
 ) -> Result<(), String> {
+    check_images_present(state)?;
     let input = state.temp_dir.join("Editor.bin");
     let temp_dir = state.temp_dir.to_string_lossy().to_string();
     let text_options = text_options_for_save(state, dest);
@@ -751,7 +800,11 @@ async fn save_editor_bin(
     };
     let reshape = |staged: &Path| finish_text_save(state, staged, text_options);
     let staging_dir = save_staging_dir(&state.temp_dir);
-    crate::save_target::convert_and_place(&staging_dir, dest, convert, reshape).await
+    let space = crate::save_space::SaveSpace {
+        needed: crate::save_space::needed_for_save(&state.temp_dir, format_to),
+        volume: &super::converter::volume_of,
+    };
+    crate::save_target::convert_and_place(&staging_dir, dest, &space, convert, reshape).await
 }
 
 fn save_staging_dir(temp_dir: &Path) -> PathBuf {
@@ -969,30 +1022,49 @@ fn text_options_for_save(state: &AppState, dest: &Path) -> Option<crate::text_im
 // x2t does not write CSV and TXT back the way they were read (BOM, line
 // endings, final breaks, and for TXT the encoding), so the saved file is put
 // back into the original's shape, in the instance folder before it is placed.
-// x2t's output is complete by now, so a failure here is only logged.
+// x2t's output is complete by now, so a failure here is only logged, except
+// on a full disk: the file would be placed with x2t's encoding and line ends.
 fn finish_text_save(
     state: &AppState,
     saved: &Path,
     text_options: Option<crate::text_import::TextOptions>,
-) {
+) -> Result<(), String> {
     let (Some(options), Some(kind)) = (text_options, crate::text_import::TextKind::for_path(saved))
     else {
-        return;
+        return Ok(());
     };
-    match crate::text_import::finish_saved_text(saved, kind, options) {
-        Ok(0) => {}
-        Ok(unmappable) => log_event(
-            state,
-            &format!(
-                "[SAVE] {} characters windows-1252 cannot hold were written as '?'",
-                unmappable
-            ),
-        ),
-        Err(e) => log_event(
-            state,
-            &format!("[SAVE] could not restore the original text format: {}", e),
-        ),
+    let reshaped = crate::text_import::finish_saved_text(saved, kind, options);
+    let (message, result) = text_save_outcome(saved, reshaped);
+    if let Some(message) = message {
+        log_event(state, &message);
     }
+    result
+}
+
+// What goes to the log after the saved text was put back into shape, and
+// whether the save goes on.
+pub(crate) fn text_save_outcome(
+    saved: &Path,
+    reshaped: std::io::Result<usize>,
+) -> (Option<String>, Result<(), String>) {
+    let error = match reshaped {
+        Ok(0) => return (None, Ok(())),
+        Ok(unmappable) => return (Some(unmappable_message(unmappable)), Ok(())),
+        Err(error) => error,
+    };
+    let message = format!("[SAVE] could not restore the original text format: {}", error);
+    if !crate::save_space::is_out_of_space(&error) {
+        return (Some(message), Ok(()));
+    }
+    let refused = crate::save_space::no_space_error(saved, &error.to_string());
+    (Some(message), Err(refused))
+}
+
+fn unmappable_message(unmappable: usize) -> String {
+    format!(
+        "[SAVE] {} characters windows-1252 cannot hold were written as '?'",
+        unmappable
+    )
 }
 
 #[tauri::command]
@@ -1022,7 +1094,12 @@ pub(crate) fn replace_editor_bin(temp_dir: &Path, bytes: &[u8]) -> Result<(), St
     if placed.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
-    placed.map_err(|e| e.to_string())
+    placed.map_err(|error| editor_bin_error(temp_dir, error))
+}
+
+// A full disk gives the save-no-space error, as every write of a save does.
+fn editor_bin_error(temp_dir: &Path, error: std::io::Error) -> String {
+    crate::save_target::work_file_error(&temp_dir.join("Editor.bin"), error)
 }
 
 // `pdf_changes` is set when a PDF is open: what prints is that PDF with the
@@ -1872,6 +1949,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         current_file: Mutex::new(None),
         temp_dir: instance.dir.clone(),
         temp_root: root.to_path_buf(),
+        other_temp_roots: Vec::new(),
         font_root: root.join("fonts"),
         read_copies: None,
         fonts: std::sync::Arc::new(crate::fonts_state::FontsState::pending()),
@@ -1890,6 +1968,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         last_print_pdf: Mutex::new(None),
         pasted_images: Mutex::new(Vec::new()),
         save_suggestion: Mutex::new(None),
+        shown_images: Mutex::new(crate::save_images::ShownImages::default()),
         title_bar_args: Vec::new(),
     }
 }
@@ -2648,6 +2727,15 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_while_writing_editor_bin_is_the_save_no_space_error() {
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+        let error = editor_bin_error(Path::new("/tmp/instance"), full);
+        assert!(error.starts_with(crate::save_target::SAVE_NO_SPACE_ERROR), "{}", error);
+        let other = editor_bin_error(Path::new("/tmp/instance"), std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(!other.starts_with(crate::save_target::SAVE_NO_SPACE_ERROR), "{}", other);
+    }
+
+    #[test]
     fn the_print_dialog_is_titled_after_the_document() {
         assert_eq!(print_title(Some(Path::new("/home/ana/report.docx"))), "report.docx");
         assert_eq!(print_title(None), "Euro-Office Lite");
@@ -2658,6 +2746,43 @@ mod tests {
         assert_eq!(PrintDialog::Printed.answer(), "printed");
         assert_eq!(PrintDialog::Cancelled.answer(), "cancelled");
         assert_eq!(PrintDialog::Unavailable.answer(), "unavailable");
+    }
+
+    #[test]
+    fn a_text_put_back_into_shape_goes_on_without_a_log_line() {
+        let (message, result) = text_save_outcome(Path::new("/tmp/notes.txt"), Ok(0));
+
+        assert_eq!((message, result), (None, Ok(())));
+    }
+
+    #[test]
+    fn characters_the_encoding_cannot_hold_are_logged_and_the_save_goes_on() {
+        let (message, result) = text_save_outcome(Path::new("/tmp/notes.txt"), Ok(3));
+
+        assert!(message.unwrap().contains("3 characters"));
+        assert_eq!(result, Ok(()));
+    }
+
+    // The staged file is still as x2t wrote it: UTF-8 with a BOM.
+    #[test]
+    fn a_text_not_put_back_into_shape_for_lack_of_space_fails_the_save() {
+        let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+
+        let (message, result) = text_save_outcome(Path::new("/tmp/notes.txt"), Err(full));
+
+        assert!(message.unwrap().contains("could not restore the original text format"));
+        let error = result.unwrap_err();
+        assert!(error.starts_with("save-no-space: /tmp/notes.txt: "), "{}", error);
+    }
+
+    #[test]
+    fn any_other_failure_to_put_a_text_back_into_shape_is_only_logged() {
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+
+        let (message, result) = text_save_outcome(Path::new("/tmp/notes.txt"), Err(missing));
+
+        assert!(message.unwrap().contains("could not restore the original text format"));
+        assert_eq!(result, Ok(()));
     }
 
     #[test]

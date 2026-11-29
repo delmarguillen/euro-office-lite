@@ -1,5 +1,6 @@
 // Writing a saved file to where the user asked for it.
 
+use crate::save_space::{is_out_of_space, no_space_error, SaveSpace};
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -11,6 +12,10 @@ use std::sync::{Mutex, MutexGuard};
 /// read-only file, or a folder it cannot write to), so the frontend can say why
 /// instead of showing a generic error.
 pub const SAVE_DENIED_ERROR: &str = "save-denied";
+
+/// Start of the error a save returns when a disk has no room for what it
+/// writes there.
+pub const SAVE_NO_SPACE_ERROR: &str = "save-no-space";
 
 /// Start of the error a save returns when another program holds the
 /// destination open without sharing write access (Windows only).
@@ -102,13 +107,16 @@ fn replace_beside(
 // result at `dest` with write_beside_and_rename. x2t writes its output in place
 // with no temp file of its own, so pointing it at `dest` could leave the user's
 // file truncated. `reshape` runs on the staged file before it is placed. `dest`
-// changes only when `convert` succeeded and wrote the file (non-empty, unless
-// may_be_empty). Each save stages in a subfolder of its own, removed either way.
+// changes only when the disk of `staging_dir` had the room `space` asks for,
+// `convert` succeeded without filling it and wrote the whole file (non-empty,
+// unless may_be_empty), and `reshape` succeeded. Each save stages in a
+// subfolder of its own, removed either way.
 pub async fn convert_and_place<Convert, Converted>(
     staging_dir: &Path,
     dest: &Path,
+    space: &SaveSpace<'_>,
     convert: Convert,
-    reshape: impl FnOnce(&Path),
+    reshape: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String>
 where
     Convert: FnOnce(PathBuf) -> Converted,
@@ -118,16 +126,17 @@ where
         return Err(format!("not a file name: {}", dest.display()));
     };
     let folder = StagingFolder::claim(staging_dir)?;
+    space.check_room(&folder.dir)?;
     // Same name and extension as `dest`: x2t and the text reshaping both go by
     // the extension.
     let staged = folder.dir.join(name);
     let converted = convert(staged.clone()).await;
     converted
+        .and_then(|_| space.check_not_filled(&folder.dir))
         .and_then(|_| check_written(&staged))
-        .and_then(|_| {
-            reshape(&staged);
-            write_beside_and_rename(&staged, dest)
-        })
+        .and_then(|_| crate::staged_output::check_whole(&staged))
+        .and_then(|_| reshape(&staged))
+        .and_then(|_| write_beside_and_rename(&staged, dest))
 }
 
 // x2t can exit 0 without writing anything.
@@ -295,7 +304,19 @@ fn save_error(dest: &Path, error: std::io::Error) -> String {
     if refused {
         return denied(dest, &error.to_string());
     }
+    if is_out_of_space(&error) {
+        return no_space_error(dest, &error.to_string());
+    }
     format!("could not write {}: {}", dest.display(), error)
+}
+
+// The error of a failed write of one of the save's own files in the instance
+// folder, such as Editor.bin.
+pub fn work_file_error(path: &Path, error: std::io::Error) -> String {
+    if is_out_of_space(&error) {
+        return no_space_error(path, &error.to_string());
+    }
+    error.to_string()
 }
 
 fn denied(dest: &Path, reason: &str) -> String {
@@ -467,6 +488,37 @@ mod tests {
         permissions.set_readonly(false);
         std::fs::set_permissions(&dest, permissions).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_full_disk_is_a_no_space_error() {
+        let dest = Path::new("/docs/report.docx");
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let error = save_error(dest, std::io::Error::from(kind));
+            assert!(error.starts_with("save-no-space: /docs/report.docx: "), "{}", error);
+        }
+        let other = save_error(dest, std::io::Error::from(ErrorKind::NotFound));
+        assert!(other.starts_with("could not write /docs/report.docx: "), "{}", other);
+    }
+
+    // /dev/full fails every write as a full disk does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_work_file_a_full_disk_does_not_take_is_a_no_space_error() {
+        let full = Path::new("/dev/full");
+        let error = std::fs::write(full, b"Editor.bin").expect_err("written to /dev/full");
+
+        let message = work_file_error(full, error);
+
+        assert!(message.starts_with("save-no-space: /dev/full: "), "{}", message);
+    }
+
+    #[test]
+    fn any_other_failed_write_of_a_work_file_keeps_its_own_error() {
+        let error = std::io::Error::from(ErrorKind::NotFound);
+        let expected = error.to_string();
+
+        assert_eq!(work_file_error(Path::new("/tmp/Editor.bin"), error), expected);
     }
 
     #[test]
@@ -808,10 +860,14 @@ mod tests {
     // commands hand it to x2t.
     mod convert_and_place {
         use super::*;
+        use crate::save_space::tests::{disk_with, unknown_disk};
+        use crate::staged_output::tests::{package_bytes, PDF, RTF};
         use crate::text_import::{finish_saved_text, TextKind, TextOptions, ENCODING_WINDOWS_1252};
+        use std::sync::atomic::AtomicU64;
 
         const OLD: &[u8] = b"PK\x03\x04 old document";
-        const NEW: &[u8] = b"PK\x03\x04 new document";
+        // Starts as none of the formats whose end is checked.
+        const NEW: &[u8] = b"the new document";
 
         // A user folder holding `name` with OLD in it, and an empty instance
         // folder.
@@ -823,18 +879,33 @@ mod tests {
             (user, instance, dest)
         }
 
+        // A save on a disk with room to spare.
         fn run(
             instance: &Path,
             dest: &Path,
             x2t: impl FnOnce(&Path) -> Result<String, String>,
-            reshape: impl FnOnce(&Path),
+            reshape: impl FnOnce(&Path) -> Result<(), String>,
+        ) -> Result<(), String> {
+            let space = SaveSpace { needed: 1000, volume: &disk_with(u64::MAX) };
+            run_on(instance, dest, &space, x2t, reshape)
+        }
+
+        fn run_on(
+            instance: &Path,
+            dest: &Path,
+            space: &SaveSpace<'_>,
+            x2t: impl FnOnce(&Path) -> Result<String, String>,
+            reshape: impl FnOnce(&Path) -> Result<(), String>,
         ) -> Result<(), String> {
             let staging = instance.join("save_output");
             let convert = |output: PathBuf| async move { x2t(&output) };
-            tauri::async_runtime::block_on(convert_and_place(&staging, dest, convert, reshape))
+            let saved = convert_and_place(&staging, dest, space, convert, reshape);
+            tauri::async_runtime::block_on(saved)
         }
 
-        fn no_reshape(_: &Path) {}
+        fn no_reshape(_: &Path) -> Result<(), String> {
+            Ok(())
+        }
 
         fn half_then_crash(output: &Path) -> Result<String, String> {
             std::fs::write(output, &NEW[..6]).unwrap();
@@ -963,6 +1034,146 @@ mod tests {
             clean_up(&[&user, &instance]);
         }
 
+        #[test]
+        fn a_disk_without_room_refuses_the_save_before_x2t_runs() {
+            let (user, instance, dest) = user_and_instance("no-room", "doc.docx");
+            let space = SaveSpace { needed: 1000, volume: &disk_with(999) };
+            let mut x2t_ran = false;
+            let x2t = |output: &Path| {
+                x2t_ran = true;
+                writes_new(output)
+            };
+
+            let error = run_on(&instance, &dest, &space, x2t, no_reshape).unwrap_err();
+
+            assert!(error.starts_with(SAVE_NO_SPACE_ERROR), "{}", error);
+            assert!(!x2t_ran);
+            assert_eq!(std::fs::read(&dest).unwrap(), OLD);
+            assert_eq!(names_in(&user), vec!["doc.docx"]);
+            assert!(names_in(&instance).is_empty(), "{:?}", names_in(&instance));
+            clean_up(&[&user, &instance]);
+        }
+
+        // A disk with room until `x2t` runs, and none once it has: what x2t
+        // leaves on a disk it filled.
+        fn save_on_a_disk_x2t_fills(
+            instance: &Path,
+            dest: &Path,
+            x2t: impl FnOnce(&Path) -> Result<String, String>,
+        ) -> Result<(), String> {
+            let free = AtomicU64::new(u64::MAX);
+            let disk = |_: &Path| Some(crate::converter::Volume { device: 1, free: free.load(Ordering::Relaxed) });
+            let space = SaveSpace { needed: 1000, volume: &disk };
+            let fills_the_disk = |output: &Path| {
+                free.store(0, Ordering::Relaxed);
+                x2t(output)
+            };
+            run_on(instance, dest, &space, fills_the_disk, no_reshape)
+        }
+
+        // x2t exits 0 with the first blocks of the text written.
+        #[test]
+        fn a_txt_cut_short_by_a_full_disk_is_an_error_and_dest_is_unchanged() {
+            let (user, instance, dest) = user_and_instance("full-txt", "notes.txt");
+            let writes_the_start = |output: &Path| {
+                std::fs::write(output, b"first line of many\n").unwrap();
+                Ok("ok".to_string())
+            };
+
+            let error = save_on_a_disk_x2t_fills(&instance, &dest, writes_the_start).unwrap_err();
+
+            assert!(error.starts_with(SAVE_NO_SPACE_ERROR), "{}", error);
+            assert_eq!(std::fs::read(&dest).unwrap(), OLD);
+            assert_eq!(names_in(&user), vec!["notes.txt"]);
+            assert!(names_in(&instance).is_empty(), "{:?}", names_in(&instance));
+            clean_up(&[&user, &instance]);
+        }
+
+        // On a full disk x2t writes a TXT of 0 bytes, which an empty document
+        // also gives.
+        #[test]
+        fn an_empty_txt_from_a_full_disk_is_an_error_and_dest_is_unchanged() {
+            let (user, instance, dest) = user_and_instance("full-empty-txt", "notes.txt");
+
+            let error = save_on_a_disk_x2t_fills(&instance, &dest, writes_0_bytes).unwrap_err();
+
+            assert!(error.starts_with(SAVE_NO_SPACE_ERROR), "{}", error);
+            assert_eq!(std::fs::read(&dest).unwrap(), OLD);
+            clean_up(&[&user, &instance]);
+        }
+
+        // Windows, where the free space is not read.
+        #[test]
+        fn a_disk_whose_free_space_cannot_be_told_takes_the_save() {
+            let (user, instance, dest) = user_and_instance("unknown-disk", "doc.docx");
+            let space = SaveSpace { needed: u64::MAX, volume: &unknown_disk };
+
+            run_on(&instance, &dest, &space, writes_new, no_reshape).unwrap();
+
+            assert_eq!(std::fs::read(&dest).unwrap(), NEW);
+            clean_up(&[&user, &instance]);
+        }
+
+        fn writes(bytes: Vec<u8>) -> impl FnOnce(&Path) -> Result<String, String> {
+            move |output: &Path| {
+                std::fs::write(output, bytes).unwrap();
+                Ok("ok".to_string())
+            }
+        }
+
+        // The disk still has room, as when another program freed some after
+        // x2t's write failed.
+        #[test]
+        fn a_file_x2t_cut_short_is_an_error_and_dest_is_unchanged() {
+            let package = package_bytes();
+            let cut_short = [
+                ("doc.docx", package[..package.len() / 2].to_vec()),
+                ("sheet.ods", package[..package.len() - 1].to_vec()),
+                ("doc.pdf", PDF[..PDF.len() - 6].to_vec()),
+                ("doc.rtf", RTF[..RTF.len() - 3].to_vec()),
+            ];
+            for (name, bytes) in cut_short {
+                let (user, instance, dest) = user_and_instance("cut-short", name);
+
+                let error = run(&instance, &dest, writes(bytes), no_reshape).unwrap_err();
+
+                assert!(error.contains("did not write the whole document"), "{}: {}", name, error);
+                assert_eq!(std::fs::read(&dest).unwrap(), OLD, "{}", name);
+                assert_eq!(names_in(&user), vec![name]);
+                assert!(names_in(&instance).is_empty(), "{:?}", names_in(&instance));
+                clean_up(&[&user, &instance]);
+            }
+        }
+
+        #[test]
+        fn a_whole_package_pdf_or_rtf_is_placed_as_x2t_wrote_it() {
+            let whole = [("doc.docx", package_bytes()), ("doc.pdf", PDF.to_vec()), ("doc.rtf", RTF.to_vec())];
+            for (name, bytes) in whole {
+                let (user, instance, dest) = user_and_instance("whole", name);
+
+                run(&instance, &dest, writes(bytes.clone()), no_reshape).unwrap();
+
+                assert_eq!(std::fs::read(&dest).unwrap(), bytes, "{}", name);
+                clean_up(&[&user, &instance]);
+            }
+        }
+
+        // The text is still as x2t wrote it, in UTF-8 with a BOM.
+        #[test]
+        fn a_text_that_could_not_be_reshaped_is_an_error_and_dest_is_unchanged() {
+            let (user, instance, dest) = user_and_instance("no-reshape", "notes.txt");
+            let x2t = writes("\u{FEFF}caf\u{e9}\n".as_bytes().to_vec());
+            let reshape = |_: &Path| Err("save-no-space: no room for the copy".to_string());
+
+            let error = run(&instance, &dest, x2t, reshape).unwrap_err();
+
+            assert_eq!(error, "save-no-space: no room for the copy");
+            assert_eq!(std::fs::read(&dest).unwrap(), OLD);
+            assert_eq!(names_in(&user), vec!["notes.txt"]);
+            assert!(names_in(&instance).is_empty(), "{:?}", names_in(&instance));
+            clean_up(&[&user, &instance]);
+        }
+
         // What a save killed by a power cut left in the staging folder, x2t's
         // asc… scratch folder and another save's subfolder among it, goes on
         // the next save.
@@ -1078,6 +1289,7 @@ mod tests {
             let reshape = |staged: &Path| {
                 dest_while_reshaping = std::fs::read(&dest).unwrap();
                 finish_saved_text(staged, TextKind::Txt, options).unwrap();
+                Ok(())
             };
 
             run(&instance, &dest, x2t, reshape).unwrap();

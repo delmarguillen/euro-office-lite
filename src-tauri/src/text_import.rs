@@ -25,6 +25,7 @@ pub const ENCODING_UTF8: u32 = 46;
 pub const ENCODING_UTF16_LE: u32 = 48;
 pub const ENCODING_UTF16_BE: u32 = 49;
 pub const ENCODING_UTF32_LE: u32 = 50;
+pub const ENCODING_UTF32_BE: u32 = 51;
 
 // x2t's delimiter ids (1 tab, 2 semicolon, 3 colon, 4 comma, 5 space).
 pub const DELIMITER_TAB: u32 = 1;
@@ -211,6 +212,8 @@ fn detect_encoding(head: &[u8], complete: bool, kind: TextKind) -> (u32, bool, &
 // ASCII character. Those NULs are high bytes, so they sit at one parity: odd
 // offsets in LE, even in BE. The other parity only has the NUL low bytes of
 // characters such as U+4E00 or U+0100.
+// None when the NULs fit single-byte text as well: such a TXT is then refused
+// for its NUL (refuse_nul) instead of opened as text it may not hold.
 fn utf16_without_bom(head: &[u8], complete: bool) -> Option<u32> {
     if complete && head.len() % 2 != 0 {
         return None;
@@ -231,7 +234,40 @@ fn utf16_without_bom(head: &[u8], complete: bool) -> Option<u32> {
     if high_nuls * 8 < units.len() {
         return None;
     }
+    if has_whitespace_of_the_other_byte_order(&units) {
+        return None;
+    }
+    // Single-byte text with a NUL after some characters fits UTF-16 as well.
+    // The ASCII words of UTF-16 text put those NULs in consecutive characters;
+    // NUL-terminated strings and records do not.
+    if reads_as_bytes_with_nuls(head) && !high_nuls_come_in_runs(&units) {
+        return None;
+    }
     is_utf16_text(&units, complete).then_some(encoding)
+}
+
+// A line break or a space of the other byte order: U+0A00 is not assigned,
+// and U+0D00 and U+2000 are rare. The NULs of text made of characters such as
+// U+4E00 sit at the parity of the other order.
+fn has_whitespace_of_the_other_byte_order(units: &[u16]) -> bool {
+    units.iter().any(|unit| matches!(unit, 0x0A00 | 0x0D00 | 0x2000))
+}
+
+// Whether most characters with a NUL high byte have another one next to them.
+fn high_nuls_come_in_runs(units: &[u16]) -> bool {
+    let has_high_nul = |i: usize| units.get(i).is_some_and(|&unit| unit < 0x100);
+    let with_high_nul = (0..units.len()).filter(|&i| has_high_nul(i));
+    let in_a_run = |&i: &usize| (i > 0 && has_high_nul(i - 1)) || has_high_nul(i + 1);
+    let (in_runs, alone): (Vec<usize>, Vec<usize>) = with_high_nul.partition(in_a_run);
+    in_runs.len() > alone.len()
+}
+
+// No control byte but NUL, tab and line breaks, as in single-byte text with
+// NULs. UTF-16 in Cyrillic, Greek or Hebrew has a control byte (04, 03, 05)
+// in every letter.
+fn reads_as_bytes_with_nuls(head: &[u8]) -> bool {
+    head.iter()
+        .all(|&byte| byte >= 0x20 || matches!(byte, 0 | b'\t' | b'\n' | b'\r'))
 }
 
 // Valid UTF-16 with no control character but tab and line breaks: binary data
@@ -608,9 +644,8 @@ fn decode_utf8_strict(bytes: &[u8]) -> std::io::Result<String> {
 // x2t 10.0.0.169 on Linux reads no text at all from a UTF-32 TXT that holds a
 // character outside the BMP (an emoji, CJK extension B), and reads each of its
 // UTF-16 surrogates as U+FFFD when they come as two 32-bit units. Saving what it
-// read would replace the file, so such a TXT is not opened. A CSV with the same
-// characters reads whole from UTF-32 on Linux, but not on Windows (see
-// read_copy_encoding).
+// read would replace the file, so such a TXT is not opened where x2t has no
+// other way to read it (see read_copy_formats).
 #[derive(Debug)]
 pub struct TxtOutsideTheBmp;
 
@@ -633,32 +668,86 @@ fn has_characters_outside_the_bmp(text: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Platform {
     Windows,
-    LinuxOrMacos,
+    Macos,
+    Linux,
 }
 
 impl Platform {
     fn current() -> Platform {
         if cfg!(target_os = "windows") {
             Platform::Windows
+        } else if cfg!(target_os = "macos") {
+            Platform::Macos
         } else {
-            Platform::LinuxOrMacos
+            Platform::Linux
         }
     }
 }
 
-// x2t 10.0.0.169 on Windows reads an empty sheet from a UTF-32 CSV with a
-// character outside the BMP, and the whole sheet from the same CSV in UTF-16 LE
-// with a BOM and without its final line break. In UTF-16 every ASCII character
-// is followed by a 00 byte and the copy starts with FF FE, so it still starts
-// and reads like no document format.
-fn read_copy_encoding(kind: TextKind, text: &str, platform: Platform) -> u32 {
-    if platform != Platform::Windows || kind != TextKind::Csv {
-        return ENCODING_UTF32_LE;
+// No copy of the text is read by x2t as text: it would open as another format,
+// with other content or none, and saving would replace the file with that.
+#[derive(Debug)]
+pub struct ReadAsAnotherFormat {
+    pub format: &'static str,
+}
+
+impl std::fmt::Display for ReadAsAnotherFormat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "a text x2t would read as {}", self.format)
     }
+}
+
+impl std::error::Error for ReadAsAnotherFormat {}
+
+// What x2t reads the text of the copy from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyFormat {
+    Utf32Le,
+    Utf32Be,
+    Utf16LeWithBom,
+    Utf16LeWithoutBom,
+    Utf16BeWithoutBom,
+}
+
+impl CopyFormat {
+    // The encoding x2t is told to read the copy with.
+    fn encoding(self) -> u32 {
+        match self {
+            CopyFormat::Utf32Le => ENCODING_UTF32_LE,
+            CopyFormat::Utf32Be => ENCODING_UTF32_BE,
+            CopyFormat::Utf16LeWithBom | CopyFormat::Utf16LeWithoutBom => ENCODING_UTF16_LE,
+            CopyFormat::Utf16BeWithoutBom => ENCODING_UTF16_BE,
+        }
+    }
+
+    fn bom(self) -> &'static [u8] {
+        match self {
+            CopyFormat::Utf16LeWithBom => UTF16_LE_BOM,
+            _ => &[],
+        }
+    }
+}
+
+// The formats a copy is tried in, the one x2t is known to read first: the next
+// one is for a text whose copy in the one before starts like another format.
+// UTF-32 without a BOM, but for text with a character outside the BMP, which
+// x2t 10.0.0.169 does not read from it on every system:
+// - A CSV reads whole from UTF-32 LE on Linux and macOS. On Windows it reads as
+//   an empty sheet, and whole from UTF-16 LE with a BOM without its final line
+//   break. On Linux it reads with other characters from UTF-32 BE.
+// - A TXT reads whole from UTF-16 LE and BE without a BOM on Linux, and loses
+//   all but its first character with one. The x2t of Windows and of macOS has
+//   not been tried with them, so there the TXT is not opened: no format.
+fn read_copy_formats(kind: TextKind, text: &str, platform: Platform) -> &'static [CopyFormat] {
     if !has_characters_outside_the_bmp(text) {
-        return ENCODING_UTF32_LE;
+        return &[CopyFormat::Utf32Le, CopyFormat::Utf32Be];
     }
-    ENCODING_UTF16_LE
+    match (kind, platform) {
+        (TextKind::Csv, Platform::Windows) => &[CopyFormat::Utf16LeWithBom],
+        (TextKind::Csv, _) => &[CopyFormat::Utf32Le, CopyFormat::Utf16LeWithBom],
+        (TextKind::Txt, Platform::Linux) => &[CopyFormat::Utf16LeWithoutBom, CopyFormat::Utf16BeWithoutBom],
+        (TextKind::Txt, _) => &[],
+    }
 }
 
 fn without_final_break(text: &str) -> &str {
@@ -671,27 +760,75 @@ fn without_final_break(text: &str) -> &str {
     text.strip_suffix('\r').unwrap_or(text)
 }
 
-fn write_utf16le_text_with_bom(copy: &Path, text: &str) -> std::io::Result<()> {
+fn write_utf16_text(copy: &Path, text: &str, format: CopyFormat) -> std::io::Result<()> {
     use std::io::Write;
     let mut out = std::io::BufWriter::new(std::fs::File::create(copy)?);
-    out.write_all(UTF16_LE_BOM)?;
+    out.write_all(format.bom())?;
     for unit in text.encode_utf16() {
-        out.write_all(&unit.to_le_bytes())?;
+        let bytes = match format {
+            CopyFormat::Utf16BeWithoutBom => unit.to_be_bytes(),
+            _ => unit.to_le_bytes(),
+        };
+        out.write_all(&bytes)?;
     }
     out.flush()
 }
 
-fn write_utf32_text(copy: &Path, text: &str) -> std::io::Result<()> {
+fn write_utf32_text(copy: &Path, text: &str, format: CopyFormat) -> std::io::Result<()> {
     use std::io::Write;
     let mut out = std::io::BufWriter::new(std::fs::File::create(copy)?);
     for c in text.chars() {
-        out.write_all(&(c as u32).to_le_bytes())?;
+        let bytes = match format {
+            CopyFormat::Utf32Be => (c as u32).to_be_bytes(),
+            _ => (c as u32).to_le_bytes(),
+        };
+        out.write_all(&bytes)?;
     }
     out.flush()
 }
 
+// `cut` is what final_break_to_cut has already cut from a UTF-8 original.
+fn write_text_copy(copy: &Path, text: &str, format: CopyFormat, cut: usize) -> std::io::Result<()> {
+    match format {
+        CopyFormat::Utf32Le | CopyFormat::Utf32Be => write_utf32_text(copy, text, format),
+        CopyFormat::Utf16LeWithoutBom | CopyFormat::Utf16BeWithoutBom => write_utf16_text(copy, text, format),
+        CopyFormat::Utf16LeWithBom => {
+            let text = if cut == 0 { without_final_break(text) } else { text };
+            write_utf16_text(copy, text, format)
+        }
+    }
+}
+
+// What x2t would read the copy as instead of text, from the bytes it reads to
+// pick a format; None when it reads it as text.
+fn copy_signature(copy: &Path, format: CopyFormat) -> std::io::Result<Option<&'static str>> {
+    let content = crate::x2t_task::ContentSample::read(copy)?;
+    Ok(crate::x2t_task::text_copy_signature(&content, format.bom()))
+}
+
+// Writes the copy in the first of `formats` x2t reads as text and returns that
+// format. When it reads none as text, no copy is left behind.
+fn write_copy_read_as_text(
+    copy: &Path,
+    text: &str,
+    formats: &[CopyFormat],
+    cut: usize,
+) -> std::io::Result<CopyFormat> {
+    let mut read_as = "another format";
+    for &format in formats {
+        remove_if_failed(copy, write_text_copy(copy, text, format, cut))?;
+        let Some(found) = remove_if_failed(copy, copy_signature(copy, format))? else {
+            return Ok(format);
+        };
+        read_as = found;
+    }
+    let _ = std::fs::remove_file(copy);
+    let refused = ReadAsAnotherFormat { format: read_as };
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidData, refused))
+}
+
 // A copy that could not be written in full must not stay behind.
-fn remove_if_failed(path: &Path, result: std::io::Result<()>) -> std::io::Result<()> {
+fn remove_if_failed<T>(path: &Path, result: std::io::Result<T>) -> std::io::Result<T> {
     if result.is_err() {
         let _ = std::fs::remove_file(path);
     }
@@ -727,11 +864,12 @@ pub struct ReadCopy {
     pub options: TextOptions,
 }
 
-// x2t picks how to read a file from its first bytes, before its extension.
-// UTF-32 without a BOM does not start like any document format, so a TXT or CSV
-// is always read as the text it is, except for the UTF-16 copy described at
-// read_copy_encoding. Only reading uses it: saving keeps the
-// encoding and delimiter of the original, from the options kept for the save.
+// x2t picks how to read a file from its bytes, before its extension. A copy in
+// UTF-32 without a BOM matches few of the formats it looks for, and the copy is
+// written in the first format of read_copy_formats that matches none, so a TXT
+// or CSV is read as the text it is or not opened. Only reading uses the copy:
+// saving keeps the encoding and delimiter of the original, from the options
+// kept for the save.
 // Takes the folder instead of the app state so the corpus can open files the
 // same way. None for anything that is not a TXT or CSV.
 pub fn prepare_read_copy(
@@ -761,7 +899,8 @@ fn prepare_read_copy_on(
     }
     // A leading U+FEFF would make the copy start like a UTF-16 BOM (FF FE).
     let text = decoded.trim_start_matches('\u{FEFF}');
-    if kind == TextKind::Txt && has_characters_outside_the_bmp(text) {
+    let formats = read_copy_formats(kind, text, platform);
+    if formats.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, TxtOutsideTheBmp));
     }
     let copy = read_copy_path(temp_dir, kind);
@@ -774,16 +913,8 @@ fn prepare_read_copy_on(
         return Ok(Some(ReadCopy { path: copy, options }));
     }
 
-    if read_copy_encoding(kind, text, platform) == ENCODING_UTF16_LE {
-        // final_break_to_cut has already cut the break of a UTF-8 original.
-        let text = if cut == 0 { without_final_break(text) } else { text };
-        remove_if_failed(&copy, write_utf16le_text_with_bom(&copy, text))?;
-        let options = TextOptions { encoding: ENCODING_UTF16_LE, ..options };
-        return Ok(Some(ReadCopy { path: copy, options }));
-    }
-
-    remove_if_failed(&copy, write_utf32_text(&copy, text))?;
-    let options = TextOptions { encoding: ENCODING_UTF32_LE, ..options };
+    let format = write_copy_read_as_text(&copy, text, formats, cut)?;
+    let options = TextOptions { encoding: format.encoding(), ..options };
     Ok(Some(ReadCopy { path: copy, options }))
 }
 
@@ -1531,52 +1662,245 @@ mod tests {
         assert_eq!(copy_bytes("bmp16.txt", &utf16le_with_bom(text)), expected);
     }
 
-    // The error prepare_read_copy gives for a TXT, and how many files it left
-    // in the temp dir.
-    fn refused_txt(name: &str, bytes: &[u8]) -> (std::io::Error, usize) {
+    // The error prepare_read_copy gives for a TXT on `platform`, and how many
+    // files it left in the temp dir.
+    // The format a refused text would be read as, None for any other error.
+    fn format_read_instead_of_text(error: &std::io::Error) -> Option<&'static str> {
+        let refused = error.get_ref()?.downcast_ref::<ReadAsAnotherFormat>()?;
+        Some(refused.format)
+    }
+
+    fn refused_txt_on(name: &str, bytes: &[u8], platform: Platform) -> (std::io::Error, usize) {
         let (dir, temp) = read_copy_dirs(name);
         let source = dir.join(name);
         std::fs::write(&source, bytes).unwrap();
-        let error = try_prepared(&source, &temp).expect_err(name);
+        let error = try_prepared_on(&source, &temp, platform).expect_err(name);
         let left = std::fs::read_dir(&temp).unwrap().count();
         let _ = std::fs::remove_dir_all(&dir);
         (error, left)
     }
 
-    fn assert_refused_in_every_encoding(text: &str) {
-        let encodings = [
+    const OUTSIDE_THE_BMP: [&str; 5] = [
+        "x\na \u{1F600} b\ny\n",
+        "\u{1F600} first\nline\n",
+        "x\r\na \u{1F600} b\r\n",
+        "\u{20000}\n",
+        "\u{20000} \u{1D11E} \u{1F600} \u{1F389} \u{10348}\r\nnext\r\n",
+    ];
+
+    fn in_every_encoding(text: &str) -> [(&'static str, Vec<u8>); 3] {
+        [
             ("utf8.txt", text.as_bytes().to_vec()),
             ("le.txt", utf16le_with_bom(text)),
             ("be.txt", utf16be_with_bom(text)),
-        ];
-        for (name, bytes) in encodings {
-            let (error, left) = refused_txt(name, &bytes);
-            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{} {:?}", name, text);
-            assert_eq!(left, 0, "no copy for x2t: {} {:?}", name, text);
+        ]
+    }
+
+    #[test]
+    fn on_linux_a_txt_outside_the_bmp_is_read_from_utf16_le_without_a_bom() {
+        for text in OUTSIDE_THE_BMP {
+            let expected: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            for (name, bytes) in in_every_encoding(text) {
+                let copy = copy_on(name, &bytes, Platform::Linux);
+                assert_eq!(copy, (ENCODING_UTF16_LE, expected.clone()), "{} {:?}", name, text);
+            }
         }
     }
 
     #[test]
-    fn a_txt_with_an_emoji_is_not_opened_because_x2t_would_read_no_text() {
-        let texts = ["x\na \u{1F600} b\ny\n", "\u{1F600} first\nline\n", "x\r\na \u{1F600} b\r\n"];
-        for text in texts {
-            assert_refused_in_every_encoding(text);
-        }
-    }
-
-    #[test]
-    fn a_txt_with_cjk_extension_b_is_not_opened_because_x2t_would_read_no_text() {
-        assert_refused_in_every_encoding("\u{20000}\n");
-        assert_refused_in_every_encoding("\u{20000} \u{1D11E} \u{1F600} \u{1F389} \u{10348}\r\nnext\r\n");
-    }
-
-    #[test]
-    fn a_txt_with_an_emoji_past_the_detected_head_is_not_opened() {
+    fn on_linux_a_txt_with_an_emoji_past_the_detected_head_is_read_whole() {
         let line = "The quick brown fox jumps over the lazy dog.\n";
         let text = format!("{}end \u{1F600}\n", line.repeat(HEAD_LEN / line.len() + 1));
-        let (error, left) = refused_txt("long.txt", text.as_bytes());
+        let (encoding, copy) = copy_on("long.txt", text.as_bytes(), Platform::Linux);
+        assert_eq!(encoding, ENCODING_UTF16_LE);
+        assert_eq!(String::from_utf16(&code_units(ENCODING_UTF16_LE, &copy)).unwrap(), text);
+    }
+
+    #[test]
+    fn the_utf16_copy_of_a_txt_passes_the_content_check_whatever_the_text_is() {
+        let html = "<html><body>\u{1F600}</body></html>\n";
+        let (_, copy) = copy_on("page.txt", html.as_bytes(), Platform::Linux);
+        assert_eq!(&copy[..4], b"<\0h\0");
+        let sample = crate::x2t_task::ContentSample { head: copy.clone(), tail: copy };
+        assert!(crate::x2t_task::content_matches_extension(Path::new("eo-read-copy.txt"), &sample));
+    }
+
+    // x2t reads a copy that starts like a BOM with that BOM, not as it is told.
+    // U+BBEF and a character whose low byte is BF start like one in UTF-16 LE.
+    #[test]
+    fn on_linux_a_txt_whose_utf16_le_copy_would_start_like_a_bom_is_read_from_utf16_be() {
+        for text in ["\u{BBEF}\u{BF}a \u{1F600}\n", "\u{BBEF}\u{4EBF} \u{1F600}\n"] {
+            let copy = copy_on("bom-like.txt", text.as_bytes(), Platform::Linux);
+            assert_eq!(copy, (ENCODING_UTF16_BE, utf16be(text)), "{:?}", text);
+        }
+        let opens = "\u{BBEF}a \u{1F600}\n";
+        assert_eq!(copy_on("not-bom-like.txt", opens.as_bytes(), Platform::Linux).0, ENCODING_UTF16_LE);
+    }
+
+    // U+FFFE is FE FF in UTF-16 LE and FF FE in UTF-16 BE.
+    #[test]
+    fn on_linux_a_txt_outside_the_bmp_that_starts_with_u_fffe_is_refused() {
+        let text = "\u{FFFE}a \u{1F600}\n";
+        let (error, left) = refused_txt_on("bom-like.txt", text.as_bytes(), Platform::Linux);
+        assert_eq!(format_read_instead_of_text(&error), Some("UTF-16 LE"));
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
-        assert_eq!(left, 0);
+        assert!(!is_txt_outside_the_bmp(&error));
+        assert_eq!(left, 0, "no copy for x2t");
+    }
+
+    // The first characters whose UTF-32 LE bytes x2t reads as another format or
+    // as the BOM of another encoding.
+    const SIGNATURE_STARTS: [char; 7] =
+        ['\u{409}', '\u{809}', '\u{209}', '\u{A5DB}', '\u{A5DC}', '\u{A5EC}', '\u{FFFE}'];
+
+    fn utf32be(text: &str) -> Vec<u8> {
+        text.chars().flat_map(|c| (c as u32).to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn a_text_whose_utf32_le_copy_starts_like_another_format_is_read_from_utf32_be() {
+        for first in SIGNATURE_STARTS {
+            let text = format!("{first}\u{443}\u{434}\u{438},1\nb,2");
+            for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+                for name in ["first.txt", "first.csv"] {
+                    let copy = copy_on(name, text.as_bytes(), platform);
+                    assert_eq!(copy, (ENCODING_UTF32_BE, utf32be(&text)), "{:?} {}", first, name);
+                    let copy = copy_on(name, &utf16le_with_bom(&text), platform);
+                    assert_eq!(copy, (ENCODING_UTF32_BE, utf32be(&text)), "{:?} {}", first, name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_characters_past_the_start_keep_the_utf32_le_copy() {
+        for second in SIGNATURE_STARTS {
+            let text = format!("a{second},1\nb,2");
+            for name in ["second.txt", "second.csv"] {
+                let copy = copy_on(name, text.as_bytes(), Platform::Linux);
+                assert_eq!(copy, (ENCODING_UTF32_LE, utf32le(&text)), "{:?} {}", second, name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_csv_outside_the_bmp_that_starts_like_a_sheet_is_read_from_utf16_with_a_bom() {
+        let text = "\u{409}\u{443},\u{1F600}\n\u{20000},2\n";
+        let expected = utf16le_with_bom("\u{409}\u{443},\u{1F600}\n\u{20000},2");
+        for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+            let copy = copy_on("lje-emoji.csv", text.as_bytes(), platform);
+            assert_eq!(copy, (ENCODING_UTF16_LE, expected.clone()), "{:?}", platform);
+            let copy = copy_on("lje-emoji-wide.csv", &utf16le_with_bom(text), platform);
+            assert_eq!(copy, (ENCODING_UTF16_LE, expected.clone()), "{:?}", platform);
+        }
+    }
+
+    // U+40009 in UTF-32 LE is 09 00 04 00, the BOF of an Excel 4 sheet.
+    #[test]
+    fn a_csv_that_starts_with_u_40009_is_read_from_utf16_with_a_bom() {
+        let text = "\u{40009}a,1\nb,2";
+        let copy = copy_on("plane4.csv", text.as_bytes(), Platform::Linux);
+        assert_eq!(copy, (ENCODING_UTF16_LE, utf16le_with_bom(text)));
+    }
+
+    // In UTF-16 LE these start like an Excel sheet, a Word document and RTF.
+    #[test]
+    fn on_linux_a_txt_outside_the_bmp_whose_utf16_le_copy_starts_like_a_format_is_read_from_utf16_be() {
+        let texts = [
+            "\u{409}\u{443}\u{434}\u{438} \u{1F600}\n",
+            "\u{A5DB}a \u{1F600}\n",
+            "\u{5C7B}\u{7472}\u{3166}\u{1F600} text\n",
+        ];
+        for text in texts {
+            for (name, bytes) in in_every_encoding(text) {
+                let copy = copy_on(name, &bytes, Platform::Linux);
+                assert_eq!(copy, (ENCODING_UTF16_BE, utf16be(text)), "{} {:?}", name, text);
+            }
+        }
+    }
+
+    // libxml2 reads both UTF-16 copies of such a text, and x2t opens it as HTML.
+    #[test]
+    fn on_linux_a_txt_outside_the_bmp_that_is_xml_with_an_html_or_svg_root_is_refused() {
+        let cases = [
+            ("<?xml version='1.0'?><html><body>\u{1F600}</body></html>\n", "HTML"),
+            ("<?xml version='1.0'?>\n<svg><title>\u{1F600}</title></svg>\n", "SVG"),
+        ];
+        for (text, format) in cases {
+            let (error, left) = refused_txt_on("page.txt", text.as_bytes(), Platform::Linux);
+            assert_eq!(format_read_instead_of_text(&error), Some(format), "{:?}", text);
+            assert_eq!(left, 0, "no copy for x2t: {:?}", text);
+        }
+        let other_root = "<?xml version='1.0'?><a>\u{1F600}</a>\n";
+        assert_eq!(copy_on("data.txt", other_root.as_bytes(), Platform::Linux).0, ENCODING_UTF16_LE);
+    }
+
+    const WORD_2003_NAMESPACE: &str = "xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"";
+
+    #[test]
+    fn a_csv_no_copy_is_read_as_text_from_is_refused_and_leaves_no_copy() {
+        let (dir, temp) = read_copy_dirs("no-copy");
+        let source = dir.join("lje-word.csv");
+        let text = format!("\u{409}\u{443},\u{1F600}\n{WORD_2003_NAMESPACE},2\n");
+        std::fs::write(&source, &text).unwrap();
+        for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+            let error = try_prepared_on(&source, &temp, platform).expect_err("refused");
+            let format = format_read_instead_of_text(&error);
+            assert_eq!(format, Some("an Office document in a single XML"), "{:?}", platform);
+            assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0, "no copy for x2t");
+        }
+        assert_eq!(std::fs::read(&source).unwrap(), text.as_bytes(), "the original is left alone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_same_text_inside_the_bmp_is_read_from_utf32_be() {
+        let text = format!("\u{409}\u{443},1\n{WORD_2003_NAMESPACE},2");
+        for name in ["lje-word.txt", "lje-word.csv"] {
+            let copy = copy_on(name, text.as_bytes(), Platform::Linux);
+            assert_eq!(copy, (ENCODING_UTF32_BE, utf32be(&text)), "{}", name);
+        }
+    }
+
+    #[test]
+    fn other_errors_name_no_format() {
+        let outside = std::io::Error::new(std::io::ErrorKind::InvalidData, TxtOutsideTheBmp);
+        assert_eq!(format_read_instead_of_text(&outside), None);
+        let plain = std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
+        assert_eq!(format_read_instead_of_text(&plain), None);
+    }
+
+    // The x2t of Windows and of macOS has not been tried with the UTF-16 copy.
+    #[test]
+    fn on_windows_and_macos_a_txt_outside_the_bmp_is_not_opened() {
+        for platform in [Platform::Windows, Platform::Macos] {
+            for text in OUTSIDE_THE_BMP {
+                for (name, bytes) in in_every_encoding(text) {
+                    let (error, left) = refused_txt_on(name, &bytes, platform);
+                    assert!(is_txt_outside_the_bmp(&error), "{:?} {} {:?}: {}", platform, name, text, error);
+                    assert_eq!(left, 0, "no copy for x2t: {:?} {} {:?}", platform, name, text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn on_windows_and_macos_a_txt_with_an_emoji_past_the_detected_head_is_not_opened() {
+        let line = "The quick brown fox jumps over the lazy dog.\n";
+        let text = format!("{}end \u{1F600}\n", line.repeat(HEAD_LEN / line.len() + 1));
+        for platform in [Platform::Windows, Platform::Macos] {
+            let (error, left) = refused_txt_on("long.txt", text.as_bytes(), platform);
+            assert!(is_txt_outside_the_bmp(&error), "{:?}: {}", platform, error);
+            assert_eq!(left, 0);
+        }
+    }
+
+    #[test]
+    fn a_txt_within_the_bmp_is_read_from_utf32_on_every_system() {
+        let text = "caf\u{E9} \u{4E2D}\u{FFFD}\n";
+        for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+            assert_eq!(copy_on("bmp.txt", text.as_bytes(), platform), (ENCODING_UTF32_LE, utf32le(text)));
+        }
     }
 
     #[test]
@@ -1587,7 +1911,7 @@ mod tests {
         ];
         let expected = [&expected[..], &[0x31, 0, 0, 0]].concat();
         let bytes = "a,\u{1F600}\n\u{20000},1\n".as_bytes();
-        assert_eq!(copy_on("linux-emoji.csv", bytes, Platform::LinuxOrMacos), (ENCODING_UTF32_LE, expected));
+        assert_eq!(copy_on("linux-emoji.csv", bytes, Platform::Linux), (ENCODING_UTF32_LE, expected));
     }
 
     // The bytes of the UTF-16 copy of "a,\u{1F600}\n\u{20000},1".
@@ -1882,7 +2206,7 @@ mod tests {
 
         let partial = temp.join("partial.txt");
         std::fs::write(&partial, b"half").unwrap();
-        let failed = Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "full"));
+        let failed: std::io::Result<()> = Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "full"));
         assert!(remove_if_failed(&partial, failed).is_err());
         assert!(!partial.exists(), "a partial copy is removed");
         std::fs::write(&partial, b"whole").unwrap();
@@ -2097,6 +2421,66 @@ mod tests {
         }
     }
 
+    // NUL patterns that fit UTF-16 and single-byte text alike.
+    #[test]
+    fn a_doubtful_nul_pattern_is_not_taken_for_utf16() {
+        let cjk_lines_le = utf16le("一一一\n");
+        let cjk_spaces_be = utf16be("\u{3000}\u{3000}\u{3000} \u{3000}");
+        let short_cjk = utf16le("中文字幕\n");
+        let cases: [(&str, &[u8]); 10] = [
+            ("text and one NUL", b"hello world\0"),
+            ("words and one NUL", b"abc def ghi\0"),
+            ("NUL-terminated records of 3", b"abc\0def\0ghi\0jkl\0"),
+            ("NUL-terminated records of 7", b"abcdefg\0hijklmn\0opqrstu\0vwxyz12\0"),
+            ("NUL-terminated records of 15", b"abcdefghijklmno\0pqrstuvwxyz12345\0"),
+            ("NUL-terminated records of 3 and 1", b"abc\0d\0efg\0hij\0"),
+            ("windows-1252 records", b"a\xF1o\0ni\xF1o\0"),
+            ("UTF-16 LE that reads as BE with U+0A00", &cjk_lines_le),
+            ("UTF-16 BE that reads as LE with U+2000", &cjk_spaces_be),
+            ("UTF-16 with one NUL in five characters", &short_cjk),
+        ];
+        for (case, bytes) in cases {
+            let encoding = txt_encoding(bytes);
+            assert!(!matches!(encoding, ENCODING_UTF16_LE | ENCODING_UTF16_BE), "{}: {}", case, encoding);
+        }
+    }
+
+    #[test]
+    fn a_txt_with_a_doubtful_nul_pattern_is_refused_for_its_nul() {
+        let (dir, temp) = read_copy_dirs("doubtful-nul");
+        let cases: [(&str, Vec<u8>, usize); 4] = [
+            ("text-with-nul.txt", b"hello world\0".to_vec(), 11),
+            ("words.txt", b"abc def ghi\0".to_vec(), 11),
+            ("records.txt", b"abc\0def\0ghi\0jkl\0".to_vec(), 3),
+            ("cjk-lines.txt", utf16le("一一一\n"), 0),
+        ];
+        for (name, bytes, unit) in cases {
+            let source = dir.join(name);
+            std::fs::write(&source, &bytes).unwrap();
+            let error = try_prepared(&source, &temp).unwrap_err();
+            assert_eq!(error.to_string(), format!("NUL character at code unit {}", unit), "{}", name);
+        }
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0, "no copy left behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // UTF-16 the stricter rules still take: a NUL in most characters, or
+    // control bytes no single-byte text has.
+    #[test]
+    fn utf16_without_bom_with_other_scripts_is_still_detected() {
+        let texts = [
+            "一二三 中文 text\nかな カナ\n",
+            "中文 text\n",
+            "Ελληνικά και Кириллица\n",
+            "שלום עולם\n",
+            "日本語、テスト。\r\n",
+        ];
+        for text in texts {
+            assert_eq!(txt_encoding(&utf16le(text)), ENCODING_UTF16_LE, "{:?}", text);
+            assert_eq!(txt_encoding(&utf16be(text)), ENCODING_UTF16_BE, "{:?}", text);
+        }
+    }
+
     #[test]
     fn a_csv_without_bom_is_never_taken_for_utf16() {
         assert_eq!(csv(&utf16le("a;b\n")).encoding, ENCODING_UTF8);
@@ -2108,10 +2492,12 @@ mod tests {
     }
 
     #[test]
-    fn a_utf16_txt_without_bom_outside_the_bmp_is_refused() {
+    fn a_utf16_txt_without_bom_outside_the_bmp_is_read_from_utf16_le_on_linux_only() {
         for text in NO_BOM_TEXTS.into_iter().filter(|text| has_characters_outside_the_bmp(text)) {
             for (name, bytes) in [("emoji-le.txt", utf16le(text)), ("emoji-be.txt", utf16be(text))] {
-                let (error, left) = refused_txt(name, &bytes);
+                let copy = copy_on(name, &bytes, Platform::Linux);
+                assert_eq!(copy, (ENCODING_UTF16_LE, utf16le(text)), "{} {:?}", name, text);
+                let (error, left) = refused_txt_on(name, &bytes, Platform::Windows);
                 assert!(is_txt_outside_the_bmp(&error), "{} {:?}: {}", name, text, error);
                 assert_eq!(left, 0, "no copy for x2t: {} {:?}", name, text);
             }

@@ -770,7 +770,10 @@ var _UI_STRINGS = {
     saveError: 'Save error', saveErrorMsg: 'Could not save the file.\n\nTarget format not compatible with this document type.',
     saveDeniedMsg: 'Could not save the file.\n\nYou do not have permission to write there, or the file is read-only.',
     saveElsewhereMsg: 'Could not save the file.\n\nThe file is open in another window. Nothing has been saved.',
+    saveMissingImageMsg: 'Could not save the file.\n\nAn image of the document is missing from the app\'s temporary folder. Nothing has been saved.',
     saveLockedMsg: 'Could not save the file.\n\nIt may be open in another program.',
+    saveNoSpaceMsg: 'Could not save the file.\n\nThere is not enough free space on the disk.',
+    saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
@@ -784,6 +787,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'No recent files yet', openFailed: 'Could not open file',
     openFailedMsg: 'The file could not be opened. It may have been moved, renamed or deleted.',
     openErrorMsg: 'The file could not be opened. It is not a valid document or it is damaged.',
+    openEmptyMsg: 'The file could not be opened. It is empty.',
+    openTextMsg: 'The file could not be opened. Its text cannot be read safely: it is not valid in its encoding, or it has NUL characters, as binary data and some UTF-16 files do. Saving it as UTF-8 in a text editor makes it readable.',
+    openTextOutsideBmpMsg: 'The file could not be opened. It has characters, such as emoji, that this version cannot read from a text file on this system without losing them.',
+    openConverterMsg: 'The file could not be opened. The converter stopped before it finished. The file may be fine: try again.',
+    insertFailedMsg: 'The file could not be compared or merged with this document: it could not be converted.',
     openingFile: 'Opening {name}…', preparingFonts: 'Preparing fonts…', creatingDocument: 'Creating document…',
     removeNoteSeparator: 'Note lines',
     noteSeparator: 'Note lines',
@@ -830,6 +838,7 @@ var _UI_STRINGS = {
     saveError: 'Error al guardar', saveErrorMsg: 'No se pudo guardar el archivo.\n\nFormato de destino no compatible con este tipo de documento.',
     saveDeniedMsg: 'No se pudo guardar el archivo.\n\nNo tiene permiso para escribir en esa ubicación, o el archivo es de solo lectura.',
     saveElsewhereMsg: 'No se pudo guardar el archivo.\n\nEl archivo está abierto en otra ventana. No se ha guardado nada.',
+    saveMissingImageMsg: 'No se pudo guardar el archivo.\n\nFalta una imagen del documento en la carpeta temporal de la aplicación. No se ha guardado nada.',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
@@ -880,6 +889,7 @@ var _UI_STRINGS = {
     saveError: 'Erreur de sauvegarde', saveErrorMsg: 'Impossible d\'enregistrer le fichier.\n\nFormat de destination incompatible avec ce type de document.',
     saveDeniedMsg: 'Impossible d\'enregistrer le fichier.\n\nVous n\'avez pas l\'autorisation d\'écrire à cet emplacement, ou le fichier est en lecture seule.',
     saveElsewhereMsg: 'Impossible d\'enregistrer le fichier.\n\nLe fichier est ouvert dans une autre fenêtre. Rien n\'a été enregistré.',
+    saveMissingImageMsg: 'Impossible d\'enregistrer le fichier.\n\nUne image du document manque dans le dossier temporaire de l\'application. Rien n\'a été enregistré.',
     pdfFontsErrorMsg: 'Impossible de créer le PDF, car l\'application n\'a pas pu préparer ses polices. Réessayez dans un instant. Si le problème persiste, redémarrez Euro-Office Lite.',
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
     printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
@@ -925,6 +935,7 @@ var _UI_STRINGS = {
     saveError: 'Speicherfehler', saveErrorMsg: 'Die Datei konnte nicht gespeichert werden.\n\nZielformat nicht kompatibel mit diesem Dokumenttyp.',
     saveDeniedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie haben keine Schreibberechtigung für diesen Ort, oder die Datei ist schreibgeschützt.',
     saveElsewhereMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDie Datei ist in einem anderen Fenster geöffnet. Es wurde nichts gespeichert.',
+    saveMissingImageMsg: 'Die Datei konnte nicht gespeichert werden.\n\nEin Bild des Dokuments fehlt im temporären Ordner der Anwendung. Es wurde nichts gespeichert.',
     pdfFontsErrorMsg: 'Das PDF konnte nicht erstellt werden, weil die App ihre Schriftarten nicht vorbereiten konnte. Versuchen Sie es gleich noch einmal. Wenn der Fehler weiterhin auftritt, starten Sie Euro-Office Lite neu.',
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
     printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
@@ -970,6 +981,7 @@ var _UI_STRINGS = {
     saveError: 'Errore di salvataggio', saveErrorMsg: 'Impossibile salvare il file.\n\nFormato di destinazione non compatibile con questo tipo di documento.',
     saveDeniedMsg: 'Impossibile salvare il file.\n\nNon si dispone dell\'autorizzazione a scrivere in questa posizione, oppure il file è di sola lettura.',
     saveElsewhereMsg: 'Impossibile salvare il file.\n\nIl file è aperto in un\'altra finestra. Non è stato salvato nulla.',
+    saveMissingImageMsg: 'Impossibile salvare il file.\n\nManca un\'immagine del documento nella cartella temporanea dell\'applicazione. Non è stato salvato nulla.',
     pdfFontsErrorMsg: 'Impossibile creare il PDF perché l\'app non è riuscita a preparare i suoi caratteri. Riprova tra un momento. Se il problema persiste, riavvia Euro-Office Lite.',
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
     printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
@@ -1015,6 +1027,7 @@ var _UI_STRINGS = {
     saveError: 'Erro ao salvar', saveErrorMsg: 'Não foi possível salvar o arquivo.\n\nFormato de destino não compatível com este tipo de documento.',
     saveDeniedMsg: 'Não foi possível salvar o arquivo.\n\nVocê não tem permissão para gravar nesse local, ou o arquivo é somente leitura.',
     saveElsewhereMsg: 'Não foi possível salvar o arquivo.\n\nO arquivo está aberto em outra janela. Nada foi salvo.',
+    saveMissingImageMsg: 'Não foi possível salvar o arquivo.\n\nFalta uma imagem do documento na pasta temporária do aplicativo. Nada foi salvo.',
     pdfFontsErrorMsg: 'Não foi possível criar o PDF porque o aplicativo não conseguiu preparar suas fontes. Tente novamente em instantes. Se o problema continuar, reinicie o Euro-Office Lite.',
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
     printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
@@ -1060,6 +1073,7 @@ var _UI_STRINGS = {
     saveError: 'Ошибка сохранения', saveErrorMsg: 'Не удалось сохранить файл.\n\nФормат назначения несовместим с этим типом документа.',
     saveDeniedMsg: 'Не удалось сохранить файл.\n\nНет прав на запись в это место, или файл доступен только для чтения.',
     saveElsewhereMsg: 'Не удалось сохранить файл.\n\nФайл открыт в другом окне. Ничего не сохранено.',
+    saveMissingImageMsg: 'Не удалось сохранить файл.\n\nВо временной папке приложения отсутствует изображение документа. Ничего не сохранено.',
     pdfFontsErrorMsg: 'Не удалось создать PDF, так как приложению не удалось подготовить шрифты. Повторите попытку через несколько секунд. Если ошибка повторится, перезапустите Euro-Office Lite.',
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
     printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
@@ -1105,6 +1119,7 @@ var _UI_STRINGS = {
     saveError: 'Помилка збереження', saveErrorMsg: 'Не вдалося зберегти файл.\n\nФормат призначення несумісний із цим типом документа.',
     saveDeniedMsg: 'Не вдалося зберегти файл.\n\nНемає дозволу на запис у це місце, або файл доступний лише для читання.',
     saveElsewhereMsg: 'Не вдалося зберегти файл.\n\nФайл відкрито в іншому вікні. Нічого не збережено.',
+    saveMissingImageMsg: 'Не вдалося зберегти файл.\n\nУ тимчасовій папці застосунку бракує зображення документа. Нічого не збережено.',
     pdfFontsErrorMsg: 'Не вдалося створити PDF, оскільки застосунку не вдалося підготувати шрифти. Спробуйте ще раз за мить. Якщо помилка повториться, перезапустіть Euro-Office Lite.',
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
     printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
@@ -1150,6 +1165,7 @@ var _UI_STRINGS = {
     saveError: '保存错误', saveErrorMsg: '无法保存文件。\n\n目标格式与此文档类型不兼容。',
     saveDeniedMsg: '无法保存文件。\n\n您没有写入该位置的权限，或该文件为只读。',
     saveElsewhereMsg: '无法保存文件。\n\n该文件已在另一个窗口中打开。未保存任何内容。',
+    saveMissingImageMsg: '无法保存文件。\n\n应用程序的临时文件夹中缺少文档的一张图片。未保存任何内容。',
     pdfFontsErrorMsg: '无法创建 PDF，因为应用无法准备字体。请稍后重试。如果问题仍然存在，请重新启动 Euro-Office Lite。',
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
     printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
@@ -1195,6 +1211,7 @@ var _UI_STRINGS = {
     saveError: '保存エラー', saveErrorMsg: 'ファイルを保存できませんでした。\n\n対象の形式はこのドキュメントタイプと互換性がありません。',
     saveDeniedMsg: 'ファイルを保存できませんでした。\n\nその場所への書き込み権限がないか、ファイルが読み取り専用です。',
     saveElsewhereMsg: 'ファイルを保存できませんでした。\n\nこのファイルは別のウィンドウで開かれています。何も保存されていません。',
+    saveMissingImageMsg: 'ファイルを保存できませんでした。\n\nアプリの一時フォルダーにドキュメントの画像がありません。何も保存されていません。',
     pdfFontsErrorMsg: 'アプリがフォントを準備できなかったため、PDF を作成できませんでした。しばらくしてからもう一度お試しください。問題が解決しない場合は、Euro-Office Lite を再起動してください。',
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
     printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
@@ -1400,19 +1417,40 @@ function _eoShowSavedName(savedName) {
   } catch(te) {}
 }
 
+// Whether the backend's error starts with `cause`, the name it gives a failure
+// it could tell apart.
+function _eoErrorStartsWith(error, cause) {
+  var text = (error && error.message) || String(error);
+  return text.indexOf(cause) === 0;
+}
+
+// The message for the cause a failed conversion to the editor's format starts
+// with (converter.rs), or null when the backend names none.
+function _eoOpenErrorCause(error) {
+  if (_eoErrorStartsWith(error, 'text-not-readable')) return 'openTextMsg';
+  if (_eoErrorStartsWith(error, 'text-outside-bmp')) return 'openTextOutsideBmpMsg';
+  if (_eoErrorStartsWith(error, 'empty-file')) return 'openEmptyMsg';
+  if (_eoErrorStartsWith(error, 'x2t-stopped')) return 'openConverterMsg';
+  return null;
+}
+
+function _eoShowOpenFailure(messageKey) {
+  return window.__TAURI__.dialog.message(
+    _t(messageKey),
+    { title: _t('openFailed'), kind: 'error' }
+  );
+}
+
 // One dialog for every failed open. The Rust side already refuses a file the
 // converter cannot read, but the reason only reached js-debug.log: the user saw
 // the start screen come back and nothing else (Issue #38). The raw error stays
-// in the log, the user gets a translated, generic message.
+// in the log, the user gets a translated message: the cause when the backend
+// names one, a generic one otherwise.
 // `error` is what the open command rejected with. A file open in another
 // window is not damaged, so it gets its own message.
 function _eoShowOpenError(error) {
   if (_eoIsOpenElsewhere(error)) return _eoAfterOpenFailure(_eoShowOpenElsewhere());
-  var told = window.__TAURI__.dialog.message(
-    _t('openErrorMsg'),
-    { title: _t('openFailed'), kind: 'error' }
-  );
-  return _eoAfterOpenFailure(told);
+  return _eoAfterOpenFailure(_eoShowOpenFailure(_eoOpenErrorCause(error) || 'openErrorMsg'));
 }
 window._eoShowOpenError = _eoShowOpenError;
 
@@ -1427,6 +1465,12 @@ function _eoAfterOpenFailure(told) {
   });
 }
 window._eoAfterOpenFailure = _eoAfterOpenFailure;
+
+// A compare or a merge that failed leaves the document as it was, so this
+// dialog is the only sign of it.
+function _eoShowInsertError(error) {
+  return _eoShowOpenFailure(_eoOpenErrorCause(error) || 'insertFailedMsg');
+}
 
 // What the backend answers or rejects with when the file is open in another
 // window (new_window.rs): two windows saving one file overwrite each other.
@@ -1724,6 +1768,7 @@ function _eoInsertInto(file, handler, oOptions, label) {
     }
   }).catch(function(e) {
     window._eoLog('[EO] ' + label + ' error: ' + (e.message || e));
+    _eoShowInsertError(e).catch(function(){});
   });
 }
 
@@ -2788,6 +2833,9 @@ function _eoSaveErrorText(error) {
   if (_eoIsOpenElsewhere(error)) return _t('saveElsewhereMsg');
   if (_eoIsSaveDeniedError(error)) return _t('saveDeniedMsg');
   if (_eoIsSaveLockedError(error)) return _t('saveLockedMsg');
+  if (_eoErrorStartsWith(error, 'save-no-space')) return _t('saveNoSpaceMsg');
+  if (_eoErrorStartsWith(error, 'save-missing-image')) return _t('saveMissingImageMsg');
+  if (_eoErrorStartsWith(error, 'x2t-stopped')) return _t('saveConverterMsg');
   return _t('saveErrorMsg');
 }
 
@@ -3971,7 +4019,15 @@ window.AscDesktopEditor = {
         b64 = btoa(binary);
       }
 
-      await invoke('write_editor_bin', { data: b64 });
+      // The backend could not take the document, for example with the disk
+      // of its temp folder full: nothing was saved, and the dialog says so.
+      try {
+        await invoke('write_editor_bin', { data: b64 });
+      } catch(writeErr) {
+        window._eoLog('[EO] Save failed: Editor.bin not written: ' + writeErr);
+        await _eoFailSave(ref, writeErr, wasModified);
+        return;
+      }
 
       var current = await invoke('current_document');
       var currentName = current ? current.name : null;
