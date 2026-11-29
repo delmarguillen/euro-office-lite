@@ -214,6 +214,11 @@ jobs:
           DOCTRENDERER_SDKJS="$DOCTRENDERER_STAGING" bash scripts/prepare-doctrenderer.sh
           echo "::endgroup::"
 
+      # The cache restores src-tauri/target with the installers of earlier builds.
+      # Without them, the steps after the build find only the one built here.
+      - name: Remove the installers of earlier builds
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+
       # Resources copy file by file and would flatten the framework links, so
       # x2t's frameworks go to Contents/Frameworks through bundle.macOS.frameworks.
       - name: Build Tauri app

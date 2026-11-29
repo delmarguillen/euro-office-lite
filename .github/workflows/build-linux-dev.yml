@@ -233,6 +233,11 @@ jobs:
             echo "::endgroup::"
           fi
 
+      # The cache restores src-tauri/target with the installers of earlier builds.
+      # Without them, the steps after the build find only the one built here.
+      - name: Remove the installers of earlier builds
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+
       - name: Build Tauri app
         run: |
           set -o pipefail
