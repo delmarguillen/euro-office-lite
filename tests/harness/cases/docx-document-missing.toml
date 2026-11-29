@@ -1,0 +1,9 @@
+# A DOCX with no word/document.xml, the part its _rels/.rels names. A build
+# without the check opens it as an empty document.
+description = "DOCX without word/document.xml: refused with the open error dialog, file unchanged"
+generate = "mkdocx.py 3 missing"
+input = "document-missing.docx"
+action = "open"
+expect = "rejected-with-dialog"
+control_expect = "opens"
+screenshot = "on-failure"

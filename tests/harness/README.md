@@ -507,7 +507,11 @@ arrives, and the comment of its file says what to change then. Its
 | `csv-emoji-crlf` | the same CSV with CRLF | saved with the `Z`, CRLF kept |
 | `csv-emoji-utf16le-bom` | the same CSV in UTF-16 LE with a BOM | saved with the `Z`, encoding and BOM kept |
 | `csv-html-emoji` | `html-emoji.csv`: first cell `<html>`, and an emoji | opens as a sheet; saved with the `Z`, byte for byte |
+| `docx-document-cut` | DOCX whose `word/document.xml` ends inside its second paragraph, in a whole ZIP | refused with the open error dialog, file unchanged |
+| `docx-document-missing` | DOCX without the `word/document.xml` its `_rels/.rels` names | refused with the open error dialog, file unchanged |
+| `docx-document-text` | DOCX whose `word/document.xml` is plain text | refused with the open error dialog, file unchanged |
 | `docx-edit-save` | DOCX with three paragraphs | the saved XML has the typed word and the paragraphs |
+| `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
 | `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
@@ -528,6 +532,7 @@ arrives, and the comment of its file says what to change then. Its
 | `md-utf8-bom` | the same Markdown with a UTF-8 BOM | saved with the `Z`, BOM kept |
 | `odp-open` | ODP with one page covered by a text box | the saved `content.xml` has the typed word and the text |
 | `ods-column-width` (Linux) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
+| `ods-column-without-style` | the same ODS: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
 | `potx-open` | POTX template with one slide | opens |

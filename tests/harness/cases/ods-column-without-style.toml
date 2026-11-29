@@ -1,0 +1,17 @@
+# An ODS whose first column names no column style, as programs other than
+# LibreOffice write it. A build without the fix opens it with column A hidden:
+# the text typed after Ctrl+Home lands in B2, and the save marks A as collapsed.
+description = "ODS with a column without a style: A is visible, so the text typed in A2 is saved in the first cell of row 2"
+generate = "mkodf.py ods"
+input = "column.ods"
+input_sha256 = "94b9fcaa23c0601d9bceabffda2c65fc2b78842cf7253c0c3006bb044a890b0a"
+action = "open-edit-save"
+keys_before = "ctrl+Home Down"
+type = "Harness98"
+keys_after = "Return"
+check = "zip-match"
+match_1 = 'content.xml office:value="1234.5"'
+match_2 = 'content.xml <table:table-row[^>]*><table:table-cell[^>]*><text:p>Harness98</text:p>'
+expect = "saved-as-expected"
+control_expect = "saved-missing-content"
+screenshot = "on-failure"

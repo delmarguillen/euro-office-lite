@@ -524,6 +524,7 @@ fn check_container_content(
     if opens_if_it_starts_like_a_zip(path, &content.head)
         && crate::package_relationships::relationships_are_allowed(path, content)
         && crate::package_family::matches_extension(path, content)
+        && crate::content_parts::are_whole(path, content)
     {
         return Ok(PackageFilters::Applied);
     }
@@ -722,15 +723,27 @@ mod tests {
         format!("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{overrides}</Types>").into_bytes()
     }
 
+    const ROOT_RELS: &[u8] = b"<Relationships><Relationship Id=\"rId1\" Target=\"main.xml\" \
+        Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\"/></Relationships>";
+    // The main part of an OOXML package, with the relationship that names it.
+    const MAIN_PART: [(&str, &[u8]); 2] = [("_rels/.rels", ROOT_RELS), ("main.xml", b"<main/>")];
+    // The part an ODF package keeps its content in.
+    const ODF_CONTENT: (&str, &[u8]) = ("content.xml", b"<content/>");
+
     // An OOXML package as x2t tells one: [Content_Types].xml with the content
-    // type of the main part.
+    // type of the main part, and a main part.
     fn ooxml_package(main_type: &str) -> Vec<u8> {
-        zip_with(CONTENT_TYPES, &content_types(&[main_type]))
+        ooxml_package_of(&[main_type])
     }
 
-    // An ODF package as x2t tells one: the mimetype part.
+    fn ooxml_package_of(main_types: &[&str]) -> Vec<u8> {
+        let types = content_types(main_types);
+        zip_of(&[(CONTENT_TYPES, &types), MAIN_PART[0], MAIN_PART[1]])
+    }
+
+    // An ODF package as x2t tells one: the mimetype part, and its content.
     fn odf_package(mimetype: &str) -> Vec<u8> {
-        zip_with("mimetype", mimetype.as_bytes())
+        zip_of(&[("mimetype", mimetype.as_bytes()), ODF_CONTENT])
     }
 
     // The harness case docx-xlsx-content.
@@ -744,6 +757,33 @@ mod tests {
         assert_eq!(refused.err(), Some("This file is not a valid .docx".to_string()));
         assert_eq!(files_in(&work_dir), 0);
         assert_eq!(content_check("sheet-inside.xlsx", &workbook), Ok(()));
+    }
+
+    // The harness cases docx-document-cut, docx-document-text and
+    // docx-document-missing.
+    #[test]
+    fn a_document_whose_main_part_x2t_cannot_read_whole_is_refused_before_x2t_and_leaves_no_copy() {
+        let types = content_types(&[DOCX_MAIN]);
+        let damaged: [(&str, Vec<(&str, &[u8])>); 3] = [
+            ("cut", vec![(CONTENT_TYPES, &types), MAIN_PART[0], ("main.xml", b"<main><p>Paragraph 0</p><p>Parag")]),
+            ("plain text", vec![(CONTENT_TYPES, &types), MAIN_PART[0], ("main.xml", b"Paragraph 0\n")]),
+            ("missing", vec![(CONTENT_TYPES, &types), MAIN_PART[0]]),
+        ];
+        for (what, parts) in damaged {
+            let (original, work_dir) = original_and_work_dir("damaged.docx", &zip_of(&parts));
+
+            let refused = prepare_editor_input(&original, &work_dir, None, None);
+
+            assert_eq!(refused.err(), Some("This file is not a valid .docx".to_string()), "{what}");
+            assert_eq!(files_in(&work_dir), 0, "{what}");
+        }
+    }
+
+    // The harness case docx-empty.
+    #[test]
+    fn a_document_with_no_text_passes_the_content_check() {
+        let empty = zip_of(&[(CONTENT_TYPES, &content_types(&[DOCX_MAIN])), MAIN_PART[0], ("main.xml", b"<main><body/></main>")]);
+        assert_eq!(content_check("empty.docx", &empty), Ok(()));
     }
 
     #[test]
@@ -863,9 +903,10 @@ mod tests {
     fn the_editor_of_a_package_is_the_one_x2t_finds_first() {
         let text_mimetype: &[u8] = b"application/vnd.oasis.opendocument.text";
         let sheet_mimetype: &[u8] = b"application/vnd.oasis.opendocument.spreadsheet";
-        let workbook_with_a_text_mimetype = zip_of(&[(CONTENT_TYPES, &content_types(&[XLSX_MAIN])), ("mimetype", text_mimetype)]);
-        let sheet_with_other_content_types = zip_of(&[(CONTENT_TYPES, &content_types(&["application/xml"])), ("mimetype", sheet_mimetype)]);
-        let workbook_and_document = zip_with(CONTENT_TYPES, &content_types(&[XLSX_MAIN, DOCX_MAIN]));
+        let workbook_types = content_types(&[XLSX_MAIN]);
+        let workbook_with_a_text_mimetype = zip_of(&[(CONTENT_TYPES, &workbook_types), ("mimetype", text_mimetype), MAIN_PART[0], MAIN_PART[1]]);
+        let sheet_with_other_content_types = zip_of(&[(CONTENT_TYPES, &content_types(&["application/xml"])), ("mimetype", sheet_mimetype), ODF_CONTENT]);
+        let workbook_and_document = ooxml_package_of(&[XLSX_MAIN, DOCX_MAIN]);
 
         assert_opens_only_under(&CELL_EXTENSIONS, &workbook_with_a_text_mimetype, "content types before mimetype");
         assert_opens_only_under(&CELL_EXTENSIONS, &sheet_with_other_content_types, "mimetype after content types");

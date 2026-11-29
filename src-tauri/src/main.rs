@@ -4,6 +4,7 @@ mod app_quit;
 mod bridge;
 mod cfb_directory;
 mod clipboard;
+mod content_parts;
 mod converter;
 mod default_folders;
 mod dictionaries;

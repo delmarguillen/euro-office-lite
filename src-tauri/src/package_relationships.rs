@@ -67,13 +67,13 @@ const SETTINGS_TYPES: [&str; 2] = [
 // v10.0.0.169).
 const MISSING_TARGET: &str = "NULL";
 
-struct Limits {
+pub(crate) struct Limits {
     entries: usize,
-    rels_bytes: u64,
+    pub(crate) rels_bytes: u64,
     total_rels_bytes: u64,
 }
 
-const LIMITS: Limits = Limits {
+pub(crate) const LIMITS: Limits = Limits {
     entries: 20_000,
     rels_bytes: 16 * 1024 * 1024,
     total_rels_bytes: 64 * 1024 * 1024,
@@ -665,16 +665,16 @@ struct RelsPart {
 // without a prefix, of exactly "External" (CRelationShip::IsExternal and
 // ReadAttributes, OOXML/DocxFormat/Rels.cpp).
 #[derive(Default)]
-struct Relationship {
-    kinds: Vec<String>,
-    targets: Vec<String>,
+pub(crate) struct Relationship {
+    pub(crate) kinds: Vec<String>,
+    pub(crate) targets: Vec<String>,
     modes: Vec<String>,
-    x2t_external: bool,
+    pub(crate) x2t_external: bool,
 }
 
 // The bytes of one .rels part, at most `limit` of them. None past the limit, or
 // when the part cannot be read.
-fn read_rels<R: Read + Seek>(
+pub(crate) fn read_rels<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     index: usize,
     limit: u64,
@@ -689,7 +689,7 @@ fn read_rels<R: Read + Seek>(
 }
 
 // Only UTF-8 is read, and a part that cannot be analysed has None.
-fn read_relationships(xml: &[u8]) -> Option<Vec<Relationship>> {
+pub(crate) fn read_relationships(xml: &[u8]) -> Option<Vec<Relationship>> {
     if xml.contains(&0) {
         return None;
     }
@@ -810,7 +810,7 @@ fn target_stays_in_package(folder: &str, target: &str, entries: &HashSet<&str>) 
 // takes "/" and "\\" for separators and drops empty segments; a ".." followed by
 // a separator removes the segment before it, "." included. The file system then
 // resolves the "." and the last ".." left.
-fn resolved_target(folder: &str, target: &str) -> Option<String> {
+pub(crate) fn resolved_target(folder: &str, target: &str) -> Option<String> {
     let base = if target.starts_with('/') { "" } else { folder };
     let joined = format!("{base}/{target}");
     let mut normalized: Vec<&str> = Vec::new();
@@ -838,7 +838,7 @@ fn resolved_target(folder: &str, target: &str) -> Option<String> {
     Some(resolved.join("/"))
 }
 
-const ROOT_RELS: &str = "_rels/.rels";
+pub(crate) const ROOT_RELS: &str = "_rels/.rels";
 
 // A package can name one of its parts from _rels/.rels with a ".." first, as
 // in "../customXml/item1.xml" for the part customXml/item1.xml: the package
