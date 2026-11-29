@@ -48,17 +48,19 @@ fn convert(
         &options.map(|options| options.xml_elements()).unwrap_or_default(),
     );
     write_file(&params, &xml).unwrap();
-    let status = std::process::Command::new(x2t_in(&binaries_dir))
-        .current_dir(&binaries_dir)
-        .arg(&params)
-        .envs(convert_env(&binaries_dir))
-        .status()
-        .expect("x2t did not start");
-    match status.code() {
+    let mut command = std::process::Command::new(x2t_in(&binaries_dir));
+    command.current_dir(&binaries_dir).arg(&params).envs(convert_env(&binaries_dir));
+    let Ok(output) = crate::x2t_task::run_with_time_limit(&mut command, X2T_TIME_LIMIT) else {
+        return Err(format!("x2t did not end in {} s", X2T_TIME_LIMIT.as_secs()));
+    };
+    match output.status.code() {
         Some(0) => Ok(()),
         code => Err(format!("x2t exit code {:?}", code)),
     }
 }
+
+// x2t reads any of these texts in under a second.
+const X2T_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
 
@@ -146,7 +148,7 @@ fn real_x2t_keeps_every_byte_of_a_utf16_txt_without_a_bom() {
 }
 
 // Only Linux opens these: the x2t of Windows and of macOS has not been tried
-// with the UTF-16 copy (text_import::read_copy_format).
+// with the UTF-16 copies (text_import::read_copy_formats).
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore]
@@ -205,6 +207,221 @@ fn real_x2t_is_not_given_a_txt_with_a_doubtful_nul_pattern() {
     ];
     for (label, content) in cases {
         let refused = open_and_save("a.txt", &content).expect_err(label);
+        assert!(refused.starts_with(crate::converter::TEXT_NOT_READABLE_ERROR), "{label}: {refused}");
+    }
+}
+
+// Every file must come back byte for byte. All of them are tried before the
+// test fails, so one run names every file that does not.
+fn assert_all_saved_as_opened(files: &[(String, Vec<u8>)]) {
+    let mut failures = Vec::new();
+    for (name, content) in files {
+        match open_and_save(name, content) {
+            Ok(saved) if &saved == content => {}
+            Ok(saved) => failures.push(format!("{name}: saved {saved:02x?}, opened {content:02x?}")),
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{} of {} files:\n{}", failures.len(), files.len(), failures.join("\n"));
+}
+
+const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+const UTF16_LE_BOM: &[u8] = &[0xFF, 0xFE];
+
+// `text` under `ext` in UTF-8, UTF-8 with a BOM and UTF-16 LE with a BOM.
+fn in_three_encodings(label: &str, ext: &str, text: &str) -> Vec<(String, Vec<u8>)> {
+    vec![
+        (format!("{label}-utf8.{ext}"), text.as_bytes().to_vec()),
+        (format!("{label}-utf8-bom.{ext}"), with_bom(UTF8_BOM, text.as_bytes().to_vec())),
+        (format!("{label}-utf16le-bom.{ext}"), with_bom(UTF16_LE_BOM, utf16le(text))),
+    ]
+}
+
+// The same as a TXT and as a CSV.
+fn as_txt_and_csv(label: &str, text: &str) -> Vec<(String, Vec<u8>)> {
+    let mut files = in_three_encodings(label, "txt", text);
+    files.extend(in_three_encodings(label, "csv", text));
+    files
+}
+
+fn starting_with(label: &str, first: char) -> Vec<(String, Vec<u8>)> {
+    let text = format!("{first}\u{443}\u{434}\u{438},1\n{first}\u{443}\u{431}\u{430}\u{432},2\n");
+    as_txt_and_csv(label, &text)
+}
+
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_latin_cyrillic_and_cjk_text() {
+    let mut files = as_txt_and_csv("latin", "abc,1\nxyz,2\n");
+    files.extend(as_txt_and_csv("cyrillic", "\u{443}\u{431}\u{430}\u{432},1\n\u{443}\u{431}\u{459}\u{430}\u{43D}\u{430},2\n"));
+    files.extend(as_txt_and_csv("cjk", "\u{4E2D}\u{6587},1\n\u{65E5}\u{672C}\u{8A9E},2\n"));
+    // U+4E0D, U+4E0A, U+010D: code units with the bytes of a line break.
+    files.extend(as_txt_and_csv("break-bytes", "\u{4E0D}\u{4E0A},1\n\u{10D}aj,2\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+// U+0409 in UTF-32 LE starts with 09 04, the BOF of an Excel 4 sheet.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_with_cyrillic_lje() {
+    assert_all_saved_as_opened(&starting_with("lje", '\u{409}'));
+}
+
+// U+0809 in UTF-32 LE starts with 09 08, the BOF of an Excel 97 sheet.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_with_u0809() {
+    assert_all_saved_as_opened(&starting_with("u0809", '\u{809}'));
+}
+
+// U+0209 in UTF-32 LE starts with 09 02, the BOF of an Excel 3 sheet.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_with_u0209() {
+    assert_all_saved_as_opened(&starting_with("u0209", '\u{209}'));
+}
+
+// U+A5DB, U+A5DC and U+A5EC in UTF-32 LE start like a Word 97-2003 stream.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_with_a_vai_syllable() {
+    let mut files = starting_with("vai-a5db", '\u{A5DB}');
+    files.extend(starting_with("vai-a5dc", '\u{A5DC}'));
+    files.extend(starting_with("vai-a5ec", '\u{A5EC}'));
+    assert_all_saved_as_opened(&files);
+}
+
+// U+FFFE in UTF-32 LE starts with FE FF, which x2t's readers take for the BOM
+// of UTF-16 BE. A CSV keeps it; in a TXT x2t writes a space for it.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_csv_that_starts_with_u_fffe() {
+    let text = "\u{FFFE}abc,1\nx,2\n";
+    let files = [
+        ("fffe-utf8.csv".to_string(), text.as_bytes().to_vec()),
+        ("fffe-utf16le-bom.csv".to_string(), with_bom(UTF16_LE_BOM, utf16le(text))),
+    ];
+    assert_all_saved_as_opened(&files);
+}
+
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_csv_outside_the_bmp() {
+    let emoji = "name,icon\nsmile,\u{1F600}\n\u{20000},2\n";
+    // In UTF-16 LE without a BOM these start with "{\rtf1".
+    let cjk_then_emoji = "\u{5C7B}\u{7472}\u{3166}\u{1F600},1\nx,2\n";
+    let mut files = in_three_encodings("emoji", "csv", emoji);
+    files.extend(in_three_encodings("emoji-crlf", "csv", &emoji.replace('\n', "\r\n")));
+    files.extend(in_three_encodings("cjk-emoji", "csv", cjk_then_emoji));
+    files.extend(in_three_encodings("html-emoji", "csv", "<html>,x\nsmile,\u{1F600}\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+// The UTF-32 LE copy starts like a sheet, so the copy is UTF-16 LE with a BOM.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_csv_that_starts_with_lje_and_holds_an_emoji() {
+    let text = "\u{409}\u{443}\u{434}\u{438},\u{1F600}\n\u{20000},2\n";
+    let mut files = in_three_encodings("lje-emoji", "csv", text);
+    files.extend(in_three_encodings("lje-emoji-crlf", "csv", &text.replace('\n', "\r\n")));
+    assert_all_saved_as_opened(&files);
+}
+
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_like_xml_html_or_svg() {
+    let mut files = as_txt_and_csv("xml", "<?xml version='1.0'?>\n<a>b</a>,1\n");
+    files.extend(as_txt_and_csv("xml-root", "<a>b,1\nx,2</a>\n"));
+    files.extend(as_txt_and_csv("xml-html", "<?xml version='1.0'?><html><body>b,1\nx,2</body></html>\n"));
+    files.extend(as_txt_and_csv("html", "<html><body><b>x</b></body></html>\n"));
+    files.extend(as_txt_and_csv("html-open", "<html>,x\nsmile,2\n"));
+    files.extend(as_txt_and_csv("svg", "<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>,1\nx,2\n"));
+    files.extend(as_txt_and_csv("svg-root", "<svg>b,1\nx,2</svg>\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_text_that_starts_like_rtf_a_zip_a_pdf_or_an_editor_document() {
+    let mut files = as_txt_and_csv("rtf", "{\\rtf1 hello},1\nx,2\n");
+    files.extend(as_txt_and_csv("zip", "PK and more,1\nx,2\n"));
+    files.extend(as_txt_and_csv("pdf", "%PDF-1.4 text,1\nx,2\n"));
+    files.extend(as_txt_and_csv("docy", "DOCY;v10;0;,1\nXLSY;v10;0;,2\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+// The texts of the txt-* and csv-* cases of tests/harness that open.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_the_texts_of_the_harness() {
+    let bmp = "Acentos \u{E1}\u{E9}\u{ED}\u{F3}\u{FA} \u{F1}\nCir\u{ED}lico \u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}\nChino \u{4E2D} y U+FFFD \u{FFFD}\n";
+    let no_bom = "Accents \u{E1}\u{E9}\u{ED}\u{F3}\u{FA} \u{F1}\r\nCyrillic \u{41F}\u{440}\u{438}\u{432}\u{435}\u{442} \u{43C}\u{438}\u{440}\r\n";
+    let files = [
+        ("bmp.txt".to_string(), bmp.as_bytes().to_vec()),
+        ("crlf.txt".to_string(), b"first line\r\nsecond line\r\n".to_vec()),
+        ("html.txt".to_string(), b"<html><body><b>x</b></body></html>\n".to_vec()),
+        ("utf16le-nobom.txt".to_string(), utf16le(no_bom)),
+        ("utf16be-nobom.txt".to_string(), utf16be(no_bom)),
+        ("bmp.csv".to_string(), "name,icon\nsmile,\u{263A}\n\u{4E2D},2\n".as_bytes().to_vec()),
+    ];
+    assert_all_saved_as_opened(&files);
+}
+
+// A TXT or CSV that is only a BOM or only line breaks is a document with no text.
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_txt_or_csv_with_no_text() {
+    let files = [
+        ("only-bom.txt".to_string(), UTF8_BOM.to_vec()),
+        ("only-utf16-bom.txt".to_string(), UTF16_LE_BOM.to_vec()),
+        ("only-bom.csv".to_string(), UTF8_BOM.to_vec()),
+        ("one-break.txt".to_string(), b"\n".to_vec()),
+        ("two-breaks.txt".to_string(), b"\r\n\r\n".to_vec()),
+    ];
+    assert_all_saved_as_opened(&files);
+}
+
+// The UTF-16 LE copy of these starts like a sheet (09 04), a Word document
+// (DB A5), RTF ("{\rtf1") and a UTF-8 BOM, so the copy is UTF-16 BE.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_txt_outside_the_bmp_that_starts_like_another_format() {
+    let mut files = in_three_encodings("lje-emoji", "txt", "\u{409}\u{443}\u{434}\u{438} \u{1F600}\n\u{409}\u{443}\u{431}\u{430}\u{432}\n");
+    files.extend(in_three_encodings("vai-emoji", "txt", "\u{A5DB}abc \u{1F600}\nx\n"));
+    files.extend(in_three_encodings("cjk-emoji", "txt", "\u{5C7B}\u{7472}\u{3166}\u{1F600} text\nline\n"));
+    files.extend(in_three_encodings("bom-like", "txt", "\u{BBEF}\u{BF} \u{1F600}\nx\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+// The UTF-16 copy of a TXT that starts with "<?" is XML for libxml2: with any
+// first element but html and svg, x2t still reads it as the text it is.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn real_x2t_keeps_every_byte_of_a_txt_outside_the_bmp_that_is_xml() {
+    let mut files = in_three_encodings("xml", "txt", "<?xml version='1.0'?><a>\u{1F600} text</a>\n");
+    files.extend(in_three_encodings("php", "txt", "<?php echo '\u{1F600}'; ?>\n"));
+    files.extend(in_three_encodings("upper", "txt", "<?xml version='1.0'?><HTML><BODY>\u{1F600}</BODY></HTML>\n"));
+    assert_all_saved_as_opened(&files);
+}
+
+// With html or svg as its first element x2t converts it as HTML or SVG from
+// either UTF-16 copy, so the app does not give it one.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore]
+fn real_x2t_is_not_given_a_txt_outside_the_bmp_that_is_xml_with_an_html_or_svg_root() {
+    let line = "line \u{1F600} of text\n";
+    let cases: [(&str, String); 5] = [
+        ("XHTML", format!("<?xml version='1.0'?><html><body>{line}</body></html>\n")),
+        ("XHTML over 64 KiB", format!("<?xml version='1.0'?><html><body>{}</body></html>\n", line.repeat(5000))),
+        ("XHTML after a comment and a DOCTYPE", format!("<?xml version='1.0'?><!-- c --><!DOCTYPE html><html><body>{line}</body></html>\n")),
+        ("XHTML after a processing instruction", format!("<?php echo 1; ?>\n<html><body>{line}</body></html>\n")),
+        ("SVG", format!("<?xml version='1.0'?><svg><title>{line}</title></svg>\n")),
+    ];
+    for (label, text) in cases {
+        let refused = open_and_save("a.txt", text.as_bytes()).expect_err(label);
         assert!(refused.starts_with(crate::converter::TEXT_NOT_READABLE_ERROR), "{label}: {refused}");
     }
 }
