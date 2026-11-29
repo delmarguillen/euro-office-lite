@@ -14,9 +14,10 @@ pub async fn convert_file(
     format_to: i32,
     temp_dir: &str,
     text_options: Option<crate::text_import::TextOptions>,
-    // The locale chosen in the spreadsheet editor: only the PDF export reads
-    // it.
+    // The locale and the sheets chosen in the spreadsheet editor: only the
+    // PDF export reads them.
     pdf_lcid: Option<u32>,
+    pdf_sheets: x2t_task::SheetsInPdf,
 ) -> Result<String, String> {
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let binaries_dir = resource_dir.join("binaries");
@@ -35,6 +36,7 @@ pub async fn convert_file(
                 fontdata,
                 &log_pdf,
                 pdf_lcid,
+                pdf_sheets,
             )
         })
         .await;

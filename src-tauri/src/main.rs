@@ -24,7 +24,15 @@ mod package_family;
 mod package_relationships;
 mod path_grants;
 mod pending_open;
+#[cfg(target_os = "linux")]
+mod pdf_pages;
+#[cfg(target_os = "linux")]
+mod portal_window;
 mod presentation;
+#[cfg(target_os = "linux")]
+mod print_pages;
+#[cfg(target_os = "linux")]
+mod print_portal;
 mod protocol_limits;
 mod recent;
 mod recovery;
@@ -587,6 +595,7 @@ fn main() {
             new_window::new_document_in_new_window,
             file_ops::open_pdf_viewer,
             file_ops::print_to_printer,
+            file_ops::print_with_system_dialog,
             file_ops::convert_for_insert,
             file_ops::get_system_fonts,
             file_ops::bundled_fonts_dir,

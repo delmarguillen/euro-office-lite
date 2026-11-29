@@ -23,6 +23,7 @@ const APP_COMMANDS: &[&str] = &[
     "new_document_in_new_window",
     "open_pdf_viewer",
     "print_to_printer",
+    "print_with_system_dialog",
     "convert_for_insert",
     "get_system_fonts",
     "bundled_fonts_dir",

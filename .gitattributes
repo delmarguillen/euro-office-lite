@@ -6,3 +6,6 @@ src/dictionaries/** -text
 
 # Conversion corpus fixtures are compared byte for byte (CSV and TXT line endings included)
 tests/corpus/** -text
+
+# PDF fixtures hold byte offsets: converting a line ending breaks their cross-reference tables
+tests/fixtures/*.pdf -text
