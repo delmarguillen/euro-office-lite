@@ -1193,21 +1193,22 @@ mod private_root {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    // Both folders would pass the checks; inside a Flatpak the cache is taken
-    // and the sandbox's temp folder is not even made.
+    // Both folders would pass the checks; the cache is taken and the temp
+    // folder is not even made.
     #[test]
-    fn inside_a_flatpak_the_root_is_the_private_folder_in_the_app_cache() {
+    fn the_root_is_the_private_folder_in_the_app_cache() {
         let base = scratch_root();
         let shared_tmp = base.join("tmp");
         std::fs::create_dir_all(&shared_tmp).unwrap();
         let app_cache = base.join("cache").join("org.euro-office.lite");
 
-        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), true, fresh).unwrap();
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
 
         assert_eq!(choice.path, app_cache.join("tmp"));
         assert_eq!(mode(&choice.path), 0o700);
         assert!(choice.note.is_none(), "{:?}", choice.note);
-        assert_eq!(choice.why, Some(WHY_APP_CACHE));
+        assert_eq!(choice.why, None);
+        assert_eq!(choice.others, vec![tmp_root_in(&shared_tmp, uid())]);
         assert!(!tmp_root_in(&shared_tmp, uid()).exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1216,10 +1217,10 @@ mod private_root {
         "fresh".to_string()
     }
 
-    // An instance of an earlier version still running in the sandbox's temp
-    // folder keeps every new start there, where each sees the other's files.
+    // An instance of an earlier version still running in the temp folder
+    // keeps every new start there, where each sees the other's files.
     #[test]
-    fn inside_a_flatpak_a_live_instance_in_the_temp_folder_keeps_the_root_there() {
+    fn a_live_instance_in_the_temp_folder_keeps_the_root_there() {
         let base = scratch_root();
         let shared_tmp = base.join("tmp");
         let in_tmp = tmp_root_in(&shared_tmp, uid());
@@ -1227,20 +1228,21 @@ mod private_root {
         let earlier = begin_instance(&in_tmp, now() - 60_000, 2).unwrap();
         let app_cache = base.join("cache").join("org.euro-office.lite");
 
-        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), true, fresh).unwrap();
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
 
         assert_eq!(choice.path, in_tmp);
         assert!(choice.note.is_none(), "{:?}", choice.note);
         assert_eq!(choice.why, Some(WHY_IN_USE));
+        assert_eq!(choice.others, vec![app_cache.join("tmp")]);
         assert!(!app_cache.exists());
         earlier.end();
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    // With no one alive in the sandbox's temp folder the cache is taken, and
-    // the temp folder is left exactly as it was.
+    // With no one alive in the temp folder the cache is taken, and the temp
+    // folder is left exactly as it was.
     #[test]
-    fn inside_a_flatpak_a_temp_folder_with_no_one_alive_is_left_as_it_was() {
+    fn a_temp_folder_with_no_one_alive_is_left_as_it_was() {
         let base = scratch_root();
         let shared_tmp = base.join("tmp");
         let in_tmp = tmp_root_in(&shared_tmp, uid());
@@ -1250,7 +1252,7 @@ mod private_root {
         let before = tree(&in_tmp);
         let app_cache = base.join("cache").join("org.euro-office.lite");
 
-        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), true, fresh).unwrap();
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
 
         assert_eq!(choice.path, app_cache.join("tmp"));
         assert_eq!(tree(&in_tmp), before);
@@ -1259,7 +1261,7 @@ mod private_root {
 
     // A folder temp_root would not take is not looked into, live lock or not.
     #[test]
-    fn inside_a_flatpak_a_temp_folder_open_to_others_does_not_hold_the_root() {
+    fn a_temp_folder_open_to_others_does_not_hold_the_root() {
         let base = scratch_root();
         let shared_tmp = base.join("tmp");
         let in_tmp = tmp_root_in(&shared_tmp, uid());
@@ -1268,7 +1270,7 @@ mod private_root {
         std::fs::set_permissions(&in_tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
         let app_cache = base.join("cache").join("org.euro-office.lite");
 
-        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), true, fresh).unwrap();
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
 
         assert_eq!(choice.path, app_cache.join("tmp"));
         other.end();
@@ -1276,9 +1278,9 @@ mod private_root {
     }
 
     // A cache folder that fails the checks leaves the app where it was before:
-    // in the sandbox's temp folder.
+    // in the temp folder.
     #[test]
-    fn inside_a_flatpak_a_cache_root_open_to_others_falls_back_to_the_temp_folder() {
+    fn a_cache_root_open_to_others_falls_back_to_the_temp_folder() {
         let base = scratch_root();
         let shared_tmp = base.join("tmp");
         std::fs::create_dir_all(&shared_tmp).unwrap();
@@ -1286,17 +1288,104 @@ mod private_root {
         std::fs::create_dir_all(app_cache.join("tmp")).unwrap();
         std::fs::set_permissions(app_cache.join("tmp"), std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), true, fresh).unwrap();
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
 
         assert_eq!(choice.path, tmp_root_in(&shared_tmp, uid()));
         assert_eq!(choice.why, None, "the note says why");
         assert!(choice.note.unwrap().contains("permissions 755"));
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    // Without a cache folder there is only the temp folder, and no other root.
+    #[test]
+    fn without_a_cache_folder_the_root_is_in_the_temp_folder() {
+        let base = scratch_root();
+        let shared_tmp = base.join("tmp");
+        std::fs::create_dir_all(&shared_tmp).unwrap();
+
+        let choice = choose_temp_root(&shared_tmp, uid(), None, fresh).unwrap();
+
+        assert_eq!(choice.path, tmp_root_in(&shared_tmp, uid()));
+        assert!(choice.others.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // Another root is looked into only when it is what temp_root would take.
+    #[test]
+    fn only_a_private_folder_of_the_user_is_a_usable_root() {
+        let base = scratch_root();
+        let private = base.join("private");
+        ensure_private_dir(&private, uid()).unwrap();
+        let open = base.join("open");
+        std::fs::create_dir(&open).unwrap();
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+
+        assert!(is_usable_root(&private));
+        assert!(!is_usable_root(&open));
+        assert!(!is_usable_root(&link));
+        assert!(!is_usable_root(&base.join("missing")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // The update from a version whose root was the temp folder: the window it
+    // left open and the window of this version started on the same file.
+    #[test]
+    fn a_start_beside_a_live_earlier_version_is_told_the_file_is_open() {
+        let base = scratch_root();
+        let shared_tmp = base.join("tmp");
+        let old_root = tmp_root_in(&shared_tmp, uid());
+        ensure_private_dir(&old_root, uid()).unwrap();
+        let earlier = begin_instance(&old_root, now() - 60_000, 2).unwrap();
+        let document = base.join("report.docx");
+        std::fs::write(&document, b"docx").unwrap();
+        publish_open_document(&earlier.dir, Some(&document)).unwrap();
+        let app_cache = base.join("cache").join("org.euro-office.lite");
+
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
+        let new = begin_instance(&choice.path, now(), 3).unwrap();
+
+        assert!(open_in_another_instance(&choice.path, &new.id, &document));
+        assert!(claim_document(&choice.path, &new.id, &document).is_none());
+        assert!(!open_in_another_instance(&old_root, &earlier.id, &document));
+        publish_open_document(&new.dir, Some(&document)).unwrap();
+        assert!(open_in_another_instance(&old_root, &earlier.id, &document), "the earlier one sees the new");
+        new.end();
+        earlier.end();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // After the update, with no window left open: the folders the earlier
+    // version left in the temp folder are still swept, from the other root.
+    #[test]
+    fn the_folders_an_earlier_version_left_in_the_temp_folder_are_swept() {
+        let base = scratch_root();
+        let shared_tmp = base.join("tmp");
+        let old_root = tmp_root_in(&shared_tmp, uid());
+        ensure_private_dir(&old_root, uid()).unwrap();
+        let closed = begin_instance(&old_root, now() - 120_000, 2).unwrap();
+        closed.lock.lock().unwrap().take();
+        let crashed = begin_instance(&old_root, now() - 90_000, 3).unwrap();
+        crashed.lock.lock().unwrap().take();
+        let app_cache = base.join("cache").join("org.euro-office.lite");
+
+        let choice = choose_temp_root(&shared_tmp, uid(), Some(&app_cache), fresh).unwrap();
+        let referenced: HashSet<String> = [crashed.id.clone()].into();
+        let mut removed = Vec::new();
+        for root in choice.others.iter().filter(|root| is_usable_root(root)) {
+            removed.extend(sweep_dead_instances(root, now(), &referenced, is_locked));
+        }
+
+        assert_eq!(choice.path, app_cache.join("tmp"));
+        assert_eq!(removed, vec![closed.id.clone()]);
+        assert!(crashed.dir.exists(), "a recovery folder cites it");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Temp root inside and outside a Flatpak
+// Root in the cache and in the temp folder
 // ---------------------------------------------------------------------------
 
 const APP_ID: &str = "org.euro-office.lite";
@@ -1308,7 +1397,7 @@ fn flatpak_user_cache() -> PathBuf {
 }
 
 #[test]
-fn inside_a_flatpak_the_app_cache_comes_before_the_sandboxs_temp_folder() {
+fn the_app_cache_comes_before_the_temp_folder() {
     let tmp = Path::new("/tmp");
     let app_cache = flatpak_user_cache().join(APP_ID);
 
@@ -1319,28 +1408,28 @@ fn inside_a_flatpak_the_app_cache_comes_before_the_sandboxs_temp_folder() {
         vec![app_cache.join("tmp"), tmp.join("euro-office-lite-1000")]
     );
     assert_eq!(roots.fresh_in, vec![app_cache.clone(), tmp.to_path_buf()]);
-    assert_eq!(roots.why_first, Some(WHY_APP_CACHE));
+    assert_eq!(roots.why_first, None);
 }
 
 #[test]
-fn outside_a_flatpak_the_temp_folder_comes_first_as_before() {
+fn a_temp_folder_in_use_comes_before_the_app_cache() {
     let tmp = Path::new("/tmp");
     let app_cache = PathBuf::from("/home/ana/.cache").join(APP_ID);
 
-    let roots = root_candidates(tmp, 1000, Some(&app_cache), FirstChoice::TempFolder);
+    let roots = root_candidates(tmp, 1000, Some(&app_cache), FirstChoice::TempFolderInUse);
 
     assert_eq!(
         roots.candidates,
         vec![tmp.join("euro-office-lite-1000"), app_cache.join("tmp")]
     );
     assert_eq!(roots.fresh_in, vec![app_cache.clone(), tmp.to_path_buf()]);
-    assert_eq!(roots.why_first, None);
+    assert_eq!(roots.why_first, Some(WHY_IN_USE));
 }
 
 #[test]
 fn without_a_cache_folder_only_the_temp_folder_is_tried() {
     let tmp = Path::new("/tmp");
-    for first in [FirstChoice::TempFolder, FirstChoice::TempFolderInUse, FirstChoice::AppCache] {
+    for first in [FirstChoice::TempFolderInUse, FirstChoice::AppCache] {
         let roots = root_candidates(tmp, 1000, None, first);
 
         assert_eq!(roots.candidates, vec![tmp.join("euro-office-lite-1000")]);
@@ -1348,12 +1437,11 @@ fn without_a_cache_folder_only_the_temp_folder_is_tried() {
     }
 }
 
-// Outside a Flatpak the temp folder is not even looked into.
+// The same inside and outside a Flatpak.
 #[test]
-fn only_inside_a_flatpak_is_the_temp_folder_checked_for_live_instances() {
-    assert_eq!(first_choice(false, || panic!("checked outside")), FirstChoice::TempFolder);
-    assert_eq!(first_choice(true, || true), FirstChoice::TempFolderInUse);
-    assert_eq!(first_choice(true, || false), FirstChoice::AppCache);
+fn the_temp_folder_comes_first_only_while_an_instance_is_alive_in_it() {
+    assert_eq!(first_choice(|| true), FirstChoice::TempFolderInUse);
+    assert_eq!(first_choice(|| false), FirstChoice::AppCache);
 }
 
 // Every file and folder under `root`, by path, to tell whether anything in
@@ -1377,11 +1465,11 @@ fn tree(root: &Path) -> Vec<PathBuf> {
     found
 }
 
-// Where a Flatpak start of this version puts its root, given the temp folder
-// it would otherwise use.
+// Where a start of this version puts its root, given the temp folder earlier
+// versions used.
 fn flatpak_first_root(shared_tmp: &Path, app_cache: &Path) -> (PathBuf, Option<&'static str>) {
     let in_tmp = tmp_root_in(shared_tmp, 1000);
-    let first = first_choice(true, || has_live_instance(&in_tmp));
+    let first = first_choice(|| has_live_instance(&in_tmp));
     let roots = root_candidates(shared_tmp, 1000, Some(app_cache), first);
     (roots.candidates[0].clone(), roots.why_first)
 }
@@ -1431,7 +1519,7 @@ fn with_no_one_alive_in_the_old_flatpak_root_the_cache_is_chosen_and_the_old_roo
         let (root, why) = flatpak_first_root(shared_tmp, &app_cache);
 
         assert_eq!(root, app_cache.join("tmp"), "{}", shared_tmp.display());
-        assert_eq!(why, Some(WHY_APP_CACHE));
+        assert_eq!(why, None);
         assert_eq!(tree(shared_tmp), before, "{}", shared_tmp.display());
         assert!(!old_root.join(DOCUMENTS_LOCK).exists());
     }
@@ -1596,6 +1684,118 @@ fn a_recovery_from_the_old_flatpak_root_finds_no_images_and_no_error() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A document that crashed in a window whose root was the temp folder, recovered
+// by a window whose root is the cache: its images are in the other root.
+#[test]
+fn a_recovery_finds_the_images_in_the_root_the_crashed_instance_ran_in() {
+    let base = scratch_root();
+    let old_root = base.join("tmp").join("euro-office-lite-1000");
+    let new_root = base.join("cache").join(APP_ID).join("tmp");
+    let crashed = begin_instance(&old_root, now() - 60_000, 2).unwrap();
+    std::fs::create_dir_all(crashed.dir.join("media")).unwrap();
+    std::fs::write(crashed.dir.join("media/image1.png"), b"original").unwrap();
+    crashed.lock.lock().unwrap().take();
+    let recovering = begin_instance(&new_root, now(), 3).unwrap();
+
+    let own_only = find_recovery_media(&[&new_root], Some(crashed.id.as_str()));
+    let both = find_recovery_media(&[&new_root, &old_root], Some(crashed.id.as_str()));
+
+    assert_eq!(own_only, None);
+    assert_eq!(both, Some(crashed.dir.join("media")));
+    let copied = copy_media(&both.unwrap(), &recovering.dir.join("media")).unwrap();
+    assert_eq!(copied, 1);
+    assert_eq!(std::fs::read(recovering.dir.join("media/image1.png")).unwrap(), b"original");
+    recovering.end();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The root of the instance wins when both have a folder under that id.
+#[test]
+fn a_recovery_takes_the_images_of_its_own_root_first() {
+    let base = scratch_root();
+    let own = base.join("own");
+    let other = base.join("other");
+    for root in [&own, &other] {
+        std::fs::create_dir_all(instance_dir(root, "1000-2").join("media")).unwrap();
+    }
+
+    let found = find_recovery_media(&[&own, &other], Some("1000-2"));
+
+    assert_eq!(found, Some(instance_dir(&own, "1000-2").join("media")));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// ---------------------------------------------------------------------------
+// Root on Windows
+// ---------------------------------------------------------------------------
+
+fn windows_roots(base: &Path) -> (PathBuf, PathBuf) {
+    (base.join("Temp").join("euro-office-lite"), base.join("Local").join(APP_ID).join("tmp"))
+}
+
+fn make_dir(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path).map_err(|e| e.to_string())
+}
+
+#[test]
+fn on_windows_the_root_is_in_the_app_cache_and_the_temp_folder_is_the_other() {
+    let base = scratch_root();
+    let (in_temp, in_cache) = windows_roots(&base);
+
+    let choice = choose_plain_root(&in_temp, Some(&in_cache), make_dir);
+
+    assert_eq!(choice.path, in_cache);
+    assert_eq!(choice.others, vec![in_temp.clone()]);
+    assert!(choice.note.is_none() && choice.why.is_none());
+    assert!(!in_temp.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn on_windows_a_live_instance_in_the_temp_folder_keeps_the_root_there() {
+    let base = scratch_root();
+    let (in_temp, in_cache) = windows_roots(&base);
+    let earlier = begin_instance(&in_temp, now() - 60_000, 2).unwrap();
+
+    let choice = choose_plain_root(&in_temp, Some(&in_cache), make_dir);
+
+    assert_eq!(choice.path, in_temp);
+    assert_eq!(choice.why, Some(WHY_IN_USE));
+    assert_eq!(choice.others, vec![in_cache.clone()]);
+    assert!(!in_cache.exists());
+    earlier.end();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn on_windows_a_dead_instance_in_the_temp_folder_does_not_keep_the_root_there() {
+    let base = scratch_root();
+    let (in_temp, in_cache) = windows_roots(&base);
+    let crashed = begin_instance(&in_temp, now() - 60_000, 2).unwrap();
+    crashed.lock.lock().unwrap().take();
+
+    let choice = choose_plain_root(&in_temp, Some(&in_cache), make_dir);
+
+    assert_eq!(choice.path, in_cache);
+    assert!(crashed.dir.exists());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn on_windows_a_cache_that_cannot_be_used_leaves_the_root_in_the_temp_folder() {
+    let base = scratch_root();
+    let (in_temp, in_cache) = windows_roots(&base);
+
+    let refused = choose_plain_root(&in_temp, Some(&in_cache), |_| Err("not a plain folder".to_string()));
+    let no_cache = choose_plain_root(&in_temp, None, make_dir);
+
+    assert_eq!(refused.path, in_temp);
+    assert!(refused.note.unwrap().contains("not a plain folder"));
+    assert_eq!(no_cache.path, in_temp);
+    assert!(no_cache.others.is_empty() && no_cache.note.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // ---------------------------------------------------------------------------
 // Font cache root
 // ---------------------------------------------------------------------------
@@ -1642,7 +1842,7 @@ fn the_font_root_is_a_private_folder_in_the_user_cache() {
     let temp = base.join("tmp");
     let preferred = font_cache_path(&base.join("cache"), "org.euro-office.lite");
 
-    let choice = choose_font_root(&preferred, &temp, ensure_font_dir);
+    let choice = choose_font_root(&preferred, &temp, ensure_cache_dir);
 
     assert_eq!(choice.path, preferred);
     assert!(choice.note.is_none());
@@ -1663,7 +1863,7 @@ fn a_font_root_that_is_a_link_falls_back_to_the_temp_root() {
     std::fs::create_dir_all(preferred.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &preferred).unwrap();
 
-    let choice = choose_font_root(&preferred, &temp, ensure_font_dir);
+    let choice = choose_font_root(&preferred, &temp, ensure_cache_dir);
 
     assert_eq!(choice.path, temp);
     assert!(choice.note.unwrap().contains("not a plain folder"));
@@ -1680,7 +1880,7 @@ fn a_font_root_open_to_others_falls_back_to_the_temp_root() {
     std::fs::create_dir_all(&preferred).unwrap();
     std::fs::set_permissions(&preferred, std::fs::Permissions::from_mode(0o777)).unwrap();
 
-    let choice = choose_font_root(&preferred, &temp, ensure_font_dir);
+    let choice = choose_font_root(&preferred, &temp, ensure_cache_dir);
 
     assert_eq!(choice.path, temp);
     assert!(choice.note.unwrap().contains("permissions 777"));

@@ -14,6 +14,9 @@ pub struct AppState {
     pub temp_dir: PathBuf,
     // Shared by every instance: the logs and the leftovers of other instances.
     pub temp_root: PathBuf,
+    // The other folders a root can be (temp_layout::RootChoice): only looked
+    // into for what instances that ran there left.
+    pub other_temp_roots: Vec<PathBuf>,
     // Shared by every instance: the font cache.
     pub font_root: PathBuf,
     // This instance's folder in the user's cache for a read copy the temp
@@ -88,6 +91,16 @@ pub const IMAGE_GRANT_PREFIX: &str = "eo-grant:";
 pub(crate) fn log_event(_state: &AppState, msg: &str) {
     println!("{}", msg);
     crate::temp_layout::append_log(msg);
+}
+
+// The root of this instance first, then the others that pass the checks.
+pub(crate) fn roots_to_look_into(state: &AppState) -> Vec<&Path> {
+    let others = state
+        .other_temp_roots
+        .iter()
+        .map(PathBuf::as_path)
+        .filter(|root| crate::temp_layout::is_usable_root(root));
+    std::iter::once(state.temp_root.as_path()).chain(others).collect()
 }
 
 pub(crate) fn open_document(state: &AppState) -> crate::temp_layout::OpenDocument<'_> {
@@ -1614,6 +1627,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         current_file: Mutex::new(None),
         temp_dir: instance.dir.clone(),
         temp_root: root.to_path_buf(),
+        other_temp_roots: Vec::new(),
         font_root: root.join("fonts"),
         read_copies: None,
         fonts: std::sync::Arc::new(crate::fonts_state::FontsState::pending()),
