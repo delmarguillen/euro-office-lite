@@ -490,11 +490,10 @@ every system. A template (`.dotx`, `.xltx`, `.potx`) is only opened: Ctrl+S
 writes in place the formats of `SAVE_IN_PLACE_EXTENSIONS`
 (`src-tauri/src/file_dialogs.rs`), and the others go through Save As.
 
-`txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end` fail on Linux: there
-the app opens a TXT with a character above U+FFFF, from a UTF-16 copy that the
-x2t of Windows and of macOS has not been tried with. On those two systems the
-file is still refused, as the cases say. The cases stay as they are until the
-three systems open such a file.
+`txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end` are for Windows and
+macOS, where the app still refuses a TXT with a character above U+FFFF. On Linux
+it opens such a file from a UTF-16 copy, and the cases with the suffix
+`-linux` check the save. The three pairs merge when Windows and macOS open it.
 
 `docx-xlsx-content` fails today on both systems: the app takes any ZIP under
 `.docx` and the converter reads this one as a spreadsheet, so the open is not
@@ -544,14 +543,17 @@ arrives, and the comment of its file says what to change then. Its
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
 | `potx-open` | POTX template with one slide | opens |
 | `pptx-edit-save` | PPTX with one slide covered by a text box | the saved slide has the typed word and the text |
-| `txt-big-emoji-end` | TXT over 64 KiB, an emoji only in its last line | refused with the open error dialog |
+| `txt-big-emoji-end` (Windows, macOS) | TXT over 64 KiB, an emoji only in its last line | refused with the open error dialog |
+| `txt-big-emoji-end-linux` (Linux) | the TXT of `txt-big-emoji-end` | saved with the `Z`, byte for byte |
 | `txt-bmp` | UTF-8 TXT inside the BMP | saved with the `Z`, byte for byte |
 | `txt-crlf` | ASCII TXT with CRLF | saved with the `Z`, CRLF kept |
-| `txt-emoji` | UTF-8 TXT with an emoji | refused with the open error dialog, file unchanged |
+| `txt-emoji` (Windows, macOS) | UTF-8 TXT with an emoji | refused with the open error dialog, file unchanged |
+| `txt-emoji-linux` (Linux) | the TXT of `txt-emoji` | saved with the `Z`, byte for byte |
 | `txt-html` | TXT holding HTML | opens as text; saved with the `Z`, byte for byte |
 | `txt-lje` | UTF-8 TXT whose first character is U+0409 | saved with the `Z`, byte for byte |
 | `txt-nul` | `hello world` and one NUL | refused with the open error dialog, file unchanged |
-| `txt-utf16-bom-emoji` | UTF-16 LE TXT with a BOM and an emoji | refused with the open error dialog, file unchanged |
+| `txt-utf16-bom-emoji` (Windows, macOS) | UTF-16 LE TXT with a BOM and an emoji | refused with the open error dialog, file unchanged |
+| `txt-utf16-bom-emoji-linux` (Linux) | the TXT of `txt-utf16-bom-emoji` | saved with the `Z`, UTF-16 LE and BOM kept |
 | `txt-utf16be-nobom` | UTF-16 BE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `txt-utf16le-nobom` | UTF-16 LE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `xlsx-cell-style-roundtrip` | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, `styles.xml` keeps the four styles with their fonts, borders, number format and alignment, and row 1 keeps its values |
