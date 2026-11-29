@@ -16,134 +16,65 @@ const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const PRINT_INTERFACE: &str = "org.freedesktop.portal.Print";
 const REQUEST_INTERFACE: &str = "org.freedesktop.portal.Request";
 
+// How the print dialog was closed.
 #[derive(Debug, PartialEq)]
-pub enum Outcome {
-    Printed,
+pub enum Dialog {
+    Accepted(PrintChoice),
     Cancelled,
+}
+
+// What the print dialog was accepted with.
+#[derive(Debug, PartialEq)]
+pub struct PrintChoice {
+    // Names the printer and the settings picked, for the Print that follows.
+    token: u32,
+    // The pages picked, when not all: the application sends only those. As
+    // "0-2,4": counted from 0, both ends included.
+    pub page_ranges: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Failure {
-    // No print dialog was shown: the caller can still open the PDF viewer.
+    // The portal, or its Print interface, is not there: no dialog was shown
+    // and the caller can still open the PDF viewer.
     Unavailable(String),
     // The dialog was accepted and the document could not be handed over.
     Failed(String),
 }
 
 // The code of a Response signal: 0 when the request was carried out. The
-// other codes are a cancel (1) and "ended some other way" (2), which is what
-// older GTK portals answer when the dialog is closed with Escape.
-fn carried_out(code: u32) -> bool {
-    code == 0
+// other codes are a cancel (1) and "ended some other way" (2).
+const CARRIED_OUT: u32 = 0;
+
+// Shows the print dialog. `parent` names the window it opens over, empty for
+// none. Blocks until the dialog is closed: call it from a worker thread.
+pub fn show_print_dialog(title: &str, parent: &str) -> Result<Dialog, Failure> {
+    let portal = Portal::connect()?;
+    let arguments = |handle_token: &str| prepare_arguments(parent, title, handle_token);
+    let (code, results) = portal
+        .request(PRINT_INTERFACE, "PreparePrint", None, arguments)
+        .map_err(Failure::Unavailable)?;
+    // Older GTK portals answer 2, not 1, when the dialog is closed with
+    // Escape: every close without an accept is a cancel.
+    if code != CARRIED_OUT {
+        return Ok(Dialog::Cancelled);
+    }
+    let choice = print_choice(&results)
+        .ok_or_else(|| Failure::Failed("the print dialog gave no token".into()))?;
+    Ok(Dialog::Accepted(choice))
 }
 
-// Shows the print dialog and prints `pdf` on the printer chosen in it.
-// `parent` names the window the dialog opens over, empty for none.
-// Blocks until the dialog is closed: call it from a worker thread.
-pub fn print_pdf(pdf: &Path, title: &str, parent: &str) -> Result<Outcome, Failure> {
-    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
-        .map_err(|e| Failure::Unavailable(e.to_string()))?;
-    // The Response signals arrive in this context, on this thread.
-    let context = glib::MainContext::new();
-    let portal = Portal { connection: &connection, context: &context, title, parent };
-    context
-        .with_thread_default(|| portal.print(pdf))
-        .map_err(|e| Failure::Unavailable(e.to_string()))?
-}
-
-struct Portal<'a> {
-    connection: &'a gio::DBusConnection,
-    context: &'a glib::MainContext,
-    title: &'a str,
-    parent: &'a str,
-}
-
-impl Portal<'_> {
-    // PreparePrint shows the dialog and answers with a token for the settings
-    // chosen in it. Print with that token sends the file without asking again.
-    // The KDE portal prints nothing without the token.
-    fn print(&self, pdf: &Path) -> Result<Outcome, Failure> {
-        let (code, results) = self.prepare().map_err(Failure::Unavailable)?;
-        if !carried_out(code) {
-            return Ok(Outcome::Cancelled);
-        }
-        let print_token = glib::VariantDict::new(Some(&results))
-            .lookup::<u32>("token")
-            .ok()
-            .flatten()
-            .ok_or_else(|| Failure::Failed("the print dialog gave no token".into()))?;
-        let (descriptors, index) = descriptors_for(pdf).map_err(Failure::Failed)?;
-        let arguments =
-            print_arguments(self.parent, self.title, index, print_token, &next_handle_token());
-        // The Response to Print is not waited for, as GTK does not: the KDE
-        // portal answers with a failure code when its print command succeeds.
-        self.call("Print", Some(&descriptors), &arguments)
-            .map_err(Failure::Failed)?;
-        Ok(Outcome::Printed)
-    }
-
-    // PreparePrint returns at once; how the dialog ended comes later, as a
-    // Response signal on the object path of the request.
-    fn prepare(&self) -> Result<(u32, glib::Variant), String> {
-        let handle_token = next_handle_token();
-        let unique_name = self.connection.unique_name().ok_or("not connected to the session bus")?;
-        let path = request_path(&unique_name, &handle_token);
-
-        // Subscribed before the call, so a fast answer is not missed.
-        let pending = Rc::new(RefCell::new(None));
-        let received = pending.clone();
-        let subscription = self.connection.signal_subscribe(
-            Some(PORTAL_BUS),
-            Some(REQUEST_INTERFACE),
-            Some("Response"),
-            Some(&path),
-            None,
-            gio::DBusSignalFlags::NONE,
-            move |_, _, _, _, _, parameters| {
-                *received.borrow_mut() = Some(response(parameters));
-            },
-        );
-        let arguments = prepare_arguments(self.parent, self.title, &handle_token);
-        let called = self.call("PreparePrint", None, &arguments);
-        if called.is_ok() {
-            while pending.borrow().is_none() {
-                self.context.iteration(true);
-            }
-        }
-        self.connection.signal_unsubscribe(subscription);
-        called?;
-        let answered = pending.borrow_mut().take();
-        answered.ok_or_else(|| "the portal sent no response".to_string())
-    }
-
-    // A method of the Print interface, with the files it hands over. A message
-    // rather than call_with_unix_fd_list_sync: gio 0.18 panics there when the
-    // reply carries no file descriptors.
-    fn call(
-        &self,
-        method: &str,
-        descriptors: Option<&gio::UnixFDList>,
-        arguments: &glib::Variant,
-    ) -> Result<(), String> {
-        let message = gio::DBusMessage::new_method_call(
-            Some(PORTAL_BUS),
-            PORTAL_PATH,
-            Some(PRINT_INTERFACE),
-            method,
-        );
-        message.set_body(arguments);
-        message.set_unix_fd_list(descriptors);
-        let (reply, _serial) = self
-            .connection
-            .send_message_with_reply_sync(
-                &message,
-                gio::DBusSendMessageFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .map_err(|e| e.to_string())?;
-        accepted(&reply)
-    }
+// Prints `pdf` on the printer and with the settings of `choice`, without
+// asking again. The KDE portal prints nothing without the token.
+pub fn print(pdf: &Path, title: &str, parent: &str, choice: &PrintChoice) -> Result<(), Failure> {
+    let portal = Portal::connect()?;
+    let (descriptors, index) = descriptors_for(pdf).map_err(Failure::Failed)?;
+    let arguments = print_arguments(parent, title, index, choice.token, &next_handle_token());
+    // The Response to Print is not waited for, as GTK does not: the KDE
+    // portal answers with a failure code when its print command succeeds.
+    portal
+        .call(PRINT_INTERFACE, "Print", Some(&descriptors), &arguments)
+        .map_err(Failure::Failed)
 }
 
 // The files handed over with Print, and which of them is the document.
@@ -162,6 +93,100 @@ fn descriptors_for(pdf: &Path) -> Result<(gio::UnixFDList, i32), String> {
     Ok((descriptors, index))
 }
 
+struct Portal {
+    connection: gio::DBusConnection,
+}
+
+impl Portal {
+    fn connect() -> Result<Portal, Failure> {
+        let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .map_err(|e| Failure::Unavailable(e.to_string()))?;
+        Ok(Portal { connection })
+    }
+
+    // A method that answers twice: at once, with the path of a request, and
+    // when the request ends, with a Response signal on that path. Returns the
+    // code and the results of that signal. `arguments` builds the method's
+    // arguments around the token that names the request.
+    fn request(
+        &self,
+        interface: &str,
+        method: &str,
+        descriptors: Option<&gio::UnixFDList>,
+        arguments: impl Fn(&str) -> glib::Variant,
+    ) -> Result<(u32, glib::Variant), String> {
+        // The Response arrives in this context, on this thread.
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| self.request_in(&context, interface, method, descriptors, arguments))
+            .map_err(|e| e.to_string())?
+    }
+
+    fn request_in(
+        &self,
+        context: &glib::MainContext,
+        interface: &str,
+        method: &str,
+        descriptors: Option<&gio::UnixFDList>,
+        arguments: impl Fn(&str) -> glib::Variant,
+    ) -> Result<(u32, glib::Variant), String> {
+        let handle_token = next_handle_token();
+        let unique_name = self.connection.unique_name().ok_or("not connected to the session bus")?;
+        let path = request_path(&unique_name, &handle_token);
+
+        // Subscribed before the call, so a fast answer is not missed.
+        let pending = Rc::new(RefCell::new(None));
+        let received = pending.clone();
+        let subscription = self.connection.signal_subscribe(
+            Some(PORTAL_BUS),
+            Some(REQUEST_INTERFACE),
+            Some("Response"),
+            Some(&path),
+            None,
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, parameters| {
+                *received.borrow_mut() = Some(response(parameters));
+            },
+        );
+        let called = self.call(interface, method, descriptors, &arguments(&handle_token));
+        if called.is_ok() {
+            while pending.borrow().is_none() {
+                context.iteration(true);
+            }
+        }
+        self.connection.signal_unsubscribe(subscription);
+        called?;
+        let answered = pending.borrow_mut().take();
+        answered.ok_or_else(|| "the portal sent no response".to_string())
+    }
+
+    // A method of the portal, with the files it hands over. A message rather
+    // than call_with_unix_fd_list_sync: gio 0.18 panics there when the reply
+    // carries no file descriptors.
+    fn call(
+        &self,
+        interface: &str,
+        method: &str,
+        descriptors: Option<&gio::UnixFDList>,
+        arguments: &glib::Variant,
+    ) -> Result<(), String> {
+        let message =
+            gio::DBusMessage::new_method_call(Some(PORTAL_BUS), PORTAL_PATH, Some(interface), method);
+        message.set_body(arguments);
+        message.set_unix_fd_list(descriptors);
+        let (reply, _serial) = self
+            .connection
+            .send_message_with_reply_sync(
+                &message,
+                gio::DBusSendMessageFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|e| e.to_string())?;
+        accepted(&reply)
+    }
+}
+
 // The code and the results of a Response signal, (ua{sv}). A signal of any
 // other shape counts as not carried out, so the wait for it still ends.
 fn response(parameters: &glib::Variant) -> (u32, glib::Variant) {
@@ -172,13 +197,36 @@ fn response(parameters: &glib::Variant) -> (u32, glib::Variant) {
     (code, parameters.child_value(1))
 }
 
-// An error reply means the portal, or its Print interface, is not there.
+// An error reply means the portal, or the interface asked, is not there.
 fn accepted(reply: &gio::DBusMessage) -> Result<(), String> {
     if reply.message_type() != gio::DBusMessageType::Error {
         return Ok(());
     }
     let name = reply.error_name();
     Err(name.map_or_else(|| "D-Bus error".to_string(), |name| name.to_string()))
+}
+
+// The token and the page ranges in the results of PreparePrint.
+fn print_choice(results: &glib::Variant) -> Option<PrintChoice> {
+    let results = glib::VariantDict::new(Some(results));
+    let token = results.lookup::<u32>("token").ok().flatten()?;
+    let settings = results.lookup_value("settings", None);
+    let page_ranges = settings.as_ref().and_then(page_ranges_for_the_application);
+    Some(PrintChoice { token, page_ranges })
+}
+
+// The ranges of "print-pages: ranges". The portals print the whole file they
+// are given: the GTK and GNOME ones through GTK, which leaves the range to
+// the application, and the KDE one through lpr, without the range. With
+// "all", and with "current" and "selection", which these dialogs do not
+// offer here, the whole document prints.
+fn page_ranges_for_the_application(settings: &glib::Variant) -> Option<String> {
+    let dictionary = glib::VariantDict::new(Some(settings));
+    let setting = |key: &str| dictionary.lookup::<String>(key).ok().flatten();
+    if setting("print-pages").as_deref() != Some("ranges") {
+        return None;
+    }
+    setting("page-ranges").filter(|ranges| !ranges.trim().is_empty())
 }
 
 // Each request gets its own token, which names its object path.
@@ -237,6 +285,46 @@ fn print_arguments(
 mod tests {
     use super::*;
 
+    fn settings(entries: &[(&str, &str)]) -> glib::Variant {
+        let settings = glib::VariantDict::new(None);
+        for (key, value) in entries {
+            settings.insert_value(key, &value.to_variant());
+        }
+        settings.end()
+    }
+
+    // The settings a dialog was accepted with, as the results of PreparePrint.
+    fn results(entries: &[(&str, &str)]) -> glib::Variant {
+        let results = glib::VariantDict::new(None);
+        results.insert_value("token", &7u32.to_variant());
+        results.insert_value("settings", &settings(entries));
+        results.end()
+    }
+
+    // Part of what xdg-desktop-portal-gtk 1.15.1 answers for "Pages: 2-3".
+    const GTK_RANGE: &[(&str, &str)] = &[
+        ("printer", "PDF"),
+        ("print-pages", "ranges"),
+        ("page-ranges", "1-2"),
+        ("n-copies", "1"),
+        ("collate", "false"),
+        ("reverse", "false"),
+    ];
+
+    // What xdg-desktop-portal-kde 5.27.11 answers for "Pages from 2 to 3".
+    const KDE_RANGE: &[(&str, &str)] = &[
+        ("print-pages", "ranges"),
+        ("page-ranges", "1-2"),
+        ("n-copies", "1"),
+        ("collate", "yes"),
+        ("reverse", "no"),
+        ("duplex", "simplex"),
+        ("use-color", "yes"),
+        ("resolution", "100"),
+        ("number-up", "1"),
+        ("number-up-layout", "lrtb"),
+    ];
+
     #[test]
     fn the_request_path_follows_the_portal_rule() {
         assert_eq!(
@@ -251,19 +339,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_code_zero_is_a_request_carried_out() {
-        assert!(carried_out(0));
-        assert!(!carried_out(1));
-        assert!(!carried_out(2));
-    }
-
-    #[test]
     fn a_response_gives_its_code_and_results() {
-        let results = glib::VariantDict::new(None);
-        results.insert_value("token", &7u32.to_variant());
-        let signal = glib::Variant::tuple_from_iter([0u32.to_variant(), results.end()]);
+        let signal = glib::Variant::tuple_from_iter([0u32.to_variant(), results(&[])]);
         let (code, results) = response(&signal);
-        assert_eq!(code, 0);
+        assert_eq!(code, CARRIED_OUT);
         let results = glib::VariantDict::new(Some(&results));
         assert_eq!(results.lookup::<u32>("token").unwrap(), Some(7));
     }
@@ -271,7 +350,41 @@ mod tests {
     #[test]
     fn a_response_of_another_shape_is_not_carried_out() {
         let (code, _) = response(&"unexpected".to_variant());
-        assert!(!carried_out(code));
+        assert_ne!(code, CARRIED_OUT);
+    }
+
+    #[test]
+    fn the_choice_carries_the_token_of_the_dialog() {
+        let choice = print_choice(&results(&[("printer", "PDF")])).unwrap();
+        assert_eq!(choice.token, 7);
+        assert_eq!(choice.page_ranges, None);
+    }
+
+    #[test]
+    fn results_without_a_token_are_no_choice() {
+        assert_eq!(print_choice(&empty_dictionary()), None);
+    }
+
+    #[test]
+    fn the_ranges_of_the_gtk_dialog_are_for_the_application() {
+        let choice = print_choice(&results(GTK_RANGE)).unwrap();
+        assert_eq!(choice.page_ranges.as_deref(), Some("1-2"));
+    }
+
+    #[test]
+    fn the_ranges_of_the_kde_dialog_are_for_the_application() {
+        let choice = print_choice(&results(KDE_RANGE)).unwrap();
+        assert_eq!(choice.page_ranges.as_deref(), Some("1-2"));
+    }
+
+    #[test]
+    fn ranges_only_count_when_the_dialog_asked_for_ranges() {
+        let all = [("printer", "PDF"), ("print-pages", "all"), ("page-ranges", "1-2")];
+        assert_eq!(print_choice(&results(&all)).unwrap().page_ranges, None);
+        let none = [("printer", "PDF"), ("print-pages", "ranges"), ("page-ranges", " ")];
+        assert_eq!(print_choice(&results(&none)).unwrap().page_ranges, None);
+        let missing = [("printer", "PDF"), ("print-pages", "ranges")];
+        assert_eq!(print_choice(&results(&missing)).unwrap().page_ranges, None);
     }
 
     #[test]

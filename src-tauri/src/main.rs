@@ -23,7 +23,11 @@ mod package_family;
 mod package_relationships;
 mod path_grants;
 mod pending_open;
+#[cfg(target_os = "linux")]
+mod pdf_pages;
 mod presentation;
+#[cfg(target_os = "linux")]
+mod print_pages;
 #[cfg(target_os = "linux")]
 mod print_portal;
 mod protocol_limits;

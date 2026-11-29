@@ -787,7 +787,7 @@ async fn save_pdf_inner(
 
     let work = PdfSaveWork::new(&state.temp_dir);
     let opened = opened_pdf(&state.temp_dir);
-    work.stage(&opened, &changes, &state.temp_dir.join("media"))?;
+    work.stage(&opened, &changes, Some(&state.temp_dir.join("media")))?;
     let applied = super::converter::apply_pdf_changes(
         app,
         &work.source(),
@@ -874,6 +874,15 @@ impl PdfSaveWork {
         }
     }
 
+    // A folder of its own for cutting the printed PDF down to a page range,
+    // so that it never meets a save of the open PDF.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn for_print_pages(temp_dir: &Path) -> Self {
+        PdfSaveWork {
+            dir: temp_dir.join("print_pages"),
+        }
+    }
+
     pub(crate) fn source(&self) -> PathBuf {
         self.dir.join("source.pdf")
     }
@@ -883,13 +892,22 @@ impl PdfSaveWork {
     }
 
     // Images the editor placed are looked up in media/ next to the source.
-    pub(crate) fn stage(&self, source: &Path, changes: &[u8], media: &Path) -> Result<(), String> {
+    // `media` is None for changes that place none.
+    pub(crate) fn stage(
+        &self,
+        source: &Path,
+        changes: &[u8],
+        media: Option<&Path>,
+    ) -> Result<(), String> {
         self.clear();
         let changes_dir = self.dir.join("changes");
         std::fs::create_dir_all(&changes_dir).map_err(|e| e.to_string())?;
         std::fs::copy(source, self.source()).map_err(|e| e.to_string())?;
         std::fs::write(changes_dir.join("changes0.bin"), changes).map_err(|e| e.to_string())?;
-        copy_media(media, &self.dir.join("media"))
+        match media {
+            Some(media) => copy_media(media, &self.dir.join("media")),
+            None => Ok(()),
+        }
     }
 
     // Puts the PDF x2t wrote at `dest`. x2t writes the source back unchanged
@@ -1065,7 +1083,7 @@ async fn print_pdf(
     let changes = decode_pdf_changes(data)?;
     let pdf_path = state.temp_dir.join(PRINT_PDF_NAME);
     let work = PdfSaveWork::new(&state.temp_dir);
-    work.stage(&opened_pdf(&state.temp_dir), &changes, &state.temp_dir.join("media"))?;
+    work.stage(&opened_pdf(&state.temp_dir), &changes, Some(&state.temp_dir.join("media")))?;
     let applied = super::converter::apply_pdf_changes(
         app,
         &work.source(),
@@ -1238,6 +1256,7 @@ async fn send_to_printer(_app: tauri::AppHandle, _printer: &str, _pdf: &Path) ->
 // dialog and the caller should open the PDF viewer instead.
 #[tauri::command]
 pub async fn print_with_system_dialog(
+    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
@@ -1247,7 +1266,7 @@ pub async fn print_with_system_dialog(
         e
     })?;
     let title = print_title(state.current_file.lock().unwrap().as_deref());
-    let shown = show_print_dialog(window, pdf.clone(), title).await;
+    let shown = show_print_dialog(&app, &window, &pdf, title).await;
     log_event(&state, &format!("[PRINT] system dialog: {:?}", shown));
     // As in print_to_printer, the PDF goes once the printer has it.
     if shown == Ok(PrintDialog::Printed) {
@@ -1282,13 +1301,15 @@ pub(crate) fn print_title(current_file: Option<&Path>) -> String {
         .unwrap_or_else(|| "Euro-Office Lite".to_string())
 }
 
+// Shows the print dialog of the desktop and prints what was picked in it.
 #[cfg(target_os = "linux")]
 async fn show_print_dialog(
-    window: tauri::WebviewWindow,
-    pdf: PathBuf,
+    app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    pdf: &Path,
     title: String,
 ) -> Result<PrintDialog, String> {
-    use crate::print_portal::{print_pdf, Failure, Outcome};
+    use crate::print_portal::{Dialog, Failure};
 
     // GTK is only read on the main thread; the dialog is waited for off it.
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -1298,18 +1319,79 @@ async fn show_print_dialog(
             let _ = sender.send(portal_parent(&main_window));
         })
         .map_err(|e| e.to_string())?;
-    let printed = tauri::async_runtime::spawn_blocking(move || {
-        let parent = receiver.recv().unwrap_or_default();
-        print_pdf(&pdf, &title, &parent)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    match printed {
-        Ok(Outcome::Printed) => Ok(PrintDialog::Printed),
-        Ok(Outcome::Cancelled) => Ok(PrintDialog::Cancelled),
+    let parent = blocking(move || receiver.recv().unwrap_or_default()).await?;
+    let (dialog_title, dialog_parent) = (title.clone(), parent.clone());
+    let shown =
+        blocking(move || crate::print_portal::show_print_dialog(&dialog_title, &dialog_parent)).await?;
+    match shown {
+        Ok(Dialog::Accepted(choice)) => print_as_picked(app, pdf, title, &parent, choice).await,
+        Ok(Dialog::Cancelled) => Ok(PrintDialog::Cancelled),
         Err(Failure::Unavailable(_)) => Ok(PrintDialog::Unavailable),
         Err(Failure::Failed(reason)) => Err(reason),
     }
+}
+
+// Sends `pdf`, or only the pages picked in the dialog, to the printer picked
+// there.
+#[cfg(target_os = "linux")]
+async fn print_as_picked(
+    app: &tauri::AppHandle,
+    pdf: &Path,
+    title: String,
+    parent: &str,
+    choice: crate::print_portal::PrintChoice,
+) -> Result<PrintDialog, String> {
+    use crate::print_portal::Failure;
+
+    let pages = match &choice.page_ranges {
+        Some(ranges) => cut_to_pages(app, pdf, ranges).await?,
+        None => None,
+    };
+    let to_print = pages.clone().unwrap_or_else(|| pdf.to_path_buf());
+    let parent = parent.to_string();
+    let sent = blocking(move || crate::print_portal::print(&to_print, &title, &parent, &choice)).await;
+    // The portal has its own handle to the file by now.
+    if let Some(pages) = pages {
+        let _ = std::fs::remove_file(pages);
+    }
+    match sent? {
+        Ok(()) => Ok(PrintDialog::Printed),
+        Err(Failure::Unavailable(reason) | Failure::Failed(reason)) => Err(reason),
+    }
+}
+
+#[cfg(target_os = "linux")]
+const PRINT_PAGES_PDF_NAME: &str = "print_pages.pdf";
+
+// A copy of `pdf` with only the pages of `ranges`, which x2t cuts out the way
+// it deletes pages for the PDF editor. None when the ranges cover the whole
+// document: `pdf` prints as it is.
+#[cfg(target_os = "linux")]
+async fn cut_to_pages(
+    app: &tauri::AppHandle,
+    pdf: &Path,
+    ranges: &str,
+) -> Result<Option<PathBuf>, String> {
+    let state = app.state::<AppState>();
+    let page_count = crate::pdf_pages::page_count(&std::fs::read(pdf).map_err(|e| e.to_string())?)?;
+    let kept = crate::print_pages::pages_in_ranges(ranges, page_count);
+    log_event(
+        &state,
+        &format!("[PRINT] page ranges {}: {} of {} pages", ranges, kept.len(), page_count),
+    );
+    if kept.is_empty() {
+        return Err("the page ranges are outside the document".to_string());
+    }
+    if kept.len() == page_count {
+        return Ok(None);
+    }
+    let work = PdfSaveWork::for_print_pages(&state.temp_dir);
+    work.stage(pdf, &crate::print_pages::changes_keeping(&kept, page_count), None)?;
+    let applied =
+        super::converter::apply_pdf_changes(app, &work.source(), &work.output(), &state.temp_dir).await;
+    let cut = state.temp_dir.join(PRINT_PAGES_PDF_NAME);
+    finish_pdf_save(&work, applied, &cut)?;
+    Ok(Some(cut))
 }
 
 // The app window as the portal names it, so that the dialog opens over it.
@@ -1331,11 +1413,20 @@ fn portal_parent(window: &tauri::WebviewWindow) -> String {
     }
 }
 
+// Runs a call that blocks off the threads of the async runtime.
+#[cfg(target_os = "linux")]
+async fn blocking<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(call)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 // Windows prints on the printer picked in the editor; macOS opens the viewer.
 #[cfg(not(target_os = "linux"))]
 async fn show_print_dialog(
-    _window: tauri::WebviewWindow,
-    _pdf: PathBuf,
+    _app: &tauri::AppHandle,
+    _window: &tauri::WebviewWindow,
+    _pdf: &Path,
     _title: String,
 ) -> Result<PrintDialog, String> {
     Ok(PrintDialog::Unavailable)
@@ -2578,7 +2669,7 @@ mod tests {
         let original = root.join("doc.pdf");
         std::fs::write(&original, b"%PDF-1.7 original").unwrap();
         let work = PdfSaveWork::new(&root.join("instance"));
-        work.stage(&original, b"%PDF\x01changes", &root.join("instance/media"))
+        work.stage(&original, b"%PDF\x01changes", Some(&root.join("instance/media")))
             .unwrap();
         (root, original, work)
     }
@@ -2770,7 +2861,7 @@ mod tests {
 
         let refused = root.join("refused.pdf");
         let work = PdfSaveWork::new(&root.join("instance"));
-        work.stage(&original, b"%PDF\x01changes", &root.join("instance/media"))
+        work.stage(&original, b"%PDF\x01changes", Some(&root.join("instance/media")))
             .unwrap();
         let open = grants.grant(refused.clone(), GrantKind::Open);
         assert!(save_pdf_without_x2t(&grants, &open.token, &original, &work).is_err());
