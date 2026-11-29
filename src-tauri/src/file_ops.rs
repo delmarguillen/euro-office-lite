@@ -1006,9 +1006,23 @@ pub async fn write_editor_bin(
         crate::protocol_limits::EDITOR_BIN_MAX_BYTES,
     )?;
     let bin_data = STANDARD.decode(&data).map_err(|e| e.to_string())?;
-    let output = state.temp_dir.join("Editor.bin");
-    std::fs::write(&output, &bin_data).map_err(|e| e.to_string())?;
+    replace_editor_bin(&state.temp_dir, &bin_data)?;
     Ok("ok".to_string())
+}
+
+// Editor.bin is written beside itself and renamed, never rewritten in place.
+// A save and a print can overlap, and x2t makes an empty document, without
+// an error, of the part of an Editor.bin it reads while the rest is written.
+pub(crate) fn replace_editor_bin(temp_dir: &Path, bytes: &[u8]) -> Result<(), String> {
+    static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staged = temp_dir.join(format!("Editor.bin.{}.new", write));
+    let placed = std::fs::write(&staged, bytes)
+        .and_then(|_| std::fs::rename(&staged, temp_dir.join("Editor.bin")));
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    placed.map_err(|e| e.to_string())
 }
 
 // `pdf_changes` is set when a PDF is open: what prints is that PDF with the
@@ -2601,6 +2615,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    // What x2t does: it opens Editor.bin and reads it while the app goes on.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversion_keeps_the_whole_editor_bin_it_opened_when_the_next_one_is_written() {
+        use std::io::Read;
+        let dir = print_dir();
+        let first = vec![b'a'; 1024 * 1024];
+        replace_editor_bin(&dir, &first).unwrap();
+        let mut conversion = std::fs::File::open(dir.join("Editor.bin")).unwrap();
+        let mut read = vec![0; first.len() / 2];
+        conversion.read_exact(&mut read).unwrap();
+
+        replace_editor_bin(&dir, b"next").unwrap();
+
+        conversion.read_to_end(&mut read).unwrap();
+        assert!(read == first, "the conversion read {} of {} bytes", read.len(), first.len());
+        assert_eq!(std::fs::read(dir.join("Editor.bin")).unwrap(), b"next");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("Editor.bin")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
