@@ -33,12 +33,14 @@ const REMOVE_PAGE_LENGTH: u32 = 9;
 
 // The changes that leave only `kept` in a PDF of `page_count` pages, as the
 // PDF editor writes them when pages are deleted. A removal names the page by
-// its index at that moment: each one shifts the pages after it.
+// its index at that moment: each one shifts the pages after it. `kept` is in
+// document order, as pages_in_ranges gives it, and is walked once.
 pub fn changes_keeping(kept: &[usize], page_count: usize) -> Vec<u8> {
     let mut changes = b"%PDF".to_vec();
     let mut removed = 0;
+    let mut kept = kept.iter().peekable();
     for page in 0..page_count {
-        if kept.contains(&page) {
+        if kept.next_if_eq(&&page).is_some() {
             continue;
         }
         changes.extend_from_slice(&REMOVE_PAGE_LENGTH.to_le_bytes());
@@ -87,6 +89,16 @@ mod tests {
     #[test]
     fn keeping_every_page_removes_none() {
         assert_eq!(changes_keeping(&[0, 1, 2], 3), b"%PDF");
+    }
+
+    // Looking each page up in `kept` took a time that grew with the square of
+    // the pages: hours for a document this long.
+    #[test]
+    fn a_long_document_is_cut_in_one_pass() {
+        let page_count = 2_000_000;
+        let kept: Vec<usize> = (1..page_count).collect();
+        let changes = changes_keeping(&kept, page_count);
+        assert_eq!(changes.len(), b"%PDF".len() + REMOVE_PAGE_LENGTH as usize);
     }
 
     #[test]
