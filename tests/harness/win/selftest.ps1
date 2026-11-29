@@ -86,7 +86,7 @@ function Test-Scripts {
 
 function Test-CaseFiles {
     $names = @(Get-SelectedCases 'all')
-    Assert-Equal 'number of cases' $names.Count 37
+    Assert-Equal 'number of cases' $names.Count 46
     foreach ($name in $names) {
         $case = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') ($name + '.toml'))
         $complete = ($null -ne $case) -and (Get-CaseValue $case 'input') -and (Get-CaseValue $case 'generate') -and (Get-CaseValue $case 'expect')
@@ -102,6 +102,15 @@ function Test-CaseFiles {
     Assert-Equal 'expect' (Get-ExpectedOutcome $emoji $false) 'rejected-with-dialog'
     Assert-Equal 'control_expect with -Control' (Get-ExpectedOutcome $emoji $true) 'opens-empty'
     Assert-Equal 'expect when the case has no control_expect' (Get-ExpectedOutcome $xlsx $true) 'saved-as-expected'
+    Assert-Equal 'a case without platforms runs on Windows' (Get-PlatformSkipReason $xlsx) ''
+    Assert-Equal 'a case for linux is skipped on Windows' (Get-PlatformSkipReason @{ platforms = 'linux' }) 'the case is for linux'
+    Assert-Equal 'a case for linux and windows runs on Windows' (Get-PlatformSkipReason @{ platforms = 'linux windows' }) ''
+    $options = New-Options 'all' '' '' $true $false (Join-Path $Work 'options')
+    Add-SkippedResult $options 'only-linux' @{ expect = 'state-as-expected'; control_expect = 'state-mismatch'; platforms = 'linux' } 'the case is for linux'
+    $skipped = $options.Results[0] | ConvertFrom-Json
+    Assert-Equal 'skipped: ok, observed and the flag' ('{0} {1} {2}' -f $skipped.ok, $skipped.observed, $skipped.skipped) 'True skipped True'
+    Assert-Equal 'skipped: expected follows -Control' $skipped.expected 'state-mismatch'
+    Assert-Equal 'skipped: the detail says why' $skipped.detail 'skipped on Windows: the case is for linux'
     $bad = Join-Path $Work 'bad.toml'
     [System.IO.File]::WriteAllText($bad, 'input = unquoted')
     Assert-Equal 'a line outside the format is refused' ($null -eq (Read-CaseFile $bad)) $true
@@ -463,6 +472,13 @@ function Save-FakeDocument {
         New-Zip $Fake.File @{ 'content.xml' = $cell + '<text:span>Harness ' + $format + ' text' + $Fake.Typed + '</text:span>' }
         return
     }
+    if ($name -eq 'styles.xlsx') {
+        # The cells and the styles of the input, kept as a fixed build keeps them.
+        $sheet = Read-ZipPart $Fake.File 'xl/worksheets/sheet1.xml'
+        $styles = Read-ZipPart $Fake.File 'xl/styles.xml'
+        New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $sheet; 'xl/styles.xml' = $styles; 'xl/sharedStrings.xml' = '<t>Harness styled text</t><t>' + $Fake.Typed + '</t>' }
+        return
+    }
     $row = '<row r="1"><c r="A1"><v>1234.5</v></c><c r="B1" s="1">  <v>1234.5</v></c><c r="C1" s="2"><v>46086</v></c></row>'
     New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $row; 'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>' }
 }
@@ -516,7 +532,11 @@ function Test-FullRun([string]$inputs) {
         $wantedNotOk = 'docx-export-pdf=no-pdftotext xlsx-export-pdf=no-pdftotext'
     }
     Assert-Equal 'all: exit status' $status $wantedStatus
-    Assert-Equal 'all: cases in result.json' @($result.cases).Count 37
+    Assert-Equal 'all: cases in result.json' @($result.cases).Count 46
+    # The cases that ask the page for its state or read the structure of a PDF are for Linux.
+    $skipped = @($result.cases | Where-Object { $_.observed -eq 'skipped' } | ForEach-Object { $_.case })
+    Assert-Equal 'all: cases skipped on Windows' ($skipped -join ' ') 'docx-fonts-glyphs docx-recover-text docx-refused-start docx-symbols-export-pdf docx-toc-fields ods-column-width xlsx-cell-style-border-side xlsx-cell-style-state'
+    Assert-Equal 'all: a skipped case has no folder' (Test-Path -LiteralPath (Join-Path $options.Out 'docx-toc-fields')) $false
     $export = Join-Path (Join-Path $options.Out 'docx-export-pdf') 'exported.pdf'
     Assert-Equal 'all: the export of a case is a PDF' (Test-PdfHeader $export) $true
     Assert-Equal 'all: cases not ok' ($notOk -join ' ') $wantedNotOk

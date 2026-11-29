@@ -198,7 +198,7 @@ test_cases_parse_and_map() {
       [ -z "$reason" ] || { echo "$f: $reason"; exit 1; }
       n=$(( n + 1 ))
     done
-    echo "     $n cases read, none skipped"
+    echo "     $n cases read, none skipped for its keys"
     [ "$n" -gt 0 ]
   )
 }
@@ -239,6 +239,42 @@ test_skip_unknown_key() {
     record_skipped skip "$reason" 2>/dev/null
     printf '%s' "${RESULTS[0]}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["skipped"] is True and d["observed"] == "skipped" and d["expected"] == "opens"))'
   )
+}
+
+# A case for other systems is skipped before the app starts; one that names
+# this system, or none, runs.
+test_skip_other_platform() {
+  local file=$T/linux-only.toml
+  printf 'expect = "state-as-expected"\nplatforms = "linux"\n' > "$file"
+  (
+    . "$MAC/run.sh"
+    read_case "$file" || exit 1
+    [ "$(platform_skip_reason)" = "the case is for linux" ] || exit 1
+    RESULTS=()
+    record_skipped linux-only "$(platform_skip_reason)" 2>/dev/null
+    printf '%s' "${RESULTS[0]}" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["skipped"] is True and d["ok"] is True and d["detail"] == "skipped on macOS: the case is for linux"))' || exit 1
+    CASE[platforms]="linux macos"
+    [ -z "$(platform_skip_reason)" ] || exit 1
+    CASE=()
+    [ -z "$(platform_skip_reason)" ] || exit 1
+  )
+  (
+    . "$HARNESS/run.sh"
+    read_case "$file" || exit 1
+    [ -z "$(platform_skip_reason)" ] || exit 1
+    CASE[platforms]="windows macos"
+    [ "$(platform_skip_reason)" = "the case is for windows macos" ]
+  )
+}
+
+# The whole run of a case for Linux: skipped, ok, and the app is not started.
+test_linux_case_is_skipped() {
+  : > "$FAKE_LOG"
+  run_mac docx-toc-fields --out "$T/run-skip" || return 1
+  [ "$(result_value "$T/run-skip" docx-toc-fields observed)" = skipped ] || return 1
+  [ "$(result_value "$T/run-skip" docx-toc-fields detail)" = "skipped on macOS: the case is for linux" ] || return 1
+  ! grep -q '^open ' "$FAKE_LOG" || return 1
+  [ ! -e "$T/run-skip/docx-toc-fields" ]
 }
 
 test_follower() {
@@ -418,6 +454,7 @@ check "every case file reads and maps to macOS keys" test_cases_parse_and_map
 check "xdotool chords become System Events lines" test_chords
 check "typed text goes to osascript as an argument" test_text_is_an_argument
 check "a case with an unknown key is skipped with its reason" test_skip_unknown_key
+check "a case for other systems is skipped, on macOS and on Linux" test_skip_other_platform
 check "follow_log.py copies only the new lines" test_follower
 check "a Markdown case presses Edit by name, without Tab" test_markdown_presses_edit
 check "a presentation closes the Got it tip before the click" test_presentation_closes_tip
@@ -426,6 +463,7 @@ check "System Events clicks when the mouse click cannot be made" test_click_fall
 check "a button that is not there is noted" test_missing_button_is_noted
 check "Linux presses Edit with its keys, then keys_before" test_linux_button_keys
 check "install from .dmg, open, quit" test_install_and_open
+check "a case for Linux is skipped by mac/run.sh without starting the app" test_linux_case_is_skipped
 check "a failed codesign --verify stops the run" test_bad_signature_stops
 check "a refused file with a dialog" test_rejection_with_dialog
 check "a failed case gets a screenshot and exit 1" test_failure_takes_screenshot
