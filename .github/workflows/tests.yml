@@ -21,7 +21,12 @@ on:
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
+      - 'scripts/check-budget.mjs'
+      - 'scripts/test-check-budget.mjs'
+      - 'scripts/measure-open.mjs'
+      - 'ci/budgets.json'
       - 'src/bridge.js'
+      - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
   pull_request:
     paths:
@@ -38,7 +43,12 @@ on:
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
+      - 'scripts/check-budget.mjs'
+      - 'scripts/test-check-budget.mjs'
+      - 'scripts/measure-open.mjs'
+      - 'ci/budgets.json'
       - 'src/bridge.js'
+      - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
   workflow_dispatch:
 
@@ -155,3 +165,6 @@ jobs:
 
       - name: Production frontend tests
         run: node scripts/test-frontend-unused-files.mjs
+
+      - name: CI budget tests
+        run: node scripts/test-check-budget.mjs
