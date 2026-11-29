@@ -31,7 +31,7 @@ pub enum Outcome {
 pub enum Failure {
     // No print dialog was shown: the caller can still open the PDF viewer.
     Unavailable(String),
-    // The dialog was accepted and the document did not reach the printer.
+    // The dialog was accepted and the document could not be handed over.
     Failed(String),
 }
 
@@ -69,11 +69,7 @@ impl Portal<'_> {
     // chosen in it. Print with that token sends the file without asking again.
     // The KDE portal prints nothing without the token.
     fn print(&self, file: &std::fs::File) -> Result<Outcome, Failure> {
-        let (code, results) = self
-            .request("PreparePrint", None, |handle_token| {
-                prepare_arguments(self.parent, self.title, handle_token)
-            })
-            .map_err(Failure::Unavailable)?;
+        let (code, results) = self.prepare().map_err(Failure::Unavailable)?;
         if !carried_out(code) {
             return Ok(Outcome::Cancelled);
         }
@@ -88,25 +84,18 @@ impl Portal<'_> {
         let index = descriptors
             .append(file.as_raw_fd())
             .map_err(|e| Failure::Failed(e.to_string()))?;
-        let (code, _) = self
-            .request("Print", Some(&descriptors), |handle_token| {
-                print_arguments(self.parent, self.title, index, print_token, handle_token)
-            })
+        let arguments =
+            print_arguments(self.parent, self.title, index, print_token, &next_handle_token());
+        // The Response to Print is not waited for, as GTK does not: the KDE
+        // portal answers with a failure code when its print command succeeds.
+        self.call("Print", Some(&descriptors), &arguments)
             .map_err(Failure::Failed)?;
-        if !carried_out(code) {
-            return Err(Failure::Failed("the desktop could not print the document".into()));
-        }
         Ok(Outcome::Printed)
     }
 
-    // One portal request: the method call returns at once, and the result
-    // comes later as a Response signal on the request's own object path.
-    fn request(
-        &self,
-        method: &str,
-        descriptors: Option<&gio::UnixFDList>,
-        arguments: impl FnOnce(&str) -> glib::Variant,
-    ) -> Result<(u32, glib::Variant), String> {
+    // PreparePrint returns at once; how the dialog ended comes later, as a
+    // Response signal on the object path of the request.
+    fn prepare(&self) -> Result<(u32, glib::Variant), String> {
         let handle_token = next_handle_token();
         let unique_name = self.connection.unique_name().ok_or("not connected to the session bus")?;
         let path = request_path(&unique_name, &handle_token);
@@ -125,26 +114,8 @@ impl Portal<'_> {
                 *received.borrow_mut() = Some(response(parameters));
             },
         );
-        // A message rather than call_with_unix_fd_list_sync: gio 0.18 panics
-        // there when the reply carries no file descriptors.
-        let message = gio::DBusMessage::new_method_call(
-            Some(PORTAL_BUS),
-            PORTAL_PATH,
-            Some(PRINT_INTERFACE),
-            method,
-        );
-        message.set_body(&arguments(&handle_token));
-        message.set_unix_fd_list(descriptors);
-        let called = self
-            .connection
-            .send_message_with_reply_sync(
-                &message,
-                gio::DBusSendMessageFlags::NONE,
-                -1,
-                gio::Cancellable::NONE,
-            )
-            .map_err(|e| e.to_string())
-            .and_then(|(reply, _serial)| accepted(&reply));
+        let arguments = prepare_arguments(self.parent, self.title, &handle_token);
+        let called = self.call("PreparePrint", None, &arguments);
         if called.is_ok() {
             while pending.borrow().is_none() {
                 self.context.iteration(true);
@@ -154,6 +125,35 @@ impl Portal<'_> {
         called?;
         let answered = pending.borrow_mut().take();
         answered.ok_or_else(|| "the portal sent no response".to_string())
+    }
+
+    // A method of the Print interface, with the files it hands over. A message
+    // rather than call_with_unix_fd_list_sync: gio 0.18 panics there when the
+    // reply carries no file descriptors.
+    fn call(
+        &self,
+        method: &str,
+        descriptors: Option<&gio::UnixFDList>,
+        arguments: &glib::Variant,
+    ) -> Result<(), String> {
+        let message = gio::DBusMessage::new_method_call(
+            Some(PORTAL_BUS),
+            PORTAL_PATH,
+            Some(PRINT_INTERFACE),
+            method,
+        );
+        message.set_body(arguments);
+        message.set_unix_fd_list(descriptors);
+        let (reply, _serial) = self
+            .connection
+            .send_message_with_reply_sync(
+                &message,
+                gio::DBusSendMessageFlags::NONE,
+                -1,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|e| e.to_string())?;
+        accepted(&reply)
     }
 }
 
