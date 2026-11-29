@@ -1,5 +1,7 @@
 // Checks what editor-patches.js does to the print panel (File > Print) of the
-// editors: on Windows it hands the printer list to every editor, the PDF
+// editors: on Linux it hides the rows the print dialog of the desktop covers
+// and enables the Print button, which web-apps only does once a printer is
+// picked; on Windows it hands the printer list to every editor, the PDF
 // editor included.
 //
 // Run: node scripts/test-bridge-print-panel.mjs [path/to/bridge.js]
@@ -92,6 +94,40 @@ const editors = [
   ['PE', '/web-apps/apps/presentationeditor/main/index.html'],
   ['PDFE', '/web-apps/apps/pdfeditor/main/index.html'],
 ];
+
+// Linux: no printer list, so Print must not wait for one.
+for (const [nameSpace, pathname] of editors) {
+  const bridge = await patchedBridge('Linux x86_64');
+  const frame = editorFrame(bridge, 'Linux x86_64', nameSpace, pathname);
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  const answer = frame.leftMenu.showMenu('file:printpreview');
+  check(results, nameSpace + ' on Linux: the print panel still opens',
+    frame.shown.join() === 'file:printpreview' && answer === 'shown file:printpreview', frame.shown.join());
+  check(results, nameSpace + ' on Linux: every Print button is enabled',
+    frame.buttons().every((button) => button.disabled === false));
+
+  const rule = frame.styles.length === 1 ? frame.styles[0].textContent : '';
+  const hides = (id) => rule.includes(id);
+  check(results, nameSpace + ' on Linux: one style hides the printer, color, copies and sides',
+    ['#print-combo-printer', '#print-combo-color-printing', '#print-txt-copies', '#print-combo-sides'].every(hides));
+  check(results, nameSpace + ' on Linux: the link to the system dialog goes, Print does the same',
+    hides('#print-btn-system-dialog'));
+  check(results, nameSpace + ' on Linux: page size, orientation and margins stay',
+    !['#print-combo-pages', '#print-combo-orient', '#print-combo-margins'].some(hides));
+  if (nameSpace === 'SSE') {
+    check(results, 'SSE on Linux: the choice of sheets stays, the page numbers go',
+      !hides('#print-combo-range') && hides('#print-spin-pages-from'));
+  } else {
+    check(results, nameSpace + ' on Linux: the page range goes', hides('#print-combo-range'));
+  }
+
+  frame.buttons().forEach((button) => button.setDisabled(true));
+  frame.leftMenu.showMenu('file:save');
+  check(results, nameSpace + ' on Linux: another panel leaves the buttons alone',
+    frame.buttons().every((button) => button.disabled === true));
+  bridge.stop();
+}
 
 // Windows: the panel keeps its rows and gets the printer list, in the PDF
 // editor too.
