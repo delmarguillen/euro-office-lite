@@ -977,7 +977,7 @@
           var printSetupInterval = setInterval(function() {
             if (printSetupDone) return;
             try {
-              var apps = [win.DE, win.SSE, win.PE];
+              var apps = [win.DE, win.SSE, win.PE, win.PDFE];
               for (var ai = 0; ai < apps.length; ai++) {
                 var app = apps[ai];
                 if (!app || !app.getController) continue;

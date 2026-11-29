@@ -1,0 +1,130 @@
+// Checks what editor-patches.js does to the print panel (File > Print) of the
+// editors: on Windows it hands the printer list to every editor, the PDF
+// editor included.
+//
+// Run: node scripts/test-bridge-print-panel.mjs [path/to/bridge.js]
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { check, finish, loadBridge, projectRoot } from './bridge-test-harness.mjs';
+
+const results = [];
+const source = (await readFile(path.join(projectRoot, 'src/editor-patches.js'), 'utf8')).replace(/\r\n/g, '\n');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function between(startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  const end = source.indexOf(endMarker, start);
+  if (start < 0 || end < 0) throw new Error('editor-patches.js: cannot find ' + startMarker.trim());
+  return source.slice(start, end + endMarker.length);
+}
+
+// The helpers of the print panel, the block that styles it and the block
+// that hooks the File menu, as one function of the editor frame.
+const helpers = between('    function _isPdfEditorFrame(win) {', '    function injectBridgeDeep(win) {')
+  .replace('    function injectBridgeDeep(win) {', '');
+const styleBlock = source.includes('win._eoPrintPanelStyled')
+  ? between('          if (!win._eoPrintPanelStyled && _isLinux(win)) {', '\n          }\n')
+  : '';
+const hookBlock = between(
+  '          // Supply printer list to print preview panel',
+  'setTimeout(function() { clearInterval(printSetupInterval); }, 30000);'
+);
+
+// A bridge on `platform` whose backend lists `printers`.
+async function patchedBridge(platform, printers) {
+  const bridge = await loadBridge({
+    platform,
+    invoke: { 'plugin:printer|get_printers': () => JSON.stringify(printers || []) },
+  });
+  const intervals = new Set();
+  bridge.sandbox.setInterval = (fn, ms) => {
+    const timer = setInterval(fn, ms);
+    intervals.add(timer);
+    return timer;
+  };
+  bridge.sandbox.clearInterval = (timer) => { intervals.delete(timer); clearInterval(timer); };
+  bridge.run('window._patchPrintPanel = function(win) {\n' + helpers + styleBlock + hookBlock + '\n};');
+  bridge.stop = () => {
+    for (const timer of intervals) clearInterval(timer);
+    bridge.stopTimers();
+  };
+  return bridge;
+}
+
+class FakeButton {
+  constructor() { this.disabled = true; }
+  setDisabled(disabled) { this.disabled = disabled; }
+}
+
+// An editor frame with its app under `nameSpace` (DE, SSE, PE or PDFE), the
+// File menu and the print panel with its buttons, as web-apps builds them.
+function editorFrame(bridge, platform, nameSpace, pathname) {
+  const styles = [];
+  const shown = [];
+  const view = nameSpace === 'SSE'
+    ? { btnsPrint: [new FakeButton(), new FakeButton()] }
+    : { btnPrint: new FakeButton() };
+  const leftMenu = { showMenu(tag) { shown.push(tag); return 'shown ' + tag; } };
+  const controllers = {
+    LeftMenu: { mode: {}, leftMenu },
+    Print: { printSettings: view },
+  };
+  const win = {
+    navigator: { platform },
+    location: { pathname },
+    Asc: { editor: {} },
+    document: {
+      head: { appendChild: (node) => styles.push(node) },
+      createElement: (tag) => ({ tagName: tag, textContent: '' }),
+    },
+    _eoLog: (...args) => bridge.logs.push(args.join(' ')),
+    nativeMessages: [],
+    on_native_message(command, param) { this.nativeMessages.push([command, param]); },
+  };
+  win[nameSpace] = { getController: (name) => controllers[name] };
+  const buttons = () => view.btnsPrint || [view.btnPrint];
+  return { win, styles, shown, leftMenu, buttons };
+}
+
+const editors = [
+  ['DE', '/web-apps/apps/documenteditor/main/index.html'],
+  ['SSE', '/web-apps/apps/spreadsheeteditor/main/index.html'],
+  ['PE', '/web-apps/apps/presentationeditor/main/index.html'],
+  ['PDFE', '/web-apps/apps/pdfeditor/main/index.html'],
+];
+
+// Windows: the panel keeps its rows and gets the printer list, in the PDF
+// editor too.
+const printers = [{ Name: 'Office', IsDefault: true, ColorSupported: true }, { Name: 'Label' }];
+for (const [nameSpace, pathname] of editors) {
+  const bridge = await patchedBridge('Win32', printers);
+  const frame = editorFrame(bridge, 'Win32', nameSpace, pathname);
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  frame.leftMenu.showMenu('file:printpreview');
+  await sleep(50);
+  const [command, param] = frame.win.nativeMessages[0] || [];
+  const config = param ? JSON.parse(param) : {};
+  check(results, nameSpace + ' on Windows: the panel gets the printer list',
+    command === 'printer:config' && (config.printers || []).length === 2 && config.current_printer === 'Office');
+  check(results, nameSpace + ' on Windows: no row is hidden', frame.styles.length === 0, String(frame.styles.length));
+  check(results, nameSpace + ' on Windows: Print still waits for a printer',
+    frame.buttons().every((button) => button.disabled === true));
+  bridge.stop();
+}
+
+// macOS: nothing changes.
+{
+  const bridge = await patchedBridge('MacIntel');
+  const frame = editorFrame(bridge, 'MacIntel', 'DE', editors[0][1]);
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  frame.leftMenu.showMenu('file:printpreview');
+  await sleep(50);
+  check(results, 'on macOS no row is hidden and Print is left as it was',
+    frame.styles.length === 0 && frame.buttons().every((button) => button.disabled === true)
+    && frame.win.nativeMessages.length === 0);
+  bridge.stop();
+}
+
+finish(results);
