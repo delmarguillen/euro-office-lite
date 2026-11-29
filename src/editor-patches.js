@@ -1020,7 +1020,7 @@
                               window._eoLog('[EO] Print: plugin get_printers error: ' + err);
                             });
                           } else {
-                            window._eoLog('[EO] Print: native printer plugin unavailable; using PDF viewer fallback');
+                            window._eoLog('[EO] Print: no printer list here; printing asks the system print dialog');
                           }
                         }
                         return origShowMenu.apply(this, arguments);

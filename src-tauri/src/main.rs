@@ -24,6 +24,8 @@ mod package_relationships;
 mod path_grants;
 mod pending_open;
 mod presentation;
+#[cfg(target_os = "linux")]
+mod print_portal;
 mod protocol_limits;
 mod recent;
 mod recovery;
@@ -586,6 +588,7 @@ fn main() {
             new_window::new_document_in_new_window,
             file_ops::open_pdf_viewer,
             file_ops::print_to_printer,
+            file_ops::print_with_system_dialog,
             file_ops::convert_for_insert,
             file_ops::get_system_fonts,
             file_ops::fonts_status,

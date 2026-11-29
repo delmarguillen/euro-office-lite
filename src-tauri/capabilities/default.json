@@ -30,6 +30,7 @@
     "allow-new-document-in-new-window",
     "allow-open-pdf-viewer",
     "allow-print-to-printer",
+    "allow-print-with-system-dialog",
     "allow-convert-for-insert",
     "allow-get-system-fonts",
     "allow-fonts-status",

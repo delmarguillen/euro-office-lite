@@ -1233,6 +1233,73 @@ async fn send_to_printer(_app: tauri::AppHandle, _printer: &str, _pdf: &Path) ->
     Err("Printing to a named printer is only available on Windows".to_string())
 }
 
+// Prints the PDF the last print wrote through the print dialog of the desktop.
+// Answers "printed", "cancelled", or "unavailable" when there is no such
+// dialog and the caller should open the PDF viewer instead.
+#[tauri::command]
+pub async fn print_with_system_dialog(state: State<'_, AppState>) -> Result<String, String> {
+    let last_print = state.last_print_pdf.lock().unwrap().clone();
+    let pdf = last_printed_pdf(last_print.as_deref(), &state.temp_dir).map_err(|e| {
+        log_event(&state, &format!("[PRINT] dialog refused: {}", e));
+        e
+    })?;
+    let title = print_title(state.current_file.lock().unwrap().as_deref());
+    let shown = show_print_dialog(pdf.clone(), title).await;
+    log_event(&state, &format!("[PRINT] system dialog: {:?}", shown));
+    // As in print_to_printer, the PDF goes once the printer has it.
+    if shown == Ok(PrintDialog::Printed) {
+        let _ = std::fs::remove_file(&pdf);
+        *state.last_print_pdf.lock().unwrap() = None;
+    }
+    shown.map(|dialog| dialog.answer().to_string())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PrintDialog {
+    Printed,
+    Cancelled,
+    Unavailable,
+}
+
+impl PrintDialog {
+    fn answer(self) -> &'static str {
+        match self {
+            PrintDialog::Printed => "printed",
+            PrintDialog::Cancelled => "cancelled",
+            PrintDialog::Unavailable => "unavailable",
+        }
+    }
+}
+
+// The title of the print dialog: the name of the document, once it has one.
+pub(crate) fn print_title(current_file: Option<&Path>) -> String {
+    current_file
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Euro-Office Lite".to_string())
+}
+
+#[cfg(target_os = "linux")]
+async fn show_print_dialog(pdf: PathBuf, title: String) -> Result<PrintDialog, String> {
+    use crate::print_portal::{print_pdf, Failure, Outcome};
+
+    let printed = tauri::async_runtime::spawn_blocking(move || print_pdf(&pdf, &title, ""))
+        .await
+        .map_err(|e| e.to_string())?;
+    match printed {
+        Ok(Outcome::Printed) => Ok(PrintDialog::Printed),
+        Ok(Outcome::Cancelled) => Ok(PrintDialog::Cancelled),
+        Err(Failure::Unavailable(_)) => Ok(PrintDialog::Unavailable),
+        Err(Failure::Failed(reason)) => Err(reason),
+    }
+}
+
+// Windows prints on the printer picked in the editor; macOS opens the viewer.
+#[cfg(not(target_os = "linux"))]
+async fn show_print_dialog(_pdf: PathBuf, _title: String) -> Result<PrintDialog, String> {
+    Ok(PrintDialog::Unavailable)
+}
+
 // The open document, as a token that reopens it. None until it is saved.
 #[tauri::command]
 pub fn current_document(state: State<'_, AppState>) -> Option<GrantedFile> {
@@ -2329,6 +2396,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_print_dialog_is_titled_after_the_document() {
+        assert_eq!(print_title(Some(Path::new("/home/ana/report.docx"))), "report.docx");
+        assert_eq!(print_title(None), "Euro-Office Lite");
+    }
+
+    #[test]
+    fn the_print_dialog_answers_in_words_the_bridge_reads() {
+        assert_eq!(PrintDialog::Printed.answer(), "printed");
+        assert_eq!(PrintDialog::Cancelled.answer(), "cancelled");
+        assert_eq!(PrintDialog::Unavailable.answer(), "unavailable");
     }
 
     #[test]

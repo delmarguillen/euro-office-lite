@@ -4131,7 +4131,12 @@ window.AscDesktopEditor = {
       if (printerName) {
         await invoke('print_to_printer', { printer: printerName });
       } else {
-        await invoke('open_pdf_viewer');
+        // The print dialog of the desktop where the backend has one (Linux);
+        // the PDF viewer everywhere else.
+        var shown = await invoke('print_with_system_dialog');
+        if (shown !== 'printed' && shown !== 'cancelled') {
+          await invoke('open_pdf_viewer');
+        }
       }
 
       if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
