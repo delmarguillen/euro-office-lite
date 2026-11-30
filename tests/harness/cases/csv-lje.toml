@@ -1,0 +1,17 @@
+# The CSV version of txt-lje: the first cell starts with U+0409, so a UTF-32 LE
+# copy of the file starts like an XLS with no container. The case appends Z to
+# the last cell (F2 edits it in place) and the save must be the input with
+# that Z.
+description = "UTF-8 CSV starting with U+0409: opens, and Ctrl+S after adding Z to the last cell keeps every byte"
+generate = "mktxt.py csv-lje"
+input = "lje.csv"
+input_sha256 = "5f2ca0ea3ed24adbccb81fbe9d7c2c424571218586d7d0504491d1c6640be029"
+action = "open-edit-save"
+keys_before = "ctrl+End F2 End"
+type = "Z"
+keys_after = "Return"
+check = "expected-bytes"
+expected_generate = "mktxt.py csv-lje z"
+expected_sha256 = "4d034fba1c6023a151a3cdffe376496083d12bf12e2b14a5cb28190cc3057099"
+expect = "saved-as-expected"
+screenshot = "on-failure"

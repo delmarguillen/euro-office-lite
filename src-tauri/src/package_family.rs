@@ -67,6 +67,25 @@ fn family_of_package<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option
     first_family_named(&mimetype, &ODF_MIMETYPES)
 }
 
+// What x2t converts a package as, told by the parts that tell its family.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(crate) enum PackageKind {
+    Ooxml,
+    Odf,
+}
+
+const EPUB_MIMETYPE: &str = "application/epub+zip";
+
+pub(crate) fn kind_of_package<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option<PackageKind> {
+    let content_types = read_part(archive, CONTENT_TYPES_PART).unwrap_or_default();
+    if first_family_named(&content_types, &OOXML_MAIN_TYPES).is_some() {
+        return Some(PackageKind::Ooxml);
+    }
+    let mimetype = read_part(archive, MIMETYPE_PART)?;
+    let (name, _) = ODF_MIMETYPES.iter().find(|(name, _)| contains(&mimetype, name.as_bytes()))?;
+    (*name != EPUB_MIMETYPE).then_some(PackageKind::Odf)
+}
+
 // The content types of a main part, in the order x2t looks for them anywhere
 // in [Content_Types].xml (isOOXFormatFile, OfficeFileFormatChecker2.cpp:1027-1128).
 const OOXML_MAIN_TYPES: [(&str, Family); 17] = [
@@ -103,7 +122,7 @@ const ODF_MIMETYPES: [(&str, Family); 11] = [
     ("application/vnd.oasis.opendocument.presentation", Family::Slide),
     ("application/vnd.sun.xml.impress", Family::Slide),
     ("application/vnd.oasis.opendocument.graphics", Family::Slide),
-    ("application/epub+zip", Family::Word),
+    (EPUB_MIMETYPE, Family::Word),
 ];
 
 // The family of the first name of `names` that `part` has anywhere in it.
@@ -112,7 +131,7 @@ fn first_family_named(part: &[u8], names: &[(&str, Family)]) -> Option<Family> {
     Some(*family)
 }
 
-fn contains(bytes: &[u8], word: &[u8]) -> bool {
+pub(crate) fn contains(bytes: &[u8], word: &[u8]) -> bool {
     bytes.windows(word.len()).any(|window| window == word)
 }
 
@@ -120,7 +139,7 @@ fn contains(bytes: &[u8], word: &[u8]) -> bool {
 // read, and tells no family.
 const PART_LIMIT: u64 = 16 * 1024 * 1024;
 
-fn read_part<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
+pub(crate) fn read_part<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
     let part = archive.by_name(name).ok()?;
     let mut bytes = Vec::new();
     part.take(PART_LIMIT + 1).read_to_end(&mut bytes).ok()?;

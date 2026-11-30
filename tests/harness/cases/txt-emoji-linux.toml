@@ -1,0 +1,17 @@
+# A UTF-8 TXT with a character above U+FFFF. On Linux the app opens it from a
+# UTF-16 copy, and the save after typing Z at the end of the last line must be
+# the input with that Z. A build that refuses it gives the open error dialog.
+description = "UTF-8 TXT with an emoji: opens on Linux, and Ctrl+S after typing Z keeps every byte"
+generate = "mktxt.py emoji-utf8"
+input = "emoji.txt"
+input_sha256 = "d57e531372c8ff050418868c762b4ebb734376612d67087b153123cb6f264066"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = "Z"
+check = "expected-bytes"
+expected_generate = "mktxt.py emoji-utf8 z"
+expected_sha256 = "fb23f7b24c56c335b6f687bc465f552570949f763dfeb4a65ae0426efa5d65b1"
+expect = "saved-as-expected"
+control_expect = "rejected-with-dialog"
+platforms = "linux"
+screenshot = "on-failure"

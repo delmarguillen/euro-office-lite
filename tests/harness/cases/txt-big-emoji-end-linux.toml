@@ -1,0 +1,17 @@
+# More than 64 KiB of text inside the BMP and one emoji only in the last
+# line: on Linux the whole file must open, and the save after typing Z must
+# keep every byte. A build that refuses it gives the open error dialog.
+description = "TXT over 64 KiB with an emoji only in its last line: opens on Linux, and Ctrl+S after typing Z keeps every byte"
+generate = "mktxt.py long-emoji-end"
+input = "big-emoji-end.txt"
+input_sha256 = "7b10e858faa4c9e0f9c34bd4a5387084e2b769e5eb28501f25c6d3e66313b936"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = "Z"
+check = "expected-bytes"
+expected_generate = "mktxt.py long-emoji-end z"
+expected_sha256 = "d111aa48846b88c37f08726fcd8959b865d48d1c577e361dc9fef505c1a8e3c5"
+expect = "saved-as-expected"
+control_expect = "rejected-with-dialog"
+platforms = "linux"
+screenshot = "on-failure"

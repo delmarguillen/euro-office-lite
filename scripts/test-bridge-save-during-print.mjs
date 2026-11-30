@@ -1,0 +1,156 @@
+// Ctrl+S while a print runs, which on Linux is for as long as the print
+// dialog is open. A print and a save hand the document to the backend in the
+// same file, so the save waits: it is made when the print ends, however it
+// ends, and until then the document still counts as unsaved.
+//
+// The fake backend keeps what the Rust side keeps (AppState.modified and
+// AppState.saves_pending) and reads them as app_quit::has_unsaved_changes
+// does. sdkjs calls onDocumentModifiedChanged(false) as a save begins.
+//
+// Run: node scripts/test-bridge-save-during-print.mjs [path/to/bridge.js]
+import { check, finish, loadBridge } from './bridge-test-harness.mjs';
+
+const results = [];
+const DOCX = 65;
+
+// A backend command the check answers when it chooses.
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+async function settleAll() {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+// A bridge with report.docx open and a print whose dialog is open: `dialog`
+// closes it, with the answer of the backend or with its error.
+async function printing({ modified }) {
+  const backend = { modified: false, savesPending: 0 };
+  const commands = [];
+  const errors = [];
+  const dialog = deferred();
+  const record = (command, answer) => () => { commands.push(command); return answer; };
+  const bridge = await loadBridge({
+    invoke: {
+      set_document_modified: ({ modified }) => { backend.modified = modified; },
+      set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
+      write_editor_bin: record('write_editor_bin', 'ok'),
+      print_document: record('print_document', 'ok'),
+      print_with_system_dialog: record('print_with_system_dialog', dialog.promise),
+      current_document: () => ({ token: 'tok-current', name: 'report.docx' }),
+      save_file: record('save_file', 'ok'),
+      pick_save_target: record('pick_save_target', null),
+    },
+  });
+  bridge.sandbox.__TAURI__.dialog = {
+    message: (text) => { errors.push(text); return Promise.resolve(); },
+  };
+  const editorWindow = {
+    endSaveCalls: [],
+    Asc: { editor: { asc_nativeGetFile: () => 'bin' } },
+    DesktopOfflineAppDocumentEndSave(code) { this.endSaveCalls.push(code); },
+  };
+  const editor = bridge.sandbox.AscDesktopEditor;
+  editor._editorWindow = editorWindow;
+  editor._currentDocType = 'word';
+  if (modified) editor.onDocumentModifiedChanged(true);
+  bridge.run('AscDesktopEditor.Print()');
+  await settleAll();
+  const backendUnsaved = () => backend.modified || backend.savesPending > 0;
+  const pageUnsaved = () => !!bridge.run('_eoHasUnsavedChanges()');
+  return { bridge, editor, editorWindow, backend, commands, errors, dialog, backendUnsaved, pageUnsaved };
+}
+
+// What sdkjs does on Ctrl+S: it reports the document as saved, then asks the
+// bridge to write it.
+async function pressSave(run, param = '') {
+  run.editor.onDocumentModifiedChanged(false);
+  run.bridge.run(`AscDesktopEditor.LocalFileSave('${param}', '', null, ${DOCX}, '')`);
+  await settleAll();
+}
+
+function checkStillUnsaved(run, when) {
+  check(results, when + ': the page counts the document as unsaved', run.pageUnsaved());
+  check(results, when + ': the backend counts the document as unsaved', run.backendUnsaved(),
+    JSON.stringify(run.backend));
+}
+
+function checkSaved(run, when) {
+  check(results, when + ': the document is written', run.commands.includes('save_file'), run.commands.join(' '));
+  check(results, when + ': the page counts nothing as unsaved', !run.pageUnsaved());
+  check(results, when + ': the backend counts nothing as unsaved', !run.backendUnsaved(),
+    JSON.stringify(run.backend));
+}
+
+// Ctrl+S with the print dialog open, and the dialog then prints.
+{
+  const run = await printing({ modified: true });
+  check(results, 'the print dialog is open', run.commands.at(-1) === 'print_with_system_dialog', run.commands.join(' '));
+  await pressSave(run);
+  check(results, 'dialog open: the save has not written over what the print reads',
+    run.commands.filter((name) => name === 'write_editor_bin').length === 1 && !run.commands.includes('save_file'),
+    run.commands.join(' '));
+  checkStillUnsaved(run, 'dialog open');
+  run.dialog.resolve('printed');
+  await settleAll();
+  checkSaved(run, 'dialog closed');
+  check(results, 'dialog closed: sdkjs is told once, by the save, that it ended well',
+    run.editorWindow.endSaveCalls.join() === '0', 'end save ' + run.editorWindow.endSaveCalls.join());
+  run.bridge.stopTimers();
+}
+
+// The portal goes away with the dialog open: the print fails, the save is
+// made all the same.
+{
+  const run = await printing({ modified: true });
+  await pressSave(run);
+  run.dialog.reject(new Error('the desktop portal went away before it answered'));
+  await settleAll();
+  check(results, 'print failed: the error is shown', run.errors.length === 1, run.errors.length + ' dialogs');
+  checkSaved(run, 'print failed');
+  check(results, 'print failed: the bridge is ready for the next print',
+    run.editor._isPrinting === false);
+  run.bridge.stopTimers();
+}
+
+// The document was saved when the print began, and is edited and saved with
+// the dialog open: the edit must not end up in no file and counted as saved.
+{
+  const run = await printing({ modified: false });
+  run.editor.onDocumentModifiedChanged(true);
+  await pressSave(run);
+  checkStillUnsaved(run, 'edited with the dialog open');
+  run.dialog.resolve('cancelled');
+  await settleAll();
+  checkSaved(run, 'edited with the dialog open, dialog cancelled');
+  run.bridge.stopTimers();
+}
+
+// Save As waits the same way and then opens its dialog.
+{
+  const run = await printing({ modified: true });
+  await pressSave(run, 'saveas=true');
+  check(results, 'Save As with the dialog open: nothing is asked yet',
+    !run.commands.includes('pick_save_target'), run.commands.join(' '));
+  run.dialog.resolve('printed');
+  await settleAll();
+  check(results, 'Save As once the print has ended: the file dialog opens',
+    run.commands.includes('pick_save_target'), run.commands.join(' '));
+  run.bridge.stopTimers();
+}
+
+// A print with no save waiting ends as before.
+{
+  const run = await printing({ modified: true });
+  run.dialog.resolve('printed');
+  await settleAll();
+  check(results, 'a print alone: sdkjs is told that it ended',
+    run.editorWindow.endSaveCalls.join() === '0', 'end save ' + run.editorWindow.endSaveCalls.join());
+  checkStillUnsaved(run, 'a print alone');
+  run.bridge.stopTimers();
+}
+
+finish(results);

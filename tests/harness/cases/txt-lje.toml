@@ -1,0 +1,17 @@
+# UTF-8 TXT whose first character is U+0409 (Cyrillic Lje). A UTF-32 LE copy
+# of this text starts with the bytes 09 04 00 00, which is how an XLS with no
+# container starts, so the converter can take it for another format. The case
+# types Z at the end of the line (a save with no changes writes nothing) and
+# the save must be the input with that Z.
+description = "UTF-8 TXT starting with U+0409: opens, and Ctrl+S after typing Z keeps every byte"
+generate = "mktxt.py lje-utf8"
+input = "lje.txt"
+input_sha256 = "4bbb9e098d4765b4c962c284566612e33fe41df3421b4e7451026d6e0c6f2d69"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = "Z"
+check = "expected-bytes"
+expected_generate = "mktxt.py lje-utf8 z"
+expected_sha256 = "6f4af6fdc02f9144653e9be8ba3c593367be74896477510c930941b1891ad6c4"
+expect = "saved-as-expected"
+screenshot = "on-failure"

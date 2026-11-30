@@ -770,9 +770,13 @@ var _UI_STRINGS = {
     saveError: 'Save error', saveErrorMsg: 'Could not save the file.\n\nTarget format not compatible with this document type.',
     saveDeniedMsg: 'Could not save the file.\n\nYou do not have permission to write there, or the file is read-only.',
     saveElsewhereMsg: 'Could not save the file.\n\nThe file is open in another window. Nothing has been saved.',
+    saveMissingImageMsg: 'Could not save the file.\n\nAn image of the document is missing from the app\'s temporary folder. Nothing has been saved.',
     saveLockedMsg: 'Could not save the file.\n\nIt may be open in another program.',
+    saveNoSpaceMsg: 'Could not save the file.\n\nThere is not enough free space on the disk.',
+    saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
+    printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
     documents: 'Documents', all: 'All', plainText: 'Plain text', user: 'User', language: 'Language',
     recoveredDocuments: 'Recovered documents', recover: 'Recover', discard: 'Discard', discardAll: 'Discard all',
     recentFiles: 'Recent files', rememberRecent: 'Remember recent files', clearRecent: 'Clear',
@@ -783,6 +787,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'No recent files yet', openFailed: 'Could not open file',
     openFailedMsg: 'The file could not be opened. It may have been moved, renamed or deleted.',
     openErrorMsg: 'The file could not be opened. It is not a valid document or it is damaged.',
+    openEmptyMsg: 'The file could not be opened. It is empty.',
+    openTextMsg: 'The file could not be opened. Its text cannot be read safely: it is not valid in its encoding, or it has NUL characters, as binary data and some UTF-16 files do. Saving it as UTF-8 in a text editor makes it readable.',
+    openTextOutsideBmpMsg: 'The file could not be opened. It has characters, such as emoji, that this version cannot read from a text file on this system without losing them.',
+    openConverterMsg: 'The file could not be opened. The converter stopped before it finished. The file may be fine: try again.',
+    insertFailedMsg: 'The file could not be compared or merged with this document: it could not be converted.',
     openingFile: 'Opening {name}…', preparingFonts: 'Preparing fonts…', creatingDocument: 'Creating document…',
     removeNoteSeparator: 'Note lines',
     noteSeparator: 'Note lines',
@@ -829,8 +838,10 @@ var _UI_STRINGS = {
     saveError: 'Error al guardar', saveErrorMsg: 'No se pudo guardar el archivo.\n\nFormato de destino no compatible con este tipo de documento.',
     saveDeniedMsg: 'No se pudo guardar el archivo.\n\nNo tiene permiso para escribir en esa ubicación, o el archivo es de solo lectura.',
     saveElsewhereMsg: 'No se pudo guardar el archivo.\n\nEl archivo está abierto en otra ventana. No se ha guardado nada.',
+    saveMissingImageMsg: 'No se pudo guardar el archivo.\n\nFalta una imagen del documento en la carpeta temporal de la aplicación. No se ha guardado nada.',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
+    printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
     documents: 'Documentos', all: 'Todos', plainText: 'Texto plano', user: 'Usuario', language: 'Idioma',
     recoveredDocuments: 'Documentos recuperados', recover: 'Recuperar', discard: 'Descartar', discardAll: 'Descartar todo',
     recentFiles: 'Archivos recientes', rememberRecent: 'Recordar archivos recientes', clearRecent: 'Limpiar',
@@ -878,8 +889,10 @@ var _UI_STRINGS = {
     saveError: 'Erreur de sauvegarde', saveErrorMsg: 'Impossible d\'enregistrer le fichier.\n\nFormat de destination incompatible avec ce type de document.',
     saveDeniedMsg: 'Impossible d\'enregistrer le fichier.\n\nVous n\'avez pas l\'autorisation d\'écrire à cet emplacement, ou le fichier est en lecture seule.',
     saveElsewhereMsg: 'Impossible d\'enregistrer le fichier.\n\nLe fichier est ouvert dans une autre fenêtre. Rien n\'a été enregistré.',
+    saveMissingImageMsg: 'Impossible d\'enregistrer le fichier.\n\nUne image du document manque dans le dossier temporaire de l\'application. Rien n\'a été enregistré.',
     pdfFontsErrorMsg: 'Impossible de créer le PDF, car l\'application n\'a pas pu préparer ses polices. Réessayez dans un instant. Si le problème persiste, redémarrez Euro-Office Lite.',
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
+    printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
     documents: 'Documents', all: 'Tous', plainText: 'Texte brut', user: 'Utilisateur', language: 'Langue',
     recoveredDocuments: 'Documents récupérés', recover: 'Récupérer', discard: 'Abandonner', discardAll: 'Tout abandonner',
     recentFiles: 'Fichiers récents', rememberRecent: 'Mémoriser les fichiers récents', clearRecent: 'Effacer',
@@ -922,8 +935,10 @@ var _UI_STRINGS = {
     saveError: 'Speicherfehler', saveErrorMsg: 'Die Datei konnte nicht gespeichert werden.\n\nZielformat nicht kompatibel mit diesem Dokumenttyp.',
     saveDeniedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie haben keine Schreibberechtigung für diesen Ort, oder die Datei ist schreibgeschützt.',
     saveElsewhereMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDie Datei ist in einem anderen Fenster geöffnet. Es wurde nichts gespeichert.',
+    saveMissingImageMsg: 'Die Datei konnte nicht gespeichert werden.\n\nEin Bild des Dokuments fehlt im temporären Ordner der Anwendung. Es wurde nichts gespeichert.',
     pdfFontsErrorMsg: 'Das PDF konnte nicht erstellt werden, weil die App ihre Schriftarten nicht vorbereiten konnte. Versuchen Sie es gleich noch einmal. Wenn der Fehler weiterhin auftritt, starten Sie Euro-Office Lite neu.',
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
+    printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
     documents: 'Dokumente', all: 'Alle', plainText: 'Nur Text', user: 'Benutzer', language: 'Sprache',
     recoveredDocuments: 'Wiederhergestellte Dokumente', recover: 'Wiederherstellen', discard: 'Verwerfen', discardAll: 'Alle verwerfen',
     recentFiles: 'Zuletzt verwendete Dateien', rememberRecent: 'Zuletzt verwendete Dateien merken', clearRecent: 'Leeren',
@@ -966,8 +981,10 @@ var _UI_STRINGS = {
     saveError: 'Errore di salvataggio', saveErrorMsg: 'Impossibile salvare il file.\n\nFormato di destinazione non compatibile con questo tipo di documento.',
     saveDeniedMsg: 'Impossibile salvare il file.\n\nNon si dispone dell\'autorizzazione a scrivere in questa posizione, oppure il file è di sola lettura.',
     saveElsewhereMsg: 'Impossibile salvare il file.\n\nIl file è aperto in un\'altra finestra. Non è stato salvato nulla.',
+    saveMissingImageMsg: 'Impossibile salvare il file.\n\nManca un\'immagine del documento nella cartella temporanea dell\'applicazione. Non è stato salvato nulla.',
     pdfFontsErrorMsg: 'Impossibile creare il PDF perché l\'app non è riuscita a preparare i suoi caratteri. Riprova tra un momento. Se il problema persiste, riavvia Euro-Office Lite.',
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
+    printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
     documents: 'Documenti', all: 'Tutti', plainText: 'Testo normale', user: 'Utente', language: 'Lingua',
     recoveredDocuments: 'Documenti recuperati', recover: 'Recupera', discard: 'Scarta', discardAll: 'Scarta tutto',
     recentFiles: 'File recenti', rememberRecent: 'Ricorda i file recenti', clearRecent: 'Cancella',
@@ -1010,8 +1027,10 @@ var _UI_STRINGS = {
     saveError: 'Erro ao salvar', saveErrorMsg: 'Não foi possível salvar o arquivo.\n\nFormato de destino não compatível com este tipo de documento.',
     saveDeniedMsg: 'Não foi possível salvar o arquivo.\n\nVocê não tem permissão para gravar nesse local, ou o arquivo é somente leitura.',
     saveElsewhereMsg: 'Não foi possível salvar o arquivo.\n\nO arquivo está aberto em outra janela. Nada foi salvo.',
+    saveMissingImageMsg: 'Não foi possível salvar o arquivo.\n\nFalta uma imagem do documento na pasta temporária do aplicativo. Nada foi salvo.',
     pdfFontsErrorMsg: 'Não foi possível criar o PDF porque o aplicativo não conseguiu preparar suas fontes. Tente novamente em instantes. Se o problema continuar, reinicie o Euro-Office Lite.',
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
+    printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
     documents: 'Documentos', all: 'Todos', plainText: 'Texto simples', user: 'Usuário', language: 'Idioma',
     recoveredDocuments: 'Documentos recuperados', recover: 'Recuperar', discard: 'Descartar', discardAll: 'Descartar tudo',
     recentFiles: 'Arquivos recentes', rememberRecent: 'Lembrar arquivos recentes', clearRecent: 'Limpar',
@@ -1054,8 +1073,10 @@ var _UI_STRINGS = {
     saveError: 'Ошибка сохранения', saveErrorMsg: 'Не удалось сохранить файл.\n\nФормат назначения несовместим с этим типом документа.',
     saveDeniedMsg: 'Не удалось сохранить файл.\n\nНет прав на запись в это место, или файл доступен только для чтения.',
     saveElsewhereMsg: 'Не удалось сохранить файл.\n\nФайл открыт в другом окне. Ничего не сохранено.',
+    saveMissingImageMsg: 'Не удалось сохранить файл.\n\nВо временной папке приложения отсутствует изображение документа. Ничего не сохранено.',
     pdfFontsErrorMsg: 'Не удалось создать PDF, так как приложению не удалось подготовить шрифты. Повторите попытку через несколько секунд. Если ошибка повторится, перезапустите Euro-Office Lite.',
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
+    printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
     documents: 'Документы', all: 'Все', plainText: 'Обычный текст', user: 'Пользователь', language: 'Язык',
     recoveredDocuments: 'Восстановленные документы', recover: 'Восстановить', discard: 'Отклонить', discardAll: 'Отклонить всё',
     recentFiles: 'Недавние файлы', rememberRecent: 'Запоминать недавние файлы', clearRecent: 'Очистить',
@@ -1098,8 +1119,10 @@ var _UI_STRINGS = {
     saveError: 'Помилка збереження', saveErrorMsg: 'Не вдалося зберегти файл.\n\nФормат призначення несумісний із цим типом документа.',
     saveDeniedMsg: 'Не вдалося зберегти файл.\n\nНемає дозволу на запис у це місце, або файл доступний лише для читання.',
     saveElsewhereMsg: 'Не вдалося зберегти файл.\n\nФайл відкрито в іншому вікні. Нічого не збережено.',
+    saveMissingImageMsg: 'Не вдалося зберегти файл.\n\nУ тимчасовій папці застосунку бракує зображення документа. Нічого не збережено.',
     pdfFontsErrorMsg: 'Не вдалося створити PDF, оскільки застосунку не вдалося підготувати шрифти. Спробуйте ще раз за мить. Якщо помилка повториться, перезапустіть Euro-Office Lite.',
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
+    printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
     documents: 'Документи', all: 'Усі', plainText: 'Звичайний текст', user: 'Користувач', language: 'Мова',
     recoveredDocuments: 'Відновлені документи', recover: 'Відновити', discard: 'Відхилити', discardAll: 'Відхилити все',
     recentFiles: 'Нещодавні файли', rememberRecent: 'Запам\'ятовувати нещодавні файли', clearRecent: 'Очистити',
@@ -1142,8 +1165,10 @@ var _UI_STRINGS = {
     saveError: '保存错误', saveErrorMsg: '无法保存文件。\n\n目标格式与此文档类型不兼容。',
     saveDeniedMsg: '无法保存文件。\n\n您没有写入该位置的权限，或该文件为只读。',
     saveElsewhereMsg: '无法保存文件。\n\n该文件已在另一个窗口中打开。未保存任何内容。',
+    saveMissingImageMsg: '无法保存文件。\n\n应用程序的临时文件夹中缺少文档的一张图片。未保存任何内容。',
     pdfFontsErrorMsg: '无法创建 PDF，因为应用无法准备字体。请稍后重试。如果问题仍然存在，请重新启动 Euro-Office Lite。',
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
+    printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
     documents: '文档', all: '所有文件', plainText: '纯文本', user: '用户', language: '语言',
     recoveredDocuments: '已恢复的文档', recover: '恢复', discard: '丢弃', discardAll: '全部丢弃',
     recentFiles: '最近的文件', rememberRecent: '记住最近的文件', clearRecent: '清除',
@@ -1186,8 +1211,10 @@ var _UI_STRINGS = {
     saveError: '保存エラー', saveErrorMsg: 'ファイルを保存できませんでした。\n\n対象の形式はこのドキュメントタイプと互換性がありません。',
     saveDeniedMsg: 'ファイルを保存できませんでした。\n\nその場所への書き込み権限がないか、ファイルが読み取り専用です。',
     saveElsewhereMsg: 'ファイルを保存できませんでした。\n\nこのファイルは別のウィンドウで開かれています。何も保存されていません。',
+    saveMissingImageMsg: 'ファイルを保存できませんでした。\n\nアプリの一時フォルダーにドキュメントの画像がありません。何も保存されていません。',
     pdfFontsErrorMsg: 'アプリがフォントを準備できなかったため、PDF を作成できませんでした。しばらくしてからもう一度お試しください。問題が解決しない場合は、Euro-Office Lite を再起動してください。',
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
+    printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
     documents: 'ドキュメント', all: 'すべて', plainText: 'プレーンテキスト', user: 'ユーザー', language: '言語',
     recoveredDocuments: '復元されたドキュメント', recover: '復元', discard: '破棄', discardAll: 'すべて破棄',
     recentFiles: '最近使用したファイル', rememberRecent: '最近使用したファイルを記憶する', clearRecent: 'クリア',
@@ -1283,6 +1310,55 @@ function _eoWithSheetLocale(ref, args) {
   return args;
 }
 
+// c_oAscPrintType.EntireWorkbook in sdkjs: "All sheets" in the print panel
+// and in the PDF export of the spreadsheet editor.
+var EO_PRINT_ENTIRE_WORKBOOK = 1;
+
+// The arguments of a command that writes a PDF of the open spreadsheet, with
+// all its sheets when the editor asked for them. The backend prints the
+// active sheet when told nothing, so the active sheets and the selection of
+// the editor are sent as nothing: what they print does not change.
+function _eoWithAllSheets(args, printType, ignorePrintArea) {
+  if (window.AscDesktopEditor._currentDocType !== 'cell') return args;
+  if (printType !== EO_PRINT_ENTIRE_WORKBOOK) return args;
+  args.allSheets = true;
+  if (ignorePrintArea === true) args.ignorePrintArea = true;
+  return args;
+}
+
+// What the print panel picked. sdkjs leaves it in the editor window for the
+// native print of the desktop app to read (_printDesktop in cell/api.js). It
+// is taken out as it is read: Ctrl+P prints without the panel and must not
+// print what an earlier panel picked.
+function _eoTakePrintPanelChoice(ref) {
+  if (!ref.ew) return null;
+  var options = ref.ew.AscDesktopEditor_PrintOptions;
+  ref.ew.AscDesktopEditor_PrintOptions = undefined;
+  var picked = options && options.advancedOptions;
+  if (!picked || typeof picked.asc_getPrintType !== 'function') return null;
+  return picked;
+}
+
+function _eoWithSheetsOfPrintPanel(args, picked) {
+  if (!picked) return args;
+  var ignorePrintArea = typeof picked.asc_getIgnorePrintArea === 'function' && picked.asc_getIgnorePrintArea();
+  return _eoWithAllSheets(args, picked.asc_getPrintType(), ignorePrintArea);
+}
+
+// What the PDF export picked: sdkjs hands it to LocalFileSave as JSON
+// (DesktopOfflineAppDocumentStartSave in cell/Local/api.js).
+function _eoWithSheetsOfExport(args, jsonOptions) {
+  var options = null;
+  try {
+    options = JSON.parse(jsonOptions);
+  } catch(e) {
+    return args;
+  }
+  if (!options || !options.adjustOptions) return args;
+  var layout = options.spreadsheetLayout || {};
+  return _eoWithAllSheets(args, options.adjustOptions.printType, layout.ignorePrintArea);
+}
+
 // The PDF editor's changes to the open PDF, in base64. They describe the file
 // as it was opened; the backend applies them to it.
 function _eoPdfChanges(ref) {
@@ -1341,19 +1417,40 @@ function _eoShowSavedName(savedName) {
   } catch(te) {}
 }
 
+// Whether the backend's error starts with `cause`, the name it gives a failure
+// it could tell apart.
+function _eoErrorStartsWith(error, cause) {
+  var text = (error && error.message) || String(error);
+  return text.indexOf(cause) === 0;
+}
+
+// The message for the cause a failed conversion to the editor's format starts
+// with (converter.rs), or null when the backend names none.
+function _eoOpenErrorCause(error) {
+  if (_eoErrorStartsWith(error, 'text-not-readable')) return 'openTextMsg';
+  if (_eoErrorStartsWith(error, 'text-outside-bmp')) return 'openTextOutsideBmpMsg';
+  if (_eoErrorStartsWith(error, 'empty-file')) return 'openEmptyMsg';
+  if (_eoErrorStartsWith(error, 'x2t-stopped')) return 'openConverterMsg';
+  return null;
+}
+
+function _eoShowOpenFailure(messageKey) {
+  return window.__TAURI__.dialog.message(
+    _t(messageKey),
+    { title: _t('openFailed'), kind: 'error' }
+  );
+}
+
 // One dialog for every failed open. The Rust side already refuses a file the
 // converter cannot read, but the reason only reached js-debug.log: the user saw
 // the start screen come back and nothing else (Issue #38). The raw error stays
-// in the log, the user gets a translated, generic message.
+// in the log, the user gets a translated message: the cause when the backend
+// names one, a generic one otherwise.
 // `error` is what the open command rejected with. A file open in another
 // window is not damaged, so it gets its own message.
 function _eoShowOpenError(error) {
   if (_eoIsOpenElsewhere(error)) return _eoAfterOpenFailure(_eoShowOpenElsewhere());
-  var told = window.__TAURI__.dialog.message(
-    _t('openErrorMsg'),
-    { title: _t('openFailed'), kind: 'error' }
-  );
-  return _eoAfterOpenFailure(told);
+  return _eoAfterOpenFailure(_eoShowOpenFailure(_eoOpenErrorCause(error) || 'openErrorMsg'));
 }
 window._eoShowOpenError = _eoShowOpenError;
 
@@ -1368,6 +1465,12 @@ function _eoAfterOpenFailure(told) {
   });
 }
 window._eoAfterOpenFailure = _eoAfterOpenFailure;
+
+// A compare or a merge that failed leaves the document as it was, so this
+// dialog is the only sign of it.
+function _eoShowInsertError(error) {
+  return _eoShowOpenFailure(_eoOpenErrorCause(error) || 'insertFailedMsg');
+}
 
 // What the backend answers or rejects with when the file is open in another
 // window (new_window.rs): two windows saving one file overwrite each other.
@@ -1665,6 +1768,7 @@ function _eoInsertInto(file, handler, oOptions, label) {
     }
   }).catch(function(e) {
     window._eoLog('[EO] ' + label + ' error: ' + (e.message || e));
+    _eoShowInsertError(e).catch(function(){});
   });
 }
 
@@ -1725,7 +1829,7 @@ function _eoShowNewWindowError() {
 // way: otherwise in a new one.
 function _eoOpensHere() {
   if (window.AscDesktopEditor._currentDocType) return false;
-  return !_eoLeavingForMarkdown;
+  return !_eoLeavingPage;
 }
 
 // The editor's recent list names entries by path. The backend's own list
@@ -1755,16 +1859,17 @@ function _eoIsMarkdownPath(name) {
 }
 window._eoIsMarkdownPath = _eoIsMarkdownPath;
 
-// Set once this page is going to the Markdown page, which shows no opening
-// indicator: from then on nothing opens here (_eoOpensHere).
-var _eoLeavingForMarkdown = false;
+// Set once another page is about to replace this one: the Markdown page, or
+// this page loaded again to recover a document. No opening indicator shows
+// that, so from then on nothing opens here (_eoOpensHere).
+var _eoLeavingPage = false;
 
 // What the Markdown page is to open goes in its address, one key and value,
 // which the page reads and takes out at once (markdown.js, takePending). Not
 // in localStorage: on WebKitGTK, with another process of the app open, the
 // page did not see what the start screen had just written there.
 function _eoGoToMarkdownPage(key, value) {
-  _eoLeavingForMarkdown = true;
+  _eoLeavingPage = true;
   window.location.href = EO_MARKDOWN_PAGE + '?' + key + '=' + encodeURIComponent(value);
 }
 
@@ -1786,6 +1891,15 @@ function _eoRecoverMarkdown(id) {
   _eoGoToMarkdownPage('recover', id);
 }
 window._eoRecoverMarkdown = _eoRecoverMarkdown;
+
+// The start screen's Recover for any other document: the page loads again and
+// mounts the editor for it (editor-patches.js, checkPendingRecoverId).
+function _eoRecoverInEditor(id) {
+  _eoLeavingPage = true;
+  localStorage.setItem('eo-pending-recover-id', id);
+  window.location.reload();
+}
+window._eoRecoverInEditor = _eoRecoverInEditor;
 
 // A PDF is read as it is by open_pdf; everything else is converted by open_file.
 function _eoOpenCommandForPath(name) {
@@ -1832,6 +1946,14 @@ function _findEditorWindow(win) {
 function _eoBaseName(path) {
   if (!path) return null;
   return path.replace(/\\/g, '/').split('/').pop();
+}
+
+// The spreadsheets x2t converts with its ODF reader. sdkjs reads their
+// columns by the eoOdfSource mark of the editor
+// (patches/sdkjs/0008-ods-column-without-style-default-width.patch).
+function _eoIsOdfSheet(name) {
+  var ext = String(name || '').split('.').pop().toLowerCase();
+  return ['ods', 'ots', 'fods'].indexOf(ext) !== -1;
 }
 
 function _eoBytesToB64(data) {
@@ -1913,6 +2035,68 @@ function _recoveryMarkModified(name) {
   } catch(e) {}
 }
 
+// How many times the pending changes are sent after an editor error, and how
+// long apart: sdkjs refuses the call while a save or a long action is running.
+var _EO_PENDING_CHANGES_TRIES = 10;
+var _EO_PENDING_CHANGES_RETRY_MS = 500;
+
+// Whether the editor has changes it has not handed to LocalFileSaveChanges
+// yet: the question its own autosave asks before it sends them.
+function _eoHasPendingChanges() {
+  var editorWindow = window.AscDesktopEditor._editorWindow;
+  var history = editorWindow && editorWindow.AscCommon && editorWindow.AscCommon.History;
+  if (!history || typeof history.Have_Changes !== 'function') return false;
+  return history.Have_Changes(true) === true;
+}
+
+// Sends the pending changes with the call the autosave of sdkjs makes, and
+// again later while sdkjs refuses it. A PDF has no recovery session.
+function _eoSendPendingChanges(api, triesLeft) {
+  function sendAgain() {
+    _eoSendPendingChanges(api, triesLeft - 1);
+  }
+  if (window.AscDesktopEditor._currentDocType === 'pdf') return;
+  if (!_eoHasPendingChanges()) return;
+  try {
+    api.asc_Save(true);
+  } catch(e) {
+    window._eoLog('[RECOVER] sending the pending changes failed: ' + ((e && e.message) || e));
+  }
+  if (!_eoHasPendingChanges()) {
+    window._eoLog('[RECOVER] pending changes sent after the editor error');
+    return;
+  }
+  if (triesLeft <= 1) {
+    window._eoLog('[RECOVER] pending changes not sent after the editor error');
+    return;
+  }
+  setTimeout(sendAgain, _EO_PENDING_CHANGES_RETRY_MS);
+}
+
+function _eoIsEditingError(id) {
+  var editorWindow = window.AscDesktopEditor._editorWindow;
+  var errors = editorWindow && editorWindow.Asc && editorWindow.Asc['c_oAscError'];
+  return !!errors && !!errors['ID'] && id === errors['ID']['EditingError'];
+}
+
+// sdkjs answers an unhandled exception of the editor frame with EditingError
+// and view mode, and its autosave skips an editor in view mode. The changes
+// it had not sent by then are sent here, once the task of the error has ended.
+function _eoWatchEditingError(api) {
+  function sendPendingChanges() {
+    _eoSendPendingChanges(api, _EO_PENDING_CHANGES_TRIES);
+  }
+  function onEditorError(id) {
+    if (!_eoIsEditingError(id)) return;
+    window._eoLog('[RECOVER] editor error: sending the pending changes');
+    setTimeout(sendPendingChanges, 0);
+  }
+  if (!api || api.__eoEditingErrorWatched) return;
+  if (typeof api.asc_registerCallback !== 'function') return;
+  api.__eoEditingErrorWatched = true;
+  api.asc_registerCallback('asc_onError', onEditorError);
+}
+
 // Whether the document has changes no save has written yet. sdkjs calls
 // onDocumentModifiedChanged(false) when a save begins, before LocalFileSave,
 // so _isModified is already false when the save reads it. This flag ignores
@@ -1990,6 +2174,79 @@ async function _eoFailSave(ref, err, wasModified) {
     { title: _t('saveError'), kind: 'error' }
   );
   _eoEndSaveKeepingModified(ref, wasModified);
+}
+
+// A print and a save hand the document to the backend in the same file of
+// the instance folder (Editor.bin; for a PDF, the pdf_save folder), and x2t
+// reads it for both. They take turns: a save asked for while a print runs is
+// made when the print ends.
+var _eoPrintRunning = null;
+var _eoSavesWaitingForPrint = 0;
+// Whether the print that runs has already refused another one with a notice.
+var _eoPrintBusyTold = false;
+
+function _eoBeginPrint() {
+  var print = {};
+  print.ended = new Promise(function(resolve) { print.end = resolve; });
+  _eoPrintRunning = print;
+  _eoPrintBusyTold = false;
+  window.AscDesktopEditor._isPrinting = true;
+  return print;
+}
+
+function _eoEndPrint(print) {
+  _eoPrintRunning = null;
+  window.AscDesktopEditor._isPrinting = false;
+  print.end();
+}
+
+async function _eoWaitForPrint() {
+  if (!_eoPrintRunning) return;
+  window._eoLog('[SAVE] waiting for the print to end');
+  _eoSavesWaitingForPrint += 1;
+  try {
+    await _eoPrintRunning.ended;
+  } finally {
+    _eoSavesWaitingForPrint -= 1;
+  }
+}
+
+// Tells sdkjs how a print ended, the way a save is ended, and puts back the
+// modified mark a print that went well would otherwise take away. Not while a
+// save waits for this print: sdkjs has that save open, and how it ends says
+// whether the document is saved.
+function _eoReportPrintEnd(ref, code, wasModified) {
+  if (_eoSavesWaitingForPrint > 0) return;
+  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
+    ref.ew.DesktopOfflineAppDocumentEndSave(code);
+  }
+  if (code === 0) _eoRestoreModified(wasModified);
+}
+
+// A second print would write over the PDF the first one is still printing,
+// so it is refused. The notice comes once per print: a held Ctrl+P asks again
+// many times a second.
+async function _eoRefusePrint() {
+  if (_eoPrintBusyTold) return;
+  _eoPrintBusyTold = true;
+  window._eoLog('[EO] Print: refused, another print is running');
+  try {
+    await window.__TAURI__.dialog.message(_t('printBusyMsg'), { title: _t('printBusy'), kind: 'info' });
+  } catch(dialogErr) {
+    window._eoLog('[EO] Print: notice dialog failed: ' + dialogErr);
+  }
+}
+
+// Without this a failed print looks like nothing happened.
+async function _eoTellPrintFailed(error) {
+  try {
+    await window.__TAURI__.dialog.message(
+      _eoIsFontCacheError(error) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg'),
+      { title: _t('printError'), kind: 'error' }
+    );
+  } catch(dialogErr) {
+    window._eoLog('[EO] Print: error dialog failed: ' + dialogErr);
+  }
 }
 
 // `next`, when given, is the page to load instead of this one.
@@ -2576,6 +2833,9 @@ function _eoSaveErrorText(error) {
   if (_eoIsOpenElsewhere(error)) return _t('saveElsewhereMsg');
   if (_eoIsSaveDeniedError(error)) return _t('saveDeniedMsg');
   if (_eoIsSaveLockedError(error)) return _t('saveLockedMsg');
+  if (_eoErrorStartsWith(error, 'save-no-space')) return _t('saveNoSpaceMsg');
+  if (_eoErrorStartsWith(error, 'save-missing-image')) return _t('saveMissingImageMsg');
+  if (_eoErrorStartsWith(error, 'x2t-stopped')) return _t('saveConverterMsg');
   return _t('saveErrorMsg');
 }
 
@@ -2859,6 +3119,8 @@ function _loadEditorBin(b64data, fileName, options) {
     if (opts.recovery) {
       _recoveryEnqueue(ref, opts.recovery);
     }
+
+    ref.editor.eoOdfSource = _eoIsOdfSheet(opts.name || _eoBaseName(fileName));
 
     // A PDF arrives as the file itself, not as an Editor.bin.
     var isPdf = window.AscDesktopEditor._currentDocType === 'pdf';
@@ -3607,6 +3869,7 @@ window.AscDesktopEditor = {
     }
 
     _eoWatchOpenPhases(api);
+    _eoWatchEditingError(api);
     SpellCheckBridge.attach(api);
   },
 
@@ -3711,9 +3974,9 @@ window.AscDesktopEditor = {
   },
 
   LocalFileSave: async function(param, password, docinfo, fileType, jsonOptions) {
-    if (window.AscDesktopEditor._isPrinting) return;
     var begun = _eoBeginSave();
     try {
+      await _eoWaitForPrint();
       await window.AscDesktopEditor._saveDocument(param, password, docinfo, fileType, jsonOptions);
     } finally {
       _eoEndSave(begun);
@@ -3756,7 +4019,15 @@ window.AscDesktopEditor = {
         b64 = btoa(binary);
       }
 
-      await invoke('write_editor_bin', { data: b64 });
+      // The backend could not take the document, for example with the disk
+      // of its temp folder full: nothing was saved, and the dialog says so.
+      try {
+        await invoke('write_editor_bin', { data: b64 });
+      } catch(writeErr) {
+        window._eoLog('[EO] Save failed: Editor.bin not written: ' + writeErr);
+        await _eoFailSave(ref, writeErr, wasModified);
+        return;
+      }
 
       var current = await invoke('current_document');
       var currentName = current ? current.name : null;
@@ -3793,7 +4064,10 @@ window.AscDesktopEditor = {
           var pathExt = target.name.split('.').pop().toLowerCase();
           try {
             var saveArgs = { token: target.token };
-            if (pathExt === 'pdf') saveArgs = _eoWithSheetLocale(ref, saveArgs);
+            if (pathExt === 'pdf') {
+              saveArgs = _eoWithSheetLocale(ref, saveArgs);
+              saveArgs = _eoWithSheetsOfExport(saveArgs, jsonOptions);
+            }
             var answer = await invoke('save_file_as', saveArgs);
             keepsDocument = pathExt === 'pdf' || answer === _EO_SAVED_COPY;
             if (!keepsDocument) {
@@ -4112,50 +4386,52 @@ window.AscDesktopEditor = {
 
     var ref = _getEditor();
     if (!ref.editor) return;
+    var picked = _eoTakePrintPanelChoice(ref);
+    if (_eoPrintRunning) {
+      await _eoRefusePrint();
+      return;
+    }
 
     // Counted with the saves while it runs. sdkjs reports nothing as saved
     // for a print: asc_Print calls this without going through asc_Save.
     var begun = _eoBeginSave();
+    var print = _eoBeginPrint();
+    var wasModified = _eoUnsavedChanges;
+    var failure = null;
     try {
-      window.AscDesktopEditor._isPrinting = true;
-      var wasModified = _eoUnsavedChanges;
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.
         await invoke('print_document', { pdfChanges: _eoPdfChanges(ref) });
       } else {
         await _eoWriteEditorBin(ref);
-        await invoke('print_document', _eoWithSheetLocale(ref, {}));
+        var printArgs = _eoWithSheetsOfPrintPanel(_eoWithSheetLocale(ref, {}), picked);
+        await invoke('print_document', printArgs);
       }
 
       if (printerName) {
         await invoke('print_to_printer', { printer: printerName });
       } else {
-        await invoke('open_pdf_viewer');
+        // The print dialog of the desktop where the backend has one (Linux);
+        // the PDF viewer everywhere else.
+        var shown = await invoke('print_with_system_dialog');
+        if (shown !== 'printed' && shown !== 'cancelled') {
+          await invoke('open_pdf_viewer');
+        }
       }
 
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(0);
-      }
-      _eoRestoreModified(wasModified);
+      _eoReportPrintEnd(ref, 0, wasModified);
     } catch(e) {
       window._eoLog('[EO] Print: ERROR: ' + (e.message || e));
-      // Without this a failed print looks like nothing happened.
-      try {
-        await window.__TAURI__.dialog.message(
-          _eoIsFontCacheError(e) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg'),
-          { title: _t('printError'), kind: 'error' }
-        );
-      } catch(dialogErr) {
-        window._eoLog('[EO] Print: error dialog failed: ' + dialogErr);
-      }
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(1);
-      }
+      failure = e;
+      _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
-      window.AscDesktopEditor._isPrinting = false;
+      _eoEndPrint(print);
       _eoEndSave(begun);
     }
+    // After the print has ended: a save that waited for it does not also
+    // wait for this dialog to be closed.
+    if (failure) await _eoTellPrintFailed(failure);
   },
   IsSupportNativePrint: () => true,
 
@@ -4251,10 +4527,7 @@ window.AscDesktopEditor = {
         fontId = fontId.substring(3);
       }
       var xhr = new XMLHttpRequest();
-      var isAbs = fontId && fontId.length > 2 &&
-        ((fontId[0] === '/' && fontId[1] !== '/') || (fontId[1] === ':'));
-      var url = isAbs ? ASC_PROTO_BASE + 'abs/' + fontId : '/fonts/' + fontId;
-      xhr.open('GET', url, false);
+      xhr.open('GET', window._eoFontUrl(fontId), false);
       xhr.responseType = 'arraybuffer';
       xhr.send(null);
       if (xhr.status === 200) {
@@ -4503,10 +4776,10 @@ async function _eoDrainPendingOpens() {
   }
 }
 
-// False when nothing was waiting or the page is going to the Markdown page,
-// which takes what is still waiting when it loads.
+// False when nothing was waiting or another page is about to replace this
+// one: that page takes what is still waiting when it loads.
 async function _eoOpenNextPending() {
-  if (_eoLeavingForMarkdown) return false;
+  if (_eoLeavingPage) return false;
   var file = await invoke('take_pending_open_file');
   if (!file) return false;
   await window.AscDesktopEditor.LocalFileOpen(file);

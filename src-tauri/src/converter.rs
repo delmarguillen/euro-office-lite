@@ -14,9 +14,10 @@ pub async fn convert_file(
     format_to: i32,
     temp_dir: &str,
     text_options: Option<crate::text_import::TextOptions>,
-    // The locale chosen in the spreadsheet editor: only the PDF export reads
-    // it.
+    // The locale and the sheets chosen in the spreadsheet editor: only the
+    // PDF export reads them.
     pdf_lcid: Option<u32>,
+    pdf_sheets: x2t_task::SheetsInPdf,
 ) -> Result<String, String> {
     let resource_dir = app.path().resource_dir().map_err(|e| e.to_string())?;
     let binaries_dir = resource_dir.join("binaries");
@@ -35,6 +36,7 @@ pub async fn convert_file(
                 fontdata,
                 &log_pdf,
                 pdf_lcid,
+                pdf_sheets,
             )
         })
         .await;
@@ -78,20 +80,34 @@ pub async fn convert_file(
     let _ = std::fs::remove_file(&params_path);
 
     let result = run.map_err(|error| {
-        let message = error.to_string();
+        let message = x2t_stopped_error(&error.to_string());
         crate::temp_layout::append_log(&format!("[X2T] {}", message));
         message
     })?;
 
     if result.status.success() {
-        Ok("ok".to_string())
-    } else {
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        let code = result.status.code().unwrap_or(-1);
-        Err(format!(
-            "x2t conversion failed (exit code {}): {}",
-            code, stderr
-        ))
+        return Ok("ok".to_string());
+    }
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    Err(conversion_error(result.status.code(), &stderr))
+}
+
+// Start of the error of an x2t run that ended without x2t's own verdict on the
+// document: it did not start, ran out of time or was killed. The bridge has a
+// message for it (_eoIsConverterStopped).
+pub const X2T_STOPPED_ERROR: &str = "x2t-stopped";
+
+fn x2t_stopped_error(detail: &str) -> String {
+    format!("{}: {}", X2T_STOPPED_ERROR, detail)
+}
+
+// x2t ends with a small code of its own (80 to 96). A killed x2t has no code
+// on Linux and macOS; one that crashed on Windows has a negative one.
+fn conversion_error(code: Option<i32>, stderr: &str) -> String {
+    match code {
+        None => x2t_stopped_error("x2t was killed by a signal"),
+        Some(code) if code < 0 => x2t_stopped_error(&format!("x2t crashed with code {:#X}", code)),
+        Some(code) => format!("x2t conversion failed (exit code {}): {}", code, stderr),
     }
 }
 
@@ -300,7 +316,8 @@ impl<'a> Spill<'a> {
 // The file system a folder is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Volume {
-    // st_dev: the same for two folders on one file system.
+    // The same for two folders on one file system: st_dev, or on Windows the
+    // volume's serial number.
     pub device: u64,
     // Bytes free for this user.
     pub free: u64,
@@ -315,6 +332,10 @@ pub fn prepare_editor_input_in(
     // Nothing is copied under an extension the app does not convert.
     if !x2t_task::is_converted_extension(source) {
         return Err(not_valid_error(source));
+    }
+    // x2t refuses an empty file with exit 88, which does not say why.
+    if x2t_task::is_empty_file(source) {
+        return Err(EMPTY_FILE_ERROR.to_string());
     }
     let copy_dir = copy_dir_for(source, places, text_kind.is_some())?;
     let mut input = read_copy(source, &copy_dir, text_kind, text_options)?;
@@ -334,7 +355,7 @@ pub fn prepare_editor_input_in(
     Ok(input)
 }
 
-// A TXT or CSV copy is UTF-32: up to four bytes for each byte of the file.
+// A TXT or CSV copy is at most UTF-32: up to four bytes for each byte of the file.
 const TEXT_COPY_FACTOR: u64 = 4;
 
 fn copy_dir_for(
@@ -445,9 +466,98 @@ fn statvfs_free(dir: &std::path::Path) -> Option<u64> {
     Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
-#[cfg(not(unix))]
+// The volume of `dir`, or of the nearest folder above it that exists, with the
+// space Windows reports free for this user (disk quotas included). The device
+// is the volume's serial number.
+#[cfg(windows)]
+pub fn volume_of(dir: &std::path::Path) -> Option<Volume> {
+    let existing = dir.ancestors().find(|folder| folder.exists())?;
+    let root = windows_volume::root_of(existing)?;
+    let device = windows_volume::serial_number(&root)?;
+    let free = windows_volume::free_for_caller(&root)?;
+    Some(Volume { device: u64::from(device), free })
+}
+
+#[cfg(not(any(unix, windows)))]
 pub fn volume_of(_dir: &std::path::Path) -> Option<Volume> {
     None
+}
+
+// kernel32 calls behind volume_of. Each gives None when Windows refuses.
+#[cfg(windows)]
+mod windows_volume {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MAX_PATH: usize = 260;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetVolumePathNameW(file_name: *const u16, volume_path_name: *mut u16, buffer_length: u32) -> i32;
+        fn GetVolumeInformationW(
+            root_path_name: *const u16,
+            volume_name_buffer: *mut u16,
+            volume_name_size: u32,
+            volume_serial_number: *mut u32,
+            maximum_component_length: *mut u32,
+            file_system_flags: *mut u32,
+            file_system_name_buffer: *mut u16,
+            file_system_name_size: u32,
+        ) -> i32;
+        fn GetDiskFreeSpaceExW(
+            directory_name: *const u16,
+            free_bytes_available_to_caller: *mut u64,
+            total_number_of_bytes: *mut u64,
+            total_number_of_free_bytes: *mut u64,
+        ) -> i32;
+    }
+
+    // `path` as a NUL-terminated UTF-16 string; None when it holds a NUL,
+    // which would cut it short.
+    fn wide(path: &std::ffi::OsStr) -> Option<Vec<u16>> {
+        let mut units: Vec<u16> = path.encode_wide().collect();
+        if units.contains(&0) {
+            return None;
+        }
+        units.push(0);
+        Some(units)
+    }
+
+    // The root of the volume `path` is on, with its trailing backslash: "C:\",
+    // a mount folder, "\\server\share\" or "\\?\C:\".
+    pub fn root_of(path: &std::path::Path) -> Option<Vec<u16>> {
+        let path = wide(path.as_os_str())?;
+        // A relative path is made absolute, so it may grow by a current folder.
+        let mut root = vec![0u16; path.len() + MAX_PATH];
+        let length = u32::try_from(root.len()).ok()?;
+        if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), length) } == 0 {
+            return None;
+        }
+        let end = root.iter().position(|unit| *unit == 0)?;
+        root.truncate(end + 1);
+        Some(root)
+    }
+
+    pub fn serial_number(root: &[u16]) -> Option<u32> {
+        use std::ptr::null_mut;
+        let mut serial = 0u32;
+        let read = unsafe {
+            GetVolumeInformationW(root.as_ptr(), null_mut(), 0, &mut serial, null_mut(), null_mut(), null_mut(), 0)
+        };
+        if read == 0 {
+            return None;
+        }
+        Some(serial)
+    }
+
+    // lpFreeBytesAvailableToCaller: what this user may still write there.
+    pub fn free_for_caller(root: &[u16]) -> Option<u64> {
+        use std::ptr::null_mut;
+        let mut free = 0u64;
+        if unsafe { GetDiskFreeSpaceExW(root.as_ptr(), &mut free, null_mut(), null_mut()) } == 0 {
+            return None;
+        }
+        Some(free)
+    }
 }
 
 fn read_copy(
@@ -457,7 +567,7 @@ fn read_copy(
     text_options: Option<crate::text_import::TextOptions>,
 ) -> Result<EditorInput, String> {
     let text_copy = crate::text_import::prepare_read_copy(source, work_dir, text_kind, text_options)
-        .map_err(|e| read_copy_error(source, e))?;
+        .map_err(read_copy_error)?;
     if let Some(copy) = text_copy {
         return Ok(EditorInput { copies: vec![copy.path], options: Some(copy.options) });
     }
@@ -466,12 +576,59 @@ fn read_copy(
     Ok(EditorInput { copies: vec![copy], options: None })
 }
 
-// A TXT x2t would read without its text gets the error of a file that is not valid.
-fn read_copy_error(source: &std::path::Path, error: std::io::Error) -> String {
+// The error of a file of 0 bytes that no blank template stands in for. The
+// bridge has a message for it (_eoOpenErrorText).
+pub const EMPTY_FILE_ERROR: &str = "empty-file";
+
+// Start of the error of a TXT or CSV that is not opened because x2t would not
+// read the text it holds: text that is not valid in its encoding, a NUL, a
+// text x2t would read as another format from any copy, or one it did read as
+// another kind of document.
+// The bridge has a message for it (_eoOpenErrorText).
+pub const TEXT_NOT_READABLE_ERROR: &str = "text-not-readable";
+
+// The same for a TXT with characters outside the BMP, where x2t loses them.
+pub const TEXT_OUTSIDE_BMP_ERROR: &str = "text-outside-bmp";
+
+// text_import refuses a text with InvalidData; anything else is a failed read
+// or write of the copy.
+fn read_copy_error(error: std::io::Error) -> String {
     if crate::text_import::is_txt_outside_the_bmp(&error) {
-        return not_valid_error(source);
+        return format!("{}: {}", TEXT_OUTSIDE_BMP_ERROR, error);
+    }
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        return format!("{}: {}", TEXT_NOT_READABLE_ERROR, error);
     }
     format!("read copy: {}", error)
+}
+
+// The first bytes of the Editor.bin x2t writes for the document editor and for
+// the spreadsheet editor.
+const DOCUMENT_EDITOR_BIN: &[u8] = b"DOCY";
+const SPREADSHEET_EDITOR_BIN: &[u8] = b"XLSY";
+
+// x2t picks what a file is from its bytes and can exit with 0 after reading a
+// TXT as a sheet or a CSV as a document. Such an Editor.bin does not hold the
+// text, and saving it would replace the file.
+pub fn check_text_editor_bin(
+    kind: crate::text_import::TextKind,
+    editor_bin: &std::path::Path,
+) -> Result<(), String> {
+    use crate::text_import::TextKind;
+    use std::io::Read;
+    let (expected, read_as) = match kind {
+        TextKind::Txt => (DOCUMENT_EDITOR_BIN, "x2t did not read the TXT as a text document"),
+        TextKind::Csv => (SPREADSHEET_EDITOR_BIN, "x2t did not read the CSV as a spreadsheet"),
+    };
+    let file = std::fs::File::open(editor_bin).map_err(|e| e.to_string())?;
+    let mut start = Vec::new();
+    file.take(expected.len() as u64)
+        .read_to_end(&mut start)
+        .map_err(|e| e.to_string())?;
+    if start == expected {
+        return Ok(());
+    }
+    Err(format!("{}: {}", TEXT_NOT_READABLE_ERROR, read_as))
 }
 
 // The copy x2t reads an ODF package from when one of its picture references has
@@ -490,8 +647,8 @@ fn package_images_copy(
 }
 
 // What open_file and convert_for_insert reject an OOXML document with a
-// password with, before x2t. The bridge shows the same dialog for every failed
-// open (_eoShowOpenError) and only logs a failed insert.
+// password with, before x2t. The bridge shows the generic message of a failed
+// open (_eoShowOpenError) or insert (_eoShowInsertError) for it.
 const PASSWORD_ERROR: &str = "This file has a password";
 
 fn not_valid_error(path: &std::path::Path) -> String {
@@ -524,6 +681,7 @@ fn check_container_content(
     if opens_if_it_starts_like_a_zip(path, &content.head)
         && crate::package_relationships::relationships_are_allowed(path, content)
         && crate::package_family::matches_extension(path, content)
+        && crate::content_parts::are_whole(path, content)
     {
         return Ok(PackageFilters::Applied);
     }
@@ -722,15 +880,27 @@ mod tests {
         format!("<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{overrides}</Types>").into_bytes()
     }
 
+    const ROOT_RELS: &[u8] = b"<Relationships><Relationship Id=\"rId1\" Target=\"main.xml\" \
+        Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\"/></Relationships>";
+    // The main part of an OOXML package, with the relationship that names it.
+    const MAIN_PART: [(&str, &[u8]); 2] = [("_rels/.rels", ROOT_RELS), ("main.xml", b"<main/>")];
+    // The part an ODF package keeps its content in.
+    const ODF_CONTENT: (&str, &[u8]) = ("content.xml", b"<content/>");
+
     // An OOXML package as x2t tells one: [Content_Types].xml with the content
-    // type of the main part.
+    // type of the main part, and a main part.
     fn ooxml_package(main_type: &str) -> Vec<u8> {
-        zip_with(CONTENT_TYPES, &content_types(&[main_type]))
+        ooxml_package_of(&[main_type])
     }
 
-    // An ODF package as x2t tells one: the mimetype part.
+    fn ooxml_package_of(main_types: &[&str]) -> Vec<u8> {
+        let types = content_types(main_types);
+        zip_of(&[(CONTENT_TYPES, &types), MAIN_PART[0], MAIN_PART[1]])
+    }
+
+    // An ODF package as x2t tells one: the mimetype part, and its content.
     fn odf_package(mimetype: &str) -> Vec<u8> {
-        zip_with("mimetype", mimetype.as_bytes())
+        zip_of(&[("mimetype", mimetype.as_bytes()), ODF_CONTENT])
     }
 
     // The harness case docx-xlsx-content.
@@ -744,6 +914,33 @@ mod tests {
         assert_eq!(refused.err(), Some("This file is not a valid .docx".to_string()));
         assert_eq!(files_in(&work_dir), 0);
         assert_eq!(content_check("sheet-inside.xlsx", &workbook), Ok(()));
+    }
+
+    // The harness cases docx-document-cut, docx-document-text and
+    // docx-document-missing.
+    #[test]
+    fn a_document_whose_main_part_x2t_cannot_read_whole_is_refused_before_x2t_and_leaves_no_copy() {
+        let types = content_types(&[DOCX_MAIN]);
+        let damaged: [(&str, Vec<(&str, &[u8])>); 3] = [
+            ("cut", vec![(CONTENT_TYPES, &types), MAIN_PART[0], ("main.xml", b"<main><p>Paragraph 0</p><p>Parag")]),
+            ("plain text", vec![(CONTENT_TYPES, &types), MAIN_PART[0], ("main.xml", b"Paragraph 0\n")]),
+            ("missing", vec![(CONTENT_TYPES, &types), MAIN_PART[0]]),
+        ];
+        for (what, parts) in damaged {
+            let (original, work_dir) = original_and_work_dir("damaged.docx", &zip_of(&parts));
+
+            let refused = prepare_editor_input(&original, &work_dir, None, None);
+
+            assert_eq!(refused.err(), Some("This file is not a valid .docx".to_string()), "{what}");
+            assert_eq!(files_in(&work_dir), 0, "{what}");
+        }
+    }
+
+    // The harness case docx-empty.
+    #[test]
+    fn a_document_with_no_text_passes_the_content_check() {
+        let empty = zip_of(&[(CONTENT_TYPES, &content_types(&[DOCX_MAIN])), MAIN_PART[0], ("main.xml", b"<main><body/></main>")]);
+        assert_eq!(content_check("empty.docx", &empty), Ok(()));
     }
 
     #[test]
@@ -863,9 +1060,10 @@ mod tests {
     fn the_editor_of_a_package_is_the_one_x2t_finds_first() {
         let text_mimetype: &[u8] = b"application/vnd.oasis.opendocument.text";
         let sheet_mimetype: &[u8] = b"application/vnd.oasis.opendocument.spreadsheet";
-        let workbook_with_a_text_mimetype = zip_of(&[(CONTENT_TYPES, &content_types(&[XLSX_MAIN])), ("mimetype", text_mimetype)]);
-        let sheet_with_other_content_types = zip_of(&[(CONTENT_TYPES, &content_types(&["application/xml"])), ("mimetype", sheet_mimetype)]);
-        let workbook_and_document = zip_with(CONTENT_TYPES, &content_types(&[XLSX_MAIN, DOCX_MAIN]));
+        let workbook_types = content_types(&[XLSX_MAIN]);
+        let workbook_with_a_text_mimetype = zip_of(&[(CONTENT_TYPES, &workbook_types), ("mimetype", text_mimetype), MAIN_PART[0], MAIN_PART[1]]);
+        let sheet_with_other_content_types = zip_of(&[(CONTENT_TYPES, &content_types(&["application/xml"])), ("mimetype", sheet_mimetype), ODF_CONTENT]);
+        let workbook_and_document = ooxml_package_of(&[XLSX_MAIN, DOCX_MAIN]);
 
         assert_opens_only_under(&CELL_EXTENSIONS, &workbook_with_a_text_mimetype, "content types before mimetype");
         assert_opens_only_under(&CELL_EXTENSIONS, &sheet_with_other_content_types, "mimetype after content types");
@@ -1311,7 +1509,6 @@ mod tests {
         assert_eq!(input.path().parent(), Some(spill_dir.as_path()));
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_file_system_is_read_for_a_folder_that_does_not_exist_yet() {
         let root = scratch_root();
@@ -1320,6 +1517,40 @@ mod tests {
         let device = |dir: &std::path::Path| volume_of(dir).map(|volume| volume.device);
         assert_eq!(device(&root.join("not/yet")), device(&root));
         assert!(device(&root).is_some());
+    }
+
+    #[test]
+    fn two_folders_on_one_volume_have_the_same_device() {
+        let (first, second) = (scratch_root(), scratch_root());
+
+        let device = |dir: &std::path::Path| volume_of(dir).map(|volume| volume.device);
+        assert!(device(&first).is_some());
+        assert_eq!(device(&first), device(&second));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_on_a_drive_that_does_not_exist_cannot_be_told() {
+        let missing = (b'D'..=b'Z')
+            .map(|letter| format!("{}:\\", letter as char))
+            .find(|root| !std::path::Path::new(root).exists())
+            .expect("every drive letter is taken");
+
+        assert_eq!(volume_of(&std::path::Path::new(&missing).join("folder")), None);
+    }
+
+    // std::fs::canonicalize gives Windows paths with the \\?\ prefix.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_with_the_verbatim_prefix_is_on_the_same_volume() {
+        let root = scratch_root();
+        let verbatim = std::fs::canonicalize(&root).unwrap();
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"), "{}", verbatim.display());
+
+        let (plain, prefixed) = (volume_of(&root).unwrap(), volume_of(&verbatim).unwrap());
+        assert_eq!(plain.device, prefixed.device);
+        // Other tests write while this one runs.
+        assert!(plain.free.abs_diff(prefixed.free) < 64 * MB, "{:?} {:?}", plain, prefixed);
     }
 
 
@@ -1370,14 +1601,117 @@ mod tests {
         (prepare_editor_input(&original, &work_dir, kind, options), work_dir)
     }
 
+    const TXT_OUTSIDE_THE_BMP: [&str; 2] = ["hello \u{1F600}\n", "\u{20000}\r\n"];
+
+    #[cfg(target_os = "linux")]
     #[test]
-    fn a_txt_x2t_would_read_without_its_text_is_not_valid_and_leaves_no_copy() {
-        for text in ["hello \u{1F600}\n", "\u{20000}\r\n"] {
+    fn on_linux_a_txt_outside_the_bmp_opens_from_a_utf16_copy() {
+        for text in TXT_OUTSIDE_THE_BMP {
+            let (input, _) = text_editor_input("notes.txt", text.as_bytes());
+
+            let options = input.unwrap().options.unwrap();
+            assert_eq!(options.encoding, crate::text_import::ENCODING_UTF16_LE, "{:?}", text);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn a_txt_x2t_would_read_without_its_text_is_refused_for_it_and_leaves_no_copy() {
+        for text in TXT_OUTSIDE_THE_BMP {
             let (refused, work_dir) = text_editor_input("notes.txt", text.as_bytes());
 
-            assert_eq!(refused.err(), Some("This file is not a valid .txt".to_string()), "{:?}", text);
+            let error = refused.err().expect(text);
+            assert!(error.starts_with(TEXT_OUTSIDE_BMP_ERROR), "{:?}: {}", text, error);
             assert_eq!(files_in(&work_dir), 0, "{:?}", text);
         }
+    }
+
+    #[test]
+    fn an_empty_file_is_refused_as_empty_and_leaves_no_copy() {
+        for name in ["notes.txt", "data.csv", "old.doc", "old.xls"] {
+            let (original, work_dir) = original_and_work_dir(name, b"");
+            let kind = crate::text_import::TextKind::for_path(&original);
+            let options = kind.map(|kind| crate::text_import::detect_file(&original, kind).unwrap());
+
+            let refused = prepare_editor_input(&original, &work_dir, kind, options);
+
+            assert_eq!(refused.err(), Some(EMPTY_FILE_ERROR.to_string()), "{name}");
+            assert_eq!(files_in(&work_dir), 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_x2t_that_gave_no_verdict_is_reported_as_stopped() {
+        let killed = conversion_error(None, "");
+        assert_eq!(killed, "x2t-stopped: x2t was killed by a signal");
+        // STATUS_ACCESS_VIOLATION, as Windows reports a crash.
+        let crashed = conversion_error(Some(0xC0000005u32 as i32), "");
+        assert_eq!(crashed, "x2t-stopped: x2t crashed with code 0xC0000005");
+        let refused = conversion_error(Some(88), "detail");
+        assert_eq!(refused, "x2t conversion failed (exit code 88): detail");
+    }
+
+    #[test]
+    fn a_text_that_is_not_what_x2t_would_read_is_refused_as_not_readable() {
+        let invalid_utf16: &[u8] = &[0xFF, 0xFE, 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00];
+        let cases: [(&str, &[u8], &str); 3] = [
+            ("lone.txt", invalid_utf16, "not valid UTF-16 text: unpaired surrogate D800 at code unit 1"),
+            ("nul.txt", b"hello world\0", "NUL character at code unit 11"),
+            ("bom.csv", b"\xEF\xBB\xBFa;\xFF\n", "not valid UTF-8 text: invalid sequence at byte 2"),
+        ];
+        for (name, content, detail) in cases {
+            let (refused, work_dir) = text_editor_input(name, content);
+
+            assert_eq!(refused.err(), Some(format!("{}: {}", TEXT_NOT_READABLE_ERROR, detail)), "{name}");
+            assert_eq!(files_in(&work_dir), 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_text_whose_utf32_le_copy_starts_like_a_sheet_opens_from_utf32_be() {
+        for name in ["people.txt", "people.csv"] {
+            let (input, _) = text_editor_input(name, "\u{409}\u{443}\u{434}\u{438},1\n".as_bytes());
+
+            let options = input.unwrap().options.unwrap();
+            assert_eq!(options.encoding, crate::text_import::ENCODING_UTF32_BE, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_csv_x2t_would_read_as_another_format_is_not_readable_and_leaves_no_copy() {
+        let namespace = "xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\"";
+        let text = format!("\u{409}\u{443},\u{1F600}\n{namespace},2\n");
+
+        let (refused, work_dir) = text_editor_input("people.csv", text.as_bytes());
+
+        let detail = "a text x2t would read as an Office document in a single XML";
+        assert_eq!(refused.err(), Some(format!("{}: {}", TEXT_NOT_READABLE_ERROR, detail)));
+        assert_eq!(files_in(&work_dir), 0);
+    }
+
+    fn editor_bin_check(name: &str, content: &[u8]) -> Result<(), String> {
+        use crate::text_import::TextKind;
+        let (editor_bin, _) = original_and_work_dir("Editor.bin", content);
+        let kind = TextKind::for_path(std::path::Path::new(name)).unwrap();
+        check_text_editor_bin(kind, &editor_bin)
+    }
+
+    #[test]
+    fn the_editor_bin_of_a_txt_is_a_document_and_that_of_a_csv_a_spreadsheet() {
+        assert_eq!(editor_bin_check("a.txt", b"DOCY;v10;0;AAAA"), Ok(()));
+        assert_eq!(editor_bin_check("a.csv", b"XLSY;v10;0;AAAA"), Ok(()));
+        assert_eq!(editor_bin_check("A.TXT", b"DOCY;v10;0;AAAA"), Ok(()));
+    }
+
+    #[test]
+    fn an_editor_bin_of_another_editor_is_refused_as_text_that_is_not_readable() {
+        let txt = Err(format!("{}: x2t did not read the TXT as a text document", TEXT_NOT_READABLE_ERROR));
+        let csv = Err(format!("{}: x2t did not read the CSV as a spreadsheet", TEXT_NOT_READABLE_ERROR));
+        assert_eq!(editor_bin_check("a.txt", b"XLSY;v10;0;AAAA"), txt);
+        assert_eq!(editor_bin_check("a.txt", b"PPTY;v10;0;AAAA"), txt);
+        assert_eq!(editor_bin_check("a.csv", b"DOCY;v10;0;AAAA"), csv);
+        assert_eq!(editor_bin_check("a.txt", b"DOC"), txt);
+        assert_eq!(editor_bin_check("a.csv", b""), csv);
     }
 
     #[test]

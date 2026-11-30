@@ -10,10 +10,15 @@ name: Harness (Linux)
 # refused because of a defect of the app, not of the harness. The case is run
 # as it is; the jobs stay red until the app is fixed.
 #
-# The log of the harness step says which pdftotext the pdf-text cases used.
+# The log of the harness step says which pdftotext, pdffonts and mutool the
+# pdf-text and pdf-structure cases used.
 #
-# result.json is uploaded on every run; the package install log, the app logs
-# and the screenshots only when the job fails.
+# After the cases, the median time they took to open their document is checked
+# against the budget ci/budgets.json has for the architecture
+# (scripts/check-budget.mjs); a job over it is red too.
+#
+# result.json is uploaded on every run; the package install log, the app logs,
+# the states the cases read and the screenshots only when the job fails.
 
 on:
   workflow_dispatch:
@@ -82,7 +87,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils
+            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools
 
       - name: Run the harness
         # Below the job timeout, so the upload steps still run.
@@ -98,6 +103,21 @@ jobs:
           dpkg-deb -f "$DEB" Package Version Architecture
           echo "::endgroup::"
           bash tests/harness/run.sh all --deb "$DEB" --out "$RUNNER_TEMP/harness"
+
+      - name: Setup Node.js
+        if: ${{ !cancelled() }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      # The median open of the cases, against open_ms in ci/budgets.json.
+      # Only aarch64 has a budget there: the x86_64 runners differ too much
+      # from one job to the next. Without a budget the step prints the measure.
+      - name: Check the open time budget
+        if: ${{ !cancelled() }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: node scripts/check-budget.mjs open "harness-linux-$ARCH" "$RUNNER_TEMP/harness"
 
       - name: Upload result.json
         if: always()
@@ -119,6 +139,9 @@ jobs:
             ${{ runner.temp }}/harness/*/app.log
             ${{ runner.temp }}/harness/*/app-restart.log
             ${{ runner.temp }}/harness/*/exported.txt
+            ${{ runner.temp }}/harness/*/exported-state.txt
+            ${{ runner.temp }}/harness/*/state.txt
+            ${{ runner.temp }}/harness/*/probe.err
             ${{ runner.temp }}/harness/*/screen.png
           if-no-files-found: warn
           retention-days: 7

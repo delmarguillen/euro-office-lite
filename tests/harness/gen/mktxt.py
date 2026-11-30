@@ -61,6 +61,10 @@ SAMPLES = {
     'csv-html-emoji': (utf8, '<html>,x\nsmile,\U0001F600\n'),
     # The shape of csv-emoji with characters inside the BMP in their place.
     'csv-bmp': (utf8, 'name,icon\nsmile,\u263A\n\u4E2D,2\n'),
+    # The first character, U+0409, is what makes a UTF-32 LE copy of the text
+    # start like an XLS with no container.
+    'lje-utf8': (utf8, 'Људи\n'),
+    'csv-lje': (utf8, 'Људи,1\n'),
     'crlf-utf8': (utf8, 'first line\r\nsecond line\r\n'),
 }
 

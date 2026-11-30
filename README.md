@@ -26,7 +26,7 @@ Lightweight desktop office suite built on Tauri v2 and Euro-Office editors. **No
 | [Linux ARM64](#linux) | .deb | ~84 MB |
 | [Linux x64](#linux) | Flatpak | ~89 MB |
 
-> **Alpha**: This project is in early development. Core features work (create, open, edit, save, PDF export), but expect rough edges. Printing sends the document to a printer on Windows and opens it in the system PDF viewer on macOS and Linux.
+> **Alpha**: This project is in early development. Core features work (create, open, edit, save, PDF export), but expect rough edges. Printing sends the document to a printer on Windows, opens the desktop's print dialog on Linux, and opens the document in the system PDF viewer on macOS.
 
 ## Installing
 
@@ -110,9 +110,12 @@ Only English and Spanish come preinstalled for now; every other language is adde
 
 Each window of the app writes its own log, `js-debug-<number>-<number>.log`. The newest one has the highest first number.
 
-- **Windows**: `%TEMP%\euro-office-lite\`
-- **macOS / Linux**: `/tmp/euro-office-lite-<user id>/` (`id -u` shows your user id)
+- **Windows**: `%LOCALAPPDATA%\org.euro-office.lite\tmp\`
+- **macOS**: `~/Library/Caches/org.euro-office.lite/tmp/`
+- **Linux**: `~/.cache/org.euro-office.lite/tmp/`
 - **Flatpak**: `~/.var/app/org.eurooffice.Lite/cache/org.euro-office.lite/tmp/`
+
+Up to version 0.18.5 the logs were in `%TEMP%\euro-office-lite\` on Windows and in `/tmp/euro-office-lite-<user id>/` on macOS and Linux (`id -u` shows your user id). A window opened while one of those versions is still running writes its log there too.
 
 ## Building from source
 
@@ -160,7 +163,7 @@ User <-> Tauri webview <-> sdkjs/web-apps (editor UI)
 - **sdkjs / web-apps**: Editor frontend (submodules, do not modify)
 - **bridge.js**: Implements the `AscDesktopEditor` API that sdkjs expects from a desktop host
 - **x2t**: Converts between DOCX/XLSX/PPTX and Editor.bin (sdkjs internal format)
-- **Printing**: Generates PDF via x2t + DoctRenderer. On Windows, sends to printer via bundled SumatraPDF. On macOS and Linux, opens the PDF in the system viewer
+- **Printing**: Generates PDF via x2t + DoctRenderer. On Windows, sends to printer via bundled SumatraPDF. On Linux, hands the PDF to the desktop's print dialog through the print portal (`org.freedesktop.portal.Print`), and opens it in the system viewer where there is no portal. On macOS, opens the PDF in the system viewer
 
 ### CI/CD
 

@@ -233,6 +233,11 @@ jobs:
             echo "::endgroup::"
           fi
 
+      # The cache restores src-tauri/target with the installers of earlier builds.
+      # Without them, the steps after the build find only the one built here.
+      - name: Remove the installers of earlier builds
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+
       - name: Build Tauri app
         run: |
           set -o pipefail
@@ -269,6 +274,12 @@ jobs:
         with:
           name: deb-${{ matrix.target }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+
+      # After the upload, so a .deb over its budget can still be downloaded.
+      - name: Check the .deb size budget
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node scripts/check-budget.mjs size "deb-$TARGET" "src-tauri/target/$TARGET/release/bundle/deb" deb
 
       - name: Upload build logs on failure
         if: failure()

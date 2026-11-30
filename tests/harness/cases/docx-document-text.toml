@@ -1,0 +1,9 @@
+# A DOCX whose word/document.xml is plain text. A build without the check
+# opens it as an empty document.
+description = "DOCX with plain text for word/document.xml: refused with the open error dialog, file unchanged"
+generate = "mkdocx.py 3 text"
+input = "document-text.docx"
+action = "open"
+expect = "rejected-with-dialog"
+control_expect = "opens"
+screenshot = "on-failure"

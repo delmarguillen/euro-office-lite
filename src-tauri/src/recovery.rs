@@ -977,9 +977,13 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
 
 // Copies the images of a recovered document from the folder of the instance
 // that had it open into this instance's media/. Returns how many it copied.
+// That instance may have run under another root than this one.
 pub(crate) fn copy_recovered_images(state: &AppState, info: Option<&DocInfo>) -> std::io::Result<usize> {
     let instance = info.and_then(|info| info.instance.as_deref());
-    let source = crate::temp_layout::recovery_media_source(&state.temp_root, instance);
+    let roots = crate::file_ops::roots_to_look_into(state);
+    let Some(source) = crate::temp_layout::find_recovery_media(&roots, instance) else {
+        return Ok(0);
+    };
     crate::temp_layout::copy_media(&source, &state.temp_dir.join("media"))
 }
 

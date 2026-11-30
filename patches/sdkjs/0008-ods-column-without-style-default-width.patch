@@ -1,0 +1,25 @@
+Origin: own
+
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+index 08712fa1ee..349c5bb3ff 100644
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -6589,8 +6589,17 @@ StyleManager.prototype =
+ 		this.charCount = null;
+ 	}
+ 
++	// x2t gives no width to the column of an ODF spreadsheet that names no
++	// column style, and that column has the default width. The desktop app
++	// sets eoOdfSource on the API of a document it converted from ODF.
++	Col.prototype.isOdfColumnOfDefaultWidth = function () {
++		var api = this.ws && this.ws.workbook && this.ws.workbook.oApi;
++		return !!(api && api.eoOdfSource) && null == this.width && !this.hd;
++	};
+ 	Col.prototype.fixOnOpening = function () {
+-		if (null == this.width) {
++		if (this.isOdfColumnOfDefaultWidth()) {
++			// Left without a width: the view and the writer use the default one.
++		} else if (null == this.width) {
+ 			this.width = 0;
+ 			this.hd = true;
+ 		} else if (this.width < 0) {

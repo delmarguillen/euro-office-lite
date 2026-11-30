@@ -1,0 +1,33 @@
+# Open a DOCX and ask the editor which fonts it has and which font it takes
+# for a character the font of the text does not have. The families of the
+# package must be listed on every system. The families of the system change
+# from one machine to another, so the case names none of them: it asks that
+# the editor gives a family to the letter A, the white smiling face and the
+# arrow, which Liberation Sans has ("drawn=yes" means only that: the font
+# picker named a family; the font is not loaded and no glyph is looked at).
+# The app brings a font for the check mark (U+2713) and for an emoji
+# (U+1F44D): the family EOLite Emoji is listed and both get a family even
+# where the system has no font for them. A build without it does not
+# list the family and gives them one only where the system has a font,
+# which is what control_expect holds.
+# What is really drawn is checked by docx-symbols-export-pdf (glyph 0 and
+# the text of the PDF).
+description = "DOCX: the editor lists the fonts of the package and gives a family to A, U+263A, U+2192, U+2713 and U+1F44D; EOLite Emoji is listed"
+generate = "mkdocx.py 1"
+input = "paragraph.docx"
+platforms = "linux"
+action = "open-probe"
+probe = "fonts.js U+0041 U+263A U+2192 U+2713 U+1F44D family:EOLite+Emoji"
+match_1 = '^font=Liberation Sans$'
+match_2 = '^font=Liberation Serif$'
+match_3 = '^font=Liberation Mono$'
+match_4 = '^font=Carlito$'
+match_5 = '^drawn\.U\+41=yes$'
+match_6 = '^drawn\.U\+263A=yes$'
+match_7 = '^drawn\.U\+2192=yes$'
+match_8 = '^family\.EOLite Emoji=listed$'
+match_9 = '^drawn\.U\+2713=yes$'
+match_10 = '^drawn\.U\+1F44D=yes$'
+expect = "state-as-expected"
+control_expect = "state-mismatch"
+screenshot = "on-failure"

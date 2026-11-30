@@ -1,4 +1,6 @@
-# mkdocx.py OUT PARAGRAPHS: a minimal DOCX whose paragraph i reads "Paragraph i: ...".
+# mkdocx.py OUT PARAGRAPHS [DAMAGE]: a minimal DOCX whose paragraph i reads
+# "Paragraph i: ...". DAMAGE leaves the package whole and word/document.xml
+# cut (it ends inside paragraph 1), text (plain text, no XML) or missing.
 import sys
 import zipfile
 
@@ -30,12 +32,26 @@ def document(count):
             f'<w:body>{body}<w:sectPr/></w:body></w:document>')
 
 
+# What DAMAGE leaves of word/document.xml; None when the part is not written.
+def damaged(xml, damage):
+    if damage == 'cut':
+        return xml[:xml.index('Paragraph 1:')]
+    if damage == 'text':
+        return 'Paragraph 0: the quick brown fox jumps over the lazy dog.\n'
+    if damage == 'missing':
+        return None
+    return xml
+
+
 def add(z, name, text):
     z.writestr(zipfile.ZipInfo(name, STAMP), text, zipfile.ZIP_DEFLATED)
 
 
 out, count = sys.argv[1], int(sys.argv[2])
+damage = sys.argv[3] if len(sys.argv) > 3 else ''
+main_part = damaged(document(count), damage)
 with zipfile.ZipFile(out, 'w') as z:
     add(z, '[Content_Types].xml', CONTENT_TYPES)
     add(z, '_rels/.rels', RELS)
-    add(z, 'word/document.xml', document(count))
+    if main_part is not None:
+        add(z, 'word/document.xml', main_part)

@@ -1,0 +1,17 @@
+# UTF-16 LE with a BOM and an emoji: a character above U+FFFF. On Linux the app
+# opens it, and the save after typing Z must keep the encoding and the BOM. A
+# build that refuses it gives the open error dialog.
+description = "UTF-16 LE TXT with a BOM and an emoji: opens on Linux, and Ctrl+S after typing Z keeps every byte"
+generate = "mktxt.py emoji-utf16le-bom"
+input = "emoji-le.txt"
+input_sha256 = "883848657fc6cbb7e3165d72459d9062eca1f528f493545cf0d5e35e60083e58"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = "Z"
+check = "expected-bytes"
+expected_generate = "mktxt.py emoji-utf16le-bom z"
+expected_sha256 = "18cb40fafeddf02941d9486526588c050a1d4512997ec45cc1efdeaa1ee833ea"
+expect = "saved-as-expected"
+control_expect = "rejected-with-dialog"
+platforms = "linux"
+screenshot = "on-failure"

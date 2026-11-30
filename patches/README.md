@@ -33,6 +33,7 @@ usually means upstream already has the change: remove that patch from here.
 | `web-apps/0006-pdfeditor-es-redact-censurar.patch` | own |
 | `web-apps/0007-spreadsheet-cell-styles-edit.patch` | own, needs `sdkjs/0004-cell-styles-edit.patch` |
 | `web-apps/0008-remove-smart-picker.patch` | own, removes the Nextcloud Smart Picker button and "Ask Nextcloud Assistant" menu entry in the three editors |
+| `web-apps/0009-menu-search-before-first-show.patch` | own, a menu with type-ahead search ignores a letter key that reaches it before its first show |
 | `sdkjs/0001-document-custom-functions-follow-macros.patch` | own |
 | `sdkjs/0002-speech-text-as-plain-text.patch` | own |
 | `sdkjs/0003-pdf-no-document-javascript.patch` | own |
@@ -40,4 +41,5 @@ usually means upstream already has the change: remove that patch from here.
 | `sdkjs/0005-toc-page-number-format.patch` | own |
 | `sdkjs/0006-styleref-number-only.patch` | own |
 | `sdkjs/0007-caption-chapter-restart.patch` | own |
+| `sdkjs/0008-ods-column-without-style-default-width.patch` | own, reads the `eoOdfSource` mark `src/bridge.js` sets on the editor |
 | `doctrenderer-sdkjs/0001-skip-document-custom-functions-in-converter.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169` (`3679e0375a758d7dc59d31337a45461be3525ed8`) |

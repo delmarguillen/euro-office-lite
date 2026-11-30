@@ -506,6 +506,73 @@
       setTimeout(function() { clearInterval(interval); }, 30000);
     }
 
+    function _isSpreadsheetEditorFrame(win) {
+      try {
+        return win.location.pathname.indexOf('/spreadsheeteditor/') !== -1;
+      } catch(e) {
+        return false;
+      }
+    }
+
+    function _isLinux(win) {
+      return !!win.navigator.platform && win.navigator.platform.indexOf('Linux') !== -1;
+    }
+
+    // The rows of the print panel (File > Print) that Linux has no use for:
+    // the print dialog of the desktop is where the printer, the color, the
+    // pages, the copies and the sides are picked, and what the panel sets for
+    // them is not passed on. The panel keeps what lays out the document.
+    function _linuxPrintPanelStyle(isSpreadsheet) {
+      // A control and the label in the row above it.
+      function labelled(id) {
+        return ['tr:has(> td > ' + id + ')', 'tr:has(+ tr > td > ' + id + ')'];
+      }
+      var rows = [].concat(
+        labelled('#print-combo-printer'),
+        labelled('#print-combo-color-printing'),
+        labelled('#print-combo-sides'),
+        // The Print button opens the same dialog as this link.
+        ['tr:has(> td > #print-btn-system-dialog)']
+      );
+      if (isSpreadsheet) {
+        // "Print range" picks sheets here, which the dialog does not.
+        rows.push('tr:has(> td > .pages > #print-spin-pages-from)');
+        rows.push('tr:has(> td > .pages > #print-txt-copies)');
+      } else {
+        rows = rows.concat(labelled('#print-combo-range'));
+        // Pages and Copies share a table of their own inside one row.
+        rows.push('tr:has(> td > table #print-txt-copies)');
+      }
+      return rows.join(',\n') + ' { display: none !important; }';
+    }
+
+    // The Print buttons of the print panel start disabled and web-apps only
+    // enables them once a printer is picked in the panel. Without a printer
+    // they print through the print dialog of the desktop.
+    function _enablePrintButtons(app) {
+      var view = app.getController('Print').printSettings;
+      var buttons = view.btnsPrint || [view.btnPrint];
+      for (var i = 0; i < buttons.length; i++) {
+        if (buttons[i]) buttons[i].setDisabled(false);
+      }
+    }
+
+    // The print panel is one view, shown by the printer button of the title
+    // bar and by File > Print. From the first time this finds the view, which
+    // web-apps creates with its later scripts, the Print buttons are enabled
+    // each time the panel is shown, whichever of the two opened it.
+    function _enablePrintButtonsOnShow(app) {
+      var view = app.getController('Print').printSettings;
+      if (!view || view._eoEnablesPrint) return;
+      view._eoEnablesPrint = true;
+      var show = view.show;
+      view.show = function() {
+        var shown = show.apply(this, arguments);
+        _enablePrintButtons(app);
+        return shown;
+      };
+    }
+
     function injectBridgeDeep(win) {
       installPinchZoomGuard(win);
       try {
@@ -621,6 +688,16 @@
               head.appendChild(style);
               win._eoPdfScriptFeaturesHidden = true;
               win._eoLog('[EO] PDF form controls hidden');
+            });
+          }
+
+          if (!win._eoPrintPanelStyled && _isLinux(win)) {
+            _whenEditorReady(win, function(head) {
+              var style = win.document.createElement('style');
+              style.textContent = _linuxPrintPanelStyle(_isSpreadsheetEditorFrame(win));
+              head.appendChild(style);
+              win._eoPrintPanelStyled = true;
+              win._eoLog('[EO] Print panel: rows of the system print dialog hidden');
             });
           }
 
@@ -977,7 +1054,7 @@
           var printSetupInterval = setInterval(function() {
             if (printSetupDone) return;
             try {
-              var apps = [win.DE, win.SSE, win.PE];
+              var apps = [win.DE, win.SSE, win.PE, win.PDFE];
               for (var ai = 0; ai < apps.length; ai++) {
                 var app = apps[ai];
                 if (!app || !app.getController) continue;
@@ -987,6 +1064,7 @@
 
                     if (lm.leftMenu && lm.leftMenu.showMenu) {
                       var origShowMenu = lm.leftMenu.showMenu;
+                      var printApp = app;
                       lm.leftMenu.showMenu = function(tag) {
                         if (tag === 'file:printpreview') {
                           var isWindows = navigator.platform && navigator.platform.indexOf('Win') !== -1;
@@ -1020,10 +1098,23 @@
                               window._eoLog('[EO] Print: plugin get_printers error: ' + err);
                             });
                           } else {
-                            window._eoLog('[EO] Print: native printer plugin unavailable; using PDF viewer fallback');
+                            window._eoLog('[EO] Print: no printer list here; printing asks the system print dialog');
                           }
                         }
-                        return origShowMenu.apply(this, arguments);
+                        var shown = origShowMenu.apply(this, arguments);
+                        if (_isLinux(win)) {
+                          try {
+                            // Every way into the File menu comes through
+                            // here, so the panel is hooked before File >
+                            // Print can show it. This time it is already
+                            // shown when the title bar asked for it.
+                            _enablePrintButtonsOnShow(printApp);
+                            if (tag === 'file:printpreview') _enablePrintButtons(printApp);
+                          } catch(be) {
+                            window._eoLog('[EO] Print: the Print button stays disabled: ' + be);
+                          }
+                        }
+                        return shown;
                       };
                     }
 
@@ -1045,10 +1136,7 @@
               _installFontThumbnailFallback(win);
               if (win.AscFonts && win.AscFonts.CFontFileLoader) {
                 if (!fontPatched) {
-                  var currentFn = String(win.AscFonts.CFontFileLoader.prototype.LoadFontAsync);
-                  if (currentFn.indexOf('/fonts/') === -1 || currentFn.indexOf('ascdesktop://') !== -1) {
-                    _patchLoadFontAsync(win);
-                  }
+                  _patchLoadFontAsync(win);
                   fontPatched = true;
                 }
                 if (!fontsPreloaded && win.AscFonts.g_font_files && win.AscFonts.g_font_files.length > 0) {
@@ -1187,6 +1275,7 @@
       // before the iframe is created so injection does not race LoadDocumentFonts.
       await window._eoWaitForFonts();
       await _prepareSystemFonts();
+      await _prepareBundledFonts();
       // The conversion failed meanwhile: no editor for a document that is not coming.
       if (awaited && awaited.state === 'failed') return;
       window._eoOpenPhases.mark('fonts');
@@ -1440,8 +1529,7 @@
       }
       // No session to end here: the start screen has no document open, so a
       // plain reload is the whole job.
-      localStorage.setItem('eo-pending-recover-id', candidate.id);
-      window.location.reload();
+      window._eoRecoverInEditor(candidate.id);
     }
 
     function _renderRecoverList(candidates) {
