@@ -2,7 +2,8 @@
 # run.sh CASE|all [--deb FILE] [--previous FILE] [--control] [--screenshots] [--keep-display] [--out DIR]
 #
 # Runs harness cases against the installed app on an X display of its own
-# (Xvfb + openbox) and writes OUT/result.json. With --deb, installs that
+# (Xvfb + openbox) and writes OUT/result.json. CASE is one case, or several
+# in one argument, separated by spaces. With --deb, installs that
 # package first unless its binary is already the installed one. --previous is
 # the .deb of an earlier version, unpacked and not installed, for the cases
 # that run two versions at once; without it they are skipped. --control

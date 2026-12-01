@@ -25,6 +25,14 @@ name: Harness (Windows)
 #
 # result.json is uploaded on every run; the output of run.ps1, the app logs
 # and the screenshots only when the job fails.
+#
+# A second job, upgrade-windows, installs an earlier release from the public
+# repository (tests/harness/fetch_release.py), leaves user state with it and
+# runs the installer of the build over it (tests/harness/win/upgrade.ps1):
+# recent files, the document to recover and the settings file must still be
+# there. Three more rounds remove a part of that state between the two
+# installs and must see it missing. upgrade.json of each round is uploaded on
+# every run; the output of upgrade.ps1 and the logs only when the job fails.
 
 on:
   workflow_dispatch:
@@ -33,6 +41,26 @@ on:
         description: "Windows Dev Build run id to take installer-<target> from"
         required: true
         type: string
+      build_repository:
+        description: "Repository of that run (owner/name), when it is not this one"
+        required: false
+        type: string
+      previous_release:
+        description: "Release the upgrade test starts from"
+        required: false
+        default: v0.18.5-alpha
+        type: string
+      cases:
+        description: "Cases to run: all, or names separated by spaces"
+        required: false
+        default: all
+        type: string
+      jobs:
+        description: "Jobs to run"
+        required: false
+        default: all
+        type: choice
+        options: [all, harness, upgrade]
 
   # After every Windows Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -57,7 +85,9 @@ concurrency:
 
 jobs:
   harness-windows:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'upgrade'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -85,6 +115,7 @@ jobs:
         with:
           name: installer-${{ matrix.target }}
           path: installer/
+          repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -115,6 +146,8 @@ jobs:
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         shell: pwsh
+        env:
+          CASES: ${{ inputs.cases || 'all' }}
         run: |
           $exe = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
           if ($exe.Count -ne 1) {
@@ -139,7 +172,7 @@ jobs:
           # files, and its exit status is the step's. The runner is thrown
           # away after the job: -ClearDesktop may end the first sign-in screens
           # and close the Start menu.
-          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" all -Installer "{1}" -Inputs "{2}" -Out "{3}" -ClearDesktop' -f $script, $installer, $inputs, $out
+          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" "{4}" -Installer "{1}" -Inputs "{2}" -Out "{3}" -ClearDesktop' -f $script, $installer, $inputs, $out, $env:CASES
           $child = Start-Process powershell -ArgumentList $arguments -PassThru `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           # Reading the handle now keeps the exit code readable after the end.
@@ -180,7 +213,133 @@ jobs:
             ${{ runner.temp }}/run.err.log
             ${{ runner.temp }}/harness/*/app.log
             ${{ runner.temp }}/harness/*/app-restart.log
+            ${{ runner.temp }}/harness/*/app-second.log
             ${{ runner.temp }}/harness/*/exported.txt
             ${{ runner.temp }}/harness/*/screen.png
+          if-no-files-found: warn
+          retention-days: 7
+
+  upgrade-windows:
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'harness'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      # A red architecture does not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            setup_arch: x64
+          - arch: aarch64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            setup_arch: arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The job runs an installer built from another branch: leave no
+          # token in .git/config.
+          persist-credentials: false
+
+      - name: Download the installer from the build run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: installer/
+          repository: ${{ inputs.build_repository || github.repository }}
+          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release, and only this step has it:
+      # the app under test never runs with it.
+      - name: Download the earlier release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.5-alpha' }}
+          SETUP_ARCH: ${{ matrix.setup_arch }}
+        run: |
+          python tests/harness/fetch_release.py $env:PREVIOUS_RELEASE "_$($env:SETUP_ARCH)-setup\.exe$" "$env:RUNNER_TEMP\previous"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Keep the privacy screen of a first sign-in from coming back
+        # As in harness-windows: the policy is for a second launch of the screen.
+        shell: pwsh
+        run: |
+          try {
+            $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+            if (-not (Test-Path -Path $key)) { New-Item -Path $key -Force | Out-Null }
+            Set-ItemProperty -Path $key -Name DisablePrivacyExperience -Type DWord -Value 1
+            Write-Output 'DisablePrivacyExperience = 1'
+          } catch {
+            Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
+          }
+
+      - name: Run the upgrade test
+        # Below the job timeout, so the upload steps still run.
+        timeout-minutes: 50
+        shell: pwsh
+        run: |
+          $new = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
+          $old = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'previous') -Filter '*.exe')
+          if ($new.Count -ne 1 -or $old.Count -ne 1) {
+            Write-Output "ERROR: one installer of each is needed: build $($new.Count), earlier release $($old.Count)"
+            exit 1
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'upgrade'
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\upgrade.ps1'
+          $stdout = Join-Path $env:RUNNER_TEMP 'upgrade.out.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'upgrade.err.log'
+          # upgrade.ps1 drives the app on the desktop, like run.ps1: a child
+          # process with both streams in files, whose exit status is the
+          # step's. The runner is thrown away after the job: -ResetState and
+          # -ClearDesktop may remove the state of the app and clear the desktop.
+          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -From "{1}" -To "{2}" -Rounds "keep lose-recent lose-recover lose-setting" -ResetState -ClearDesktop -Out "{3}"' -f $script, $old[0].FullName, $new[0].FullName, $out
+          $child = Start-Process powershell -ArgumentList $arguments -PassThru `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          # Reading the handle now keeps the exit code readable after the end.
+          $null = $child.Handle
+          # 45 minutes, below the step timeout.
+          $finished = $child.WaitForExit(2700000)
+          if (-not $finished) {
+            Write-Output "ERROR: upgrade.ps1 did not finish in 45 minutes; killing its process tree"
+            taskkill /T /F /PID $child.Id
+          }
+          Write-Output "::group::upgrade.ps1 standard error"
+          Get-Content -LiteralPath $stderr
+          Write-Output "::endgroup::"
+          Write-Output "::group::upgrade.ps1 standard output"
+          Get-Content -LiteralPath $stdout
+          Write-Output "::endgroup::"
+          if (-not $finished) { exit 2 }
+          Write-Output ('upgrade.ps1 exit status ' + $child.ExitCode)
+          exit $child.ExitCode
+
+      - name: Upload upgrade.json
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-windows-${{ matrix.arch }}-result-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/upgrade/*/upgrade.json
+          # There is none when the test could not run (exit 2).
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload logs and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-windows-${{ matrix.arch }}-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/upgrade.out.log
+            ${{ runner.temp }}/upgrade.err.log
+            ${{ runner.temp }}/upgrade/*/*.log
+            ${{ runner.temp }}/upgrade/*/*.png
           if-no-files-found: warn
           retention-days: 7

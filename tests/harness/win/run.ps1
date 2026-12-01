@@ -2,6 +2,7 @@
 #
 # Runs the harness cases of ..\cases against the installed app on the desktop
 # of this session and writes OUT\result.json, with the schema run.sh writes.
+# CASE is one case, or several in one argument, separated by spaces.
 # -Installer runs that NSIS installer silently first. -Inputs takes the input
 # files from a folder made by gen/mkinputs.py instead of running Python here.
 # -Control judges each case by its control_expect (what a build without the fix does).
@@ -58,7 +59,7 @@ function New-Options([string]$selection, [string]$installer, [string]$inputs, [b
 }
 
 function Get-SelectedCases([string]$selection) {
-    if ($selection -ne 'all') { return @($selection) }
+    if ($selection -ne 'all') { return @($selection -split '\s+' | Where-Object { $_ }) }
     $names = @(Get-ChildItem -LiteralPath (Join-Path $HarnessDir 'cases') -Filter '*.toml' | ForEach-Object { $_.BaseName })
     [Array]::Sort($names, [StringComparer]::Ordinal)
     return $names
