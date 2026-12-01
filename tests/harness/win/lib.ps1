@@ -669,6 +669,10 @@ function Click-YesButton([IntPtr]$dialog) {
 function Get-ButtonKeys([string]$label) {
     # The Markdown page opens in its preview: four Shift+Tab reach Edit.
     if ($label -ceq 'Edit') { return 'shift+Tab shift+Tab shift+Tab shift+Tab space' }
+    # On a start screen with one document to recover and nothing focused, the
+    # tenth Tab reaches its Recover: after Settings, the five kinds of new
+    # document, Open file, New from template and Discard all.
+    if ($label -ceq 'Recover') { return 'Tab Tab Tab Tab Tab Tab Tab Tab Tab Tab space' }
     return ''
 }
 
