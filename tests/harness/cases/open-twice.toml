@@ -1,0 +1,15 @@
+# Open a DOCX, then start a second app on the same file. The second logs that
+# the file is open in another window and shows its dialog, and opens nothing.
+# It is ended, and the first, which kept its window, types a word and saves:
+# the file has the word. Two windows on one file would overwrite each other.
+description = "DOCX: a second app on a file the first has open refuses it with a dialog; the first then types and saves"
+generate = "mkdocx.py 2"
+input = "twice.docx"
+action = "open-twice"
+keys_before = "ctrl+End"
+type = " Harness75twice"
+check = "zip-match"
+match_1 = 'word/document.xml Harness75twice'
+match_2 = 'word/document.xml Paragraph 1: the quick brown fox'
+expect = "second-refused-open-elsewhere"
+screenshot = "on-failure"

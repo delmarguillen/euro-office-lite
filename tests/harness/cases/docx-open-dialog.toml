@@ -1,0 +1,10 @@
+# Start the app with no document, press Ctrl+O on the start screen and type
+# the path of the DOCX into the native Open dialog: the document opens in
+# that window. On macOS the key is Cmd+O.
+description = "DOCX: Ctrl+O on the start screen and the path typed into the Open dialog; the document opens"
+generate = "mkdocx.py 1"
+input = "dialog.docx"
+action = "start-open-dialog"
+keys_before = "ctrl+o"
+expect = "opens"
+screenshot = "on-failure"

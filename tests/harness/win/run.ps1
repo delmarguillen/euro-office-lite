@@ -113,6 +113,14 @@ function Get-PlatformSkipReason($case) {
     return ('the case is for ' + $platforms)
 }
 
+# Why a case that runs an earlier version next to the installed one does not
+# run here, or nothing: run.ps1 has no such version to start.
+function Get-PreviousSkipReason($case) {
+    $apps = (Get-CaseValue $case 'first_app'), (Get-CaseValue $case 'second_app')
+    if ($apps -notcontains 'previous') { return '' }
+    return 'the case needs an earlier version next to the installed one'
+}
+
 # A key name Windows has no code for must fail before the app starts.
 function Test-CaseKeys($case) {
     try {
@@ -205,6 +213,8 @@ function New-Run([string]$name) {
         Doc = ''
         ShaBefore = ''
         ProcessId = 0
+        # The second app of an open-twice case, while it runs.
+        SecondProcessId = 0
         Log = ''
         # Lines the log had when Ctrl+S was sent.
         LogLinesBefore = 0
@@ -703,13 +713,180 @@ function Recover-AfterKill($options, $run) {
     if ([int]$offered -ge 1) { $run.Observed = 'recovery-offered' }
 }
 
+# --- the same file in a second window ------------------------------------------------
+
+# What the backend logs when it refuses a file another window has open.
+$ElsewherePattern = '\[OPEN\] the file is open in another window'
+
+# What the log of the second app says about a file the first has open:
+# refused, failed, ready or nothing. Its dialog alone does not tell a refused
+# file from one that failed to open, so only the log is read.
+function Get-SecondState([string]$log) {
+    $text = Read-SharedText $log
+    if ([regex]::IsMatch($text, $ElsewherePattern)) { return 'refused' }
+    if ($text.Contains('[OPEN] failed')) { return 'failed' }
+    if ($text.Contains('errorCode=')) { return 'failed' }
+    if ($text.Contains('Document ready')) { return 'ready' }
+    return ''
+}
+
+# Returns refused, failed, ready or timeout.
+function Wait-Second([int]$processId, [int]$limitSeconds) {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt $limitSeconds) {
+        $state = Get-SecondState (Find-InstanceLog $processId)
+        if ($state) { return $state }
+        if (-not (Test-ProcessAlive $processId)) { return 'timeout' }
+        Start-Sleep -Milliseconds 200
+    }
+    return 'timeout'
+}
+
+# Sets the outcome from what the second app did with the file. Refused as it
+# must be: the log line and a dialog.
+function Observe-Second($run) {
+    $second = $run.SecondProcessId
+    $state = Wait-Second $second 120
+    $log = Find-InstanceLog $second
+    if ($log) { Copy-Item -LiteralPath $log -Destination (Join-Path $run.Dir 'app-second.log') -Force }
+    if ($state -eq 'failed') {
+        $run.Observed = 'second-open-failed'
+        Add-Note $run ('second: ' + (Get-LogLine $log '\[OPEN\] failed|errorCode='))
+        return
+    }
+    if ($state -eq 'ready') {
+        $run.Observed = 'second-opens'
+        return
+    }
+    if ($state -ne 'refused') {
+        $run.Observed = 'second-open-timeout'
+        return
+    }
+    Add-Note $run ('second: ' + (Get-LogLine $log $ElsewherePattern))
+    $dialogShown = Wait-Until 10 { Test-Dialog $second }
+    if (-not $dialogShown) {
+        $run.Observed = 'second-refused-without-dialog'
+        return
+    }
+    Add-Note $run ("dialog: '" + @(Get-Dialogs $second)[0].Title + "'")
+    $run.Observed = 'second-refused-open-elsewhere'
+}
+
+# The first app is still there with its window and the file is as it was.
+# With a zip-match check, the case then types into the first and saves, and
+# the saved file must be as the case says. Sets the outcome only when the
+# first app does not hold.
+function Confirm-FirstKeepsDocument($options, $run) {
+    $refused = $run.Observed
+    if (-not (Test-ProcessAlive $run.ProcessId) -or -not (Test-MainWindow $run.ProcessId)) {
+        $run.Observed = 'first-closed'
+        return
+    }
+    if ((Get-Sha256 $run.Doc) -ne $run.ShaBefore) {
+        $run.Observed = 'first-file-changed'
+        return
+    }
+    if ((Get-CaseValue $run.Case 'check') -ne 'zip-match') { return }
+    if (-not (Edit-Document $run)) {
+        $run.Observed = 'not-in-foreground'
+        return
+    }
+    $saved = Save-Document $options $run
+    if ($saved -ne 'saved') {
+        $run.Observed = 'first-' + $saved
+        return
+    }
+    Check-ZipMatch $run
+    if ($run.Observed -ne 'saved-as-expected') {
+        $run.Observed = 'first-' + $run.Observed
+        return
+    }
+    Add-Note $run 'first: saved-as-expected'
+    $run.Observed = $refused
+}
+
+# open-twice: with the document open in one app, a second one is started on
+# the same file. The second must refuse it; it is ended before the first is
+# asked to go on, so no key goes to the wrong window.
+function Open-Twice($options, $run) {
+    try {
+        $run.SecondProcessId = Start-App $options.Exe $run.Doc
+    } catch {
+        $run.Observed = 'second-launch-failed'
+        Add-Note $run $_.Exception.Message
+        return
+    }
+    Observe-Second $run
+    if ($run.Observed -ne 'second-refused-open-elsewhere') { return }
+    Stop-ProcessTree $run.SecondProcessId
+    [void](Wait-Until 10 { -not (Test-ProcessAlive $run.SecondProcessId) })
+    $run.SecondProcessId = 0
+    Confirm-FirstKeepsDocument $options $run
+}
+
+# --- Open from the start screen --------------------------------------------------------
+
+# Gives the start screen the focus and presses the keys, up to three times,
+# until the app shows a dialog: a page that has just loaded may not have the
+# focus of the window yet. Returns dialog, open-no-dialog or not-in-foreground.
+function Press-UntilDialog($run, [string]$keys) {
+    foreach ($attempt in 1..3) {
+        $window = Get-MainWindow $run.ProcessId
+        if (-not (Set-Foreground $window)) { return 'not-in-foreground' }
+        Start-Sleep -Milliseconds 500
+        Click-WindowCorner $window
+        Start-Sleep -Milliseconds 500
+        Send-Keys $keys
+        if (Wait-Until 7 { Test-Dialog $run.ProcessId }) { return 'dialog' }
+    }
+    return 'open-no-dialog'
+}
+
+# On the start screen, the keys of the case (Ctrl+O) open the native Open
+# dialog, and the path of the document is typed into its name field. False,
+# with the outcome set, when there is no start screen or no dialog, or the
+# dialog stays.
+function Open-WithDialog($run) {
+    $startScreen = Wait-Until 60 { (Get-LogValue (Find-InstanceLog $run.ProcessId) $CandidatesPattern) -ne '' }
+    if (-not $startScreen) {
+        $run.Observed = 'no-start-screen'
+        return $false
+    }
+    $pressed = Press-UntilDialog $run (Get-CaseValue $run.Case 'keys_before')
+    if ($pressed -ne 'dialog') {
+        $run.Observed = $pressed
+        return $false
+    }
+    $dialog = @(Get-Dialogs $run.ProcessId)[0]
+    Add-Note $run ("dialog: '" + $dialog.Title + "'")
+    if (-not (Set-Foreground $dialog.Handle)) {
+        $run.Observed = 'not-in-foreground'
+        return $false
+    }
+    Start-Sleep -Seconds 1
+    Send-Keys 'ctrl+a'
+    Send-Text $run.Doc
+    Send-Keys 'Return'
+    # Get-OpenState takes a dialog for a failed open: this one must be gone first.
+    $dialogGone = Wait-Until 20 { -not (Test-Dialog $run.ProcessId) }
+    if (-not $dialogGone) {
+        $run.Observed = 'open-dialog-stays'
+        return $false
+    }
+    return $true
+}
+
 function Observe-OpenDocument($options, $run) {
     $action = Get-CaseValue $run.Case 'action'
     Add-Note $run ('log: ' + (Get-LogLine $run.Log '\[OPEN\] (markdown )?success'))
     # The editor keeps loading for a moment after it says it is ready.
     Start-Sleep -Seconds 3
-    if ($action -eq 'open') {
+    if ($action -eq 'open' -or $action -eq 'start-open-dialog') {
         $run.Observed = 'opens'
+        return
+    }
+    if ($action -eq 'open-twice') {
+        Open-Twice $options $run
         return
     }
     if ($action -eq 'open-export-pdf') {
@@ -737,10 +914,19 @@ function Observe-OpenDocument($options, $run) {
     Add-Note $run 'no check for this case'
 }
 
+# Starts the app of the case: on its document, or with none for a case that
+# opens it from the start screen.
+function Start-CaseApp($options, $run) {
+    if ((Get-CaseValue $run.Case 'action') -eq 'start-open-dialog') {
+        return (Start-AppEmpty $options.Exe $run.Dir)
+    }
+    return (Start-App $options.Exe $run.Doc)
+}
+
 # Starts the app on the document and sets the outcome of the case.
 function Observe-Case($options, $run) {
     try {
-        $run.ProcessId = Start-App $options.Exe $run.Doc
+        $run.ProcessId = Start-CaseApp $options $run
     } catch {
         $run.Observed = 'launch-failed'
         Add-Note $run $_.Exception.Message
@@ -751,6 +937,8 @@ function Observe-Case($options, $run) {
         $run.Observed = 'launch-failed'
         return
     }
+    $fromStart = ((Get-CaseValue $run.Case 'action') -eq 'start-open-dialog')
+    if ($fromStart -and -not (Open-WithDialog $run)) { return }
     $state = Wait-Open $run 120
     if ($state -eq 'failed') { Observe-Rejection $run; return }
     if ($state -eq 'ready') { Observe-OpenDocument $options $run; return }
@@ -776,6 +964,8 @@ function Clear-NewRecovery($run) {
 
 # Closes the app of the case by its pid and keeps its log as app.log.
 function Complete-Case($run) {
+    # A second app that is still there: it opened the file, or showed no dialog.
+    if ($run.SecondProcessId) { Stop-ProcessTree $run.SecondProcessId }
     if ($run.ProcessId) {
         Dismiss-Dialogs $run.ProcessId
         $closed = Close-App $run.ProcessId
@@ -840,6 +1030,7 @@ function Invoke-Case($options, [string]$name) {
     }
     # Before the keys and the input: a case for another system has neither here.
     $reason = Get-PlatformSkipReason $case
+    if (-not $reason) { $reason = Get-PreviousSkipReason $case }
     if ($reason) {
         Add-SkippedResult $options $name $case $reason
         return

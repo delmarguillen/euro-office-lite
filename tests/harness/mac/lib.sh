@@ -100,6 +100,9 @@ dialogs_of() {
   done < <(window_lines "$1")
 }
 
+# windows_report PID: the windows of PID in one line, for the detail of a case.
+windows_report() { window_lines "$1" | tr '\t\n' ' ;'; }
+
 activate_app() { osascript -e "tell application \"$APP_NAME\" to activate" >/dev/null; }
 
 # --- keys ----------------------------------------------------------------------
@@ -259,6 +262,33 @@ focus_document() {
   sleep 0.5
 }
 
+# focus_start_screen PID: brings the app to the front and clicks near the
+# top left corner of its window, where the start screen has nothing to
+# press, so the page takes the keys.
+focus_start_screen() {
+  local point
+  activate_app
+  sleep 0.5
+  point=$(osascript "$MAC_DIR/corner.applescript" "$1") || point=""
+  # Unquoted on purpose: the two numbers are the two arguments of click.js.
+  if [[ $point =~ ^-?[0-9]+\ -?[0-9]+$ ]] && osascript -l JavaScript "$MAC_DIR/click.js" $point >/dev/null; then
+    sleep 0.5
+    return 0
+  fi
+  log "no mouse click near the corner of the window (point '$point')"
+}
+
+# type_open_path DIALOG PATH: Go to Folder (Cmd+Shift+G) of the open panel
+# takes the whole path and selects the file; the second Return opens it.
+type_open_path() {
+  send_keys super+shift+g
+  sleep 1
+  send_text "$2"
+  send_keys Return
+  sleep 1
+  send_keys Return
+}
+
 # type_save_path DIALOG PATH: the save panel takes the folder from Go to
 # Folder (Cmd+Shift+G) and the name from its name field.
 type_save_path() {
@@ -304,11 +334,20 @@ stop_log_followers() {
   : > "$FOLLOWERS_FILE"
 }
 
+# With true, launch_app starts one more process of the app (open -n): without
+# it, open hands the file to the process that is already running.
+OPEN_NEW_INSTANCE=false
+
+# launch_second_app FILE LOG: one more process of the app on FILE, while
+# another runs. Prints its pid.
+launch_second_app() { OPEN_NEW_INSTANCE=true launch_app "$1" "$2"; }
+
 # launch_app FILE LOG: opens FILE with open -a and prints the app's pid once
 # it has a window. With an empty FILE the app starts with no document.
 launch_app() {
   local file=$1 out=$2 before pid="" i
   local args=(-a "$APP_DIR" --stdout "$out.stdout" --stderr "$out.stderr")
+  $OPEN_NEW_INSTANCE && args=(-n "${args[@]}")
   [ -n "$file" ] && args+=("$file")
   before=" $(app_pids | tr '\n' ' ') "
   : > "$out"
