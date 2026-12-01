@@ -29,12 +29,17 @@ copied without it.
 ./run.sh txt-emoji --control          # one case, judged by its control_expect
 ./restore.sh ~/harness-backup         # put the user state back, checked by sha256
 ./selftest.sh                         # the probes and the PDF checks, without the app
+./upgrade.sh --to new.deb --reset-state   # an earlier release, then new.deb over it
 ```
 
-`run.sh CASE|all [--deb FILE] [--control] [--screenshots] [--keep-display] [--out DIR]`. It
+`run.sh CASE|all [--deb FILE] [--previous FILE] [--control] [--screenshots] [--keep-display] [--out DIR]`.
+`CASE` is one case, or several in one argument, separated by spaces. It
 refuses to start while the app is running or while the recovery folder has
 entries, so a recovery prompt never gets in the way. Without `--deb` the app
-must be installed already; when it is not, run.sh exits 2. Results go to `--out`,
+must be installed already; when it is not, run.sh exits 2. `--previous` is
+the `.deb` of an earlier version: it is unpacked under `--out`, not
+installed, for the cases that run two versions at once (`first_app`,
+`second_app`); without it those cases are skipped. Results go to `--out`,
 by default `$HARNESS_WORK/run-<date>` (`HARNESS_WORK` defaults to
 `~/eol-harness-work`); each case has its folder there with the generated input
 (`source/`), the copy the app opened and the app log. The display is
@@ -67,8 +72,25 @@ artifact `harness-linux-<arch>-result-<attempt>` (`<arch>` is `x86_64` or
 `mutool`, and the log of the harness step says which of them the `pdf-text`
 and `pdf-structure` cases used.
 
-The jobs are red today: `docx-xlsx-content` opens instead of being refused
-because of a known defect of the app (see [Cases](#cases)).
+The jobs are red today because of known defects of the app (see
+[Cases](#cases)): `txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end`
+open instead of being refused, and `open-twice-before-previous` shows two
+versions with the same file open.
+
+By hand the workflow also takes `build_repository`, when the build run is in
+another repository than the one the workflow runs in; `cases`, to run some
+cases and not all; `jobs`, to run only `harness` or only `upgrade`; and
+`previous_release`, the release the upgrade test starts from and the cases
+with two versions run next to the build (`v0.18.5-alpha` by default). The
+Windows and macOS workflows take the same four.
+
+A step downloads the `.deb` of that release with `fetch_release.py` and
+run.sh gets it as `--previous`; when the download fails the job goes on and
+the cases that need it are skipped. The token of the job goes to that step
+only, to read the public release: the app never runs with it.
+
+The second job of each workflow, `upgrade-<system>`, is the
+[upgrade test](#upgrade-test).
 
 After the cases, each job measures the median time they took to open their
 document, from the request to `document_ready` as `scripts/measure-open.mjs`
@@ -137,6 +159,7 @@ win\restore.ps1 C:\h\backup                  # put the user state back, checked 
 ```
 
 `run.ps1 CASE|all [-Installer FILE] [-Inputs DIR] [-Control] [-Screenshots] [-ClearDesktop] [-Out DIR]`.
+`CASE` is one case, or several in one argument, separated by spaces.
 `-Installer` runs the installer silently (`/S`) first. Exit status: 0 every
 case ok, 1 some case failed, 2 the harness could not run.
 
@@ -286,8 +309,9 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf` or `edit-kill-recover`; on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
-| `keys_before`, `type`, `keys_after` | for `open-edit-save` and `edit-kill-recover`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
+| `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
+| `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
 | `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
@@ -345,7 +369,22 @@ Outcomes:
 - `exported-as-expected`, `exported-missing-content` (`pdf-structure`) as for
   `pdf-text`; `no-pdffonts`, `no-mutool`: the tool is not there;
   `pdf-check-failed`: a tool could not read the PDF.
-- `skipped`: the case is not for this system (`platforms`).
+- `second-refused-open-elsewhere` (`open-twice`): the log of the second app
+  says the file is open in another window, the second app shows a dialog,
+  the first app still has its window and the file is as it was; with a
+  `check`, the first app then saved what the case typed.
+  `second-refused-without-dialog`: the log line and no dialog.
+  `second-opens`: the second app opened the file too. `second-open-failed`,
+  `second-open-timeout`, `second-launch-failed`. `first-closed`,
+  `first-file-changed`: the first app did not hold. `first-OUTCOME`: the
+  save of the first app ended in that outcome, for instance
+  `first-save-not-written`.
+- `no-start-screen` (`start-open-dialog`): the log of an app started with no
+  document has no `[RECOVER] candidates=N` within 60 s. `open-no-dialog`: no
+  Open dialog after the key was pressed three times. On Windows also `open-dialog-stays`:
+  the dialog was still there 20 s after the path was typed.
+- `skipped`: the case is not for this system (`platforms`), or needs
+  `--previous` and has none.
 - `open-timeout`, `launch-failed`, `no-input`, `bad-case-file`.
 
 ### Export to PDF
@@ -368,6 +407,45 @@ judged by the `[RECOVER] candidates=N` line the start screen leaves there.
 Without a `probe` it does not press Recover, so it does not show that the
 typed text comes back; with one, on Linux, it does (see below). The second
 app is closed and the recovery folder is emptied, as after every case.
+
+### A second window on the same file
+
+`open-twice` opens the input and, once it is ready, starts a second process
+of the app on the same file: on macOS with `open -n`, as `open` alone hands
+the file to the process that is already running. The log of the second
+process is `app-second.log`. The second process must log
+`[OPEN] the file is open in another window` and show its dialog; it is then
+ended, so that no key goes to its window. The first process must still be
+there with its window, and the file as it was. A case with
+`check = "zip-match"` then edits the document in the first process like
+`open-edit-save`, saves with Ctrl+S and checks the saved file.
+
+On Linux `first_app = "previous"` or `second_app = "previous"` starts that
+process from an earlier version, the one `run.sh --previous FILE` unpacks.
+The log of a first process of an earlier version is `app-previous.log`, not
+`app.log`, so its open times stay out of the open time budget.
+
+### Open from the start screen
+
+`start-open-dialog` starts the app with no document and waits for its start
+screen (`[RECOVER] candidates=N` in the log). It gives the page the focus
+with a click where the start screen has nothing to press, presses
+`keys_before` (Ctrl+O; Cmd+O on macOS) and types the path of the input into
+the native Open dialog. The click and the key are tried up to three times,
+7 s apart, until the dialog is there: a page that has just loaded may not
+have the focus of the window yet. The document must then open in that
+window, as for `open`.
+
+- Linux: the click is near the bottom left corner of the window; Ctrl+L
+  gives the GTK dialog its location field. The Return after the path may
+  only close the list of completions: a dialog that is still shown two
+  seconds later gets a second one.
+- Windows: the click is near the top left corner, under the title bar: the
+  bottom of the window can be under the taskbar. The path goes into the
+  name field of the dialog.
+- macOS: the click is near the top left corner (`mac/corner.applescript`);
+  the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
+  and a second Return opens it.
 
 ### The state of the page (Linux)
 
@@ -499,6 +577,13 @@ it opens such a file from a UTF-16 copy, and the cases with the suffix
 `.docx` and the converter reads this one as a spreadsheet, so the open is not
 refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
 
+`open-twice-before-previous` fails today: an earlier version started on a
+file the installed app has open opens it too. Versions before 0.18.6 look
+for the open files of other windows only in the temp folder, where they
+kept their own, and 0.18.6 announces its file in the cache folder. The case
+stays red until the installed app is also seen by earlier versions; its
+`control_expect` is what happens today.
+
 One case is written with the result of today, and is ok with it:
 `ods-column-width`, a known defect with no fix yet. It fails when its fix
 arrives, and the comment of its file says what to change then. Its
@@ -521,6 +606,7 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
 | `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
 | `docx-recover` | DOCX with two paragraphs | after typing and a kill, the next start gets the document to offer for recovery |
 | `docx-recover-text` (Linux) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
@@ -541,6 +627,9 @@ arrives, and the comment of its file says what to change then. Its
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
+| `open-twice` | DOCX with two paragraphs | a second app on the same file refuses it with a dialog; the first app then types a word and saves it |
+| `open-twice-after-previous` (Linux, `--previous`) | the same DOCX | an earlier version has it open: the installed app refuses it with a dialog |
+| `open-twice-before-previous` (Linux, `--previous`) | the same DOCX | the installed app has it open: an earlier version refuses it with a dialog. Today: it opens it too |
 | `potx-open` | POTX template with one slide | opens |
 | `pptx-edit-save` | PPTX with one slide covered by a text box | the saved slide has the typed word and the text |
 | `txt-big-emoji-end` (Windows, macOS) | TXT over 64 KiB, an emoji only in its last line | refused with the open error dialog |
@@ -562,6 +651,108 @@ arrives, and the comment of its file says what to change then. Its
 | `xlsx-export-pdf` | the XLSX of `xlsx-save` | the text of the exported PDF has 1234.5 as `#,##0.00` shows it, with the separators of any locale |
 | `xlsx-save` | XLSX with a number, a formatted number and a date | after typing in A2, row 1 keeps its values |
 | `xltx-open` | XLTX template with a number and a text | opens |
+
+## Upgrade test
+
+`upgrade.sh` (Linux), `win\upgrade.ps1` and `mac/upgrade.sh` install an
+earlier version, leave user state with it, install the new package over it
+without uninstalling, and check with the new version that the state is
+still there.
+
+```
+./upgrade.sh --to new.deb --reset-state                      # from v0.18.5-alpha, downloaded
+./upgrade.sh --from old.deb --to new.deb --reset-state \
+    --rounds "keep lose-recent lose-recover lose-setting"
+win\upgrade.ps1 -From old-setup.exe -To new-setup.exe -ResetState
+mac/upgrade.sh --from old.dmg --to new.dmg --reset-state
+```
+
+| option | meaning |
+|---|---|
+| `--to FILE` | the new package: `.deb`, NSIS installer or `.dmg` |
+| `--from FILE` | the package of the earlier version |
+| `--from-release TAG` | without `--from`: the release to download it from, `v0.18.5-alpha` by default. `fetch_release.py` takes the asset of this system from the releases of the public repository and checks it against the sha256 digest the release gives for it |
+| `--from-id ID`, `--to-id ID` | the identifiers of the two versions, `org.euro-office.lite` by default; `--to-id` is `--from-id` unless given. They name the folders the state is in |
+| `--rounds "ROUND..."` | the rounds to run, `keep` by default (see below) |
+| `--reset-state` | removes the state of both identifiers before each round. Without it the script stops (exit 2) when there is state |
+| `--out DIR` | where the results go: `DIR/ROUND/upgrade.json` and the logs of the round |
+
+On Windows the options are `-To`, `-From`, `-FromRelease`, `-FromId`,
+`-ToId`, `-Rounds`, `-ResetState`, `-Out`, and `-ClearDesktop` as in run.ps1.
+Exit status: 0 every check of every round went as expected, 1 some did not,
+2 the test could not run: for instance, the earlier version did not leave
+the state.
+
+The test changes the recent files, the recovery folder and a setting of the
+user it runs as. On a machine with a user, save them first with backup.sh
+and put them back after with restore.sh; `--reset-state` is for a machine
+that is thrown away after the run.
+
+A round, in order:
+
+1. The earlier version is installed. A settings file is written to its
+   config folder, as the Settings panel writes it.
+2. The earlier version opens `recent-a.docx` and `recent-b.docx` and is
+   closed each time: two recent files.
+3. It opens `killed.docx`, a word is typed, the round waits for the change
+   in `recover/ID/changes/changes0.json` and kills the app: a third recent
+   file and a document to recover.
+4. The new package is installed over it.
+5. The new version is started with no document, and then on `recent-a.docx`.
+
+The checks, each read from the log of the new version or from the disk:
+
+| check | ok when |
+|---|---|
+| `binary-is-new` | the installed binary has the sha256 of the one in the new package, and not the one the earlier version had. The two packages can have the same version string. Windows reads the exe of the installer with `7z`; without it, the check is only that the exe changed |
+| `recover-offered` | the log of the start with no document has `[RECOVER] candidates=N`, N at least 1 |
+| `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name, Windows with ten Tab and a space (`Get-ButtonKeys`); both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
+| `setting-kept` | Linux: the log of that start has `title bar mode=System source=setting`, which the app writes when it reads `title-bar.json`. Windows and macOS, where no start logs a setting: `default-folders.json` is in the config folder of `--to-id` with the bytes it was written with |
+| `log-in-cache` | the log of that start is in the cache folder of the user, not in the temp folder: 0.18.6 moved the logs and the folders of the instances there |
+| `recent-kept` | the log of the start on `recent-a.docx` has `[RECENT] editor list sent: entries=N`, N at least 3. Recovering one document and opening another add none: with the list lost, N is 1 or 2 |
+
+No check reads a path with an identifier in it, except `setting-kept` on
+Windows and macOS, which takes it from `--to-id`. The log of a start is
+found by the pid in its name (`js-debug-<start>-<pid>.log`) under the cache
+folder of the user and the temp folder, whatever folder the version keeps
+it in. So a new version with another identifier that moves the state passes
+with `--to-id` and nothing else changed, and one that leaves the state
+behind fails `recent-kept`, `recover-offered`, `recover-text` or
+`setting-kept`.
+
+`--rounds` names the rounds, each a whole run from the earlier version.
+`keep` is the test. `lose-recent`, `lose-recover` and `lose-setting` remove
+`recent-files.json`, `recover/` or the settings file from the config folder
+of `--from-id` between the two installs, as a migration that loses it
+would. Such a round is ok only when the checks of that part fail and every
+other check passes: it shows that the test sees the loss. In `upgrade.json`
+each check has `ok` and `expected_ok`, and `verdict` is `ok` when they are
+the same for every check.
+
+```json
+{
+  "date": "2026-11-29T18:50:00+00:00",
+  "from": "Euro-Office-Lite_0.18.5-alpha_amd64.deb",
+  "from_binary_sha256": "...",
+  "to": "Euro-Office-Lite_0.18.5-alpha_amd64.deb",
+  "to_binary_sha256": "...",
+  "from_id": "org.euro-office.lite",
+  "to_id": "org.euro-office.lite",
+  "lost": "recent",
+  "verdict": "ok",
+  "seconds": 79,
+  "checks": [
+    {"check": "recent-kept", "ok": false, "expected_ok": false,
+     "detail": "log: [RECENT] editor list sent: entries=1, 3 were left"}
+  ]
+}
+```
+
+In CI the jobs `upgrade-linux`, `upgrade-windows` and `upgrade-macos` run
+the four rounds against the package of the build, once per architecture.
+Each has `upgrade.json` of every round in the artifact
+`upgrade-<system>-<arch>-result-<attempt>`, and, when it fails,
+`upgrade-<system>-<arch>-diagnostics-<attempt>` with the logs of the rounds.
 
 ## result.json
 
