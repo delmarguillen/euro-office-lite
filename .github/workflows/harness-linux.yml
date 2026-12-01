@@ -89,6 +89,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools
 
+      # The checks of the harness itself, without the app: the inspector, the
+      # probes and the reading of a PDF. A failed check stops the job here.
+      - name: Harness self-test
+        run: bash tests/harness/selftest.sh
+
       - name: Run the harness
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
