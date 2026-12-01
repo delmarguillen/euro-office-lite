@@ -8,7 +8,7 @@
 # state is still there. Writes OUT/ROUND/upgrade.json for each round.
 #
 # --from is the package of the earlier version; without it the asset of the
-# release --from-release names (v0.18.5-alpha by default) is downloaded and
+# release --from-release names (v0.18.6-alpha by default) is downloaded and
 # checked against its digest (fetch_release.py). --from-id and --to-id are the
 # identifiers of the two versions, whose folders hold the state: the same
 # unless the new version changes it. What is checked is read from the log of
@@ -28,7 +28,7 @@
 UPGRADE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$UPGRADE_DIR/run.sh"
 
-DEFAULT_RELEASE=v0.18.5-alpha
+DEFAULT_RELEASE=v0.18.6-alpha
 DEFAULT_ID=org.euro-office.lite
 
 FROM=""

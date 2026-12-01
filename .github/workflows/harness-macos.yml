@@ -33,7 +33,7 @@ on:
       previous_release:
         description: "Release the upgrade test starts from"
         required: false
-        default: v0.18.5-alpha
+        default: v0.18.6-alpha
         type: string
       cases:
         description: "Cases to run: all, or names separated by spaces"
@@ -196,7 +196,7 @@ jobs:
       - name: Download the earlier release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.5-alpha' }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
           DMG_ARCH: ${{ matrix.arch }}
         run: python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DMG_ARCH}\.dmg\$" "$RUNNER_TEMP/previous"
 

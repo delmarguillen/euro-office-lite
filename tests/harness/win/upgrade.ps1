@@ -8,7 +8,7 @@
 # for each round, with the schema upgrade.sh writes.
 #
 # -From is the installer of the earlier version; without it the asset of the
-# release -FromRelease names (v0.18.5-alpha by default) is downloaded and
+# release -FromRelease names (v0.18.6-alpha by default) is downloaded and
 # checked against its digest (fetch_release.py). -FromId and -ToId are the
 # identifiers of the two versions, whose folders hold the state: the same
 # unless the new version changes it.
@@ -26,7 +26,7 @@
 param(
     [string]$To,
     [string]$From,
-    [string]$FromRelease = 'v0.18.5-alpha',
+    [string]$FromRelease = 'v0.18.6-alpha',
     [string]$FromId = 'org.euro-office.lite',
     [string]$ToId,
     [string]$Rounds = 'keep',

@@ -81,7 +81,7 @@ By hand the workflow also takes `build_repository`, when the build run is in
 another repository than the one the workflow runs in; `cases`, to run some
 cases and not all; `jobs`, to run only `harness` or only `upgrade`; and
 `previous_release`, the release the upgrade test starts from and the cases
-with two versions run next to the build (`v0.18.5-alpha` by default). The
+with two versions run next to the build (`v0.18.6-alpha` by default). The
 Windows and macOS workflows take the same four.
 
 A step downloads the `.deb` of that release with `fetch_release.py` and
@@ -660,7 +660,7 @@ without uninstalling, and check with the new version that the state is
 still there.
 
 ```
-./upgrade.sh --to new.deb --reset-state                      # from v0.18.5-alpha, downloaded
+./upgrade.sh --to new.deb --reset-state                      # from v0.18.6-alpha, downloaded
 ./upgrade.sh --from old.deb --to new.deb --reset-state \
     --rounds "keep lose-recent lose-recover lose-setting"
 win\upgrade.ps1 -From old-setup.exe -To new-setup.exe -ResetState
@@ -671,7 +671,7 @@ mac/upgrade.sh --from old.dmg --to new.dmg --reset-state
 |---|---|
 | `--to FILE` | the new package: `.deb`, NSIS installer or `.dmg` |
 | `--from FILE` | the package of the earlier version |
-| `--from-release TAG` | without `--from`: the release to download it from, `v0.18.5-alpha` by default. `fetch_release.py` takes the asset of this system from the releases of the public repository and checks it against the sha256 digest the release gives for it |
+| `--from-release TAG` | without `--from`: the release to download it from, `v0.18.6-alpha` by default. `fetch_release.py` takes the asset of this system from the releases of the public repository and checks it against the sha256 digest the release gives for it |
 | `--from-id ID`, `--to-id ID` | the identifiers of the two versions, `org.euro-office.lite` by default; `--to-id` is `--from-id` unless given. They name the folders the state is in |
 | `--rounds "ROUND..."` | the rounds to run, `keep` by default (see below) |
 | `--reset-state` | removes the state of both identifiers before each round. Without it the script stops (exit 2) when there is state |

@@ -45,7 +45,7 @@ on:
       previous_release:
         description: "Release the upgrade test starts from"
         required: false
-        default: v0.18.5-alpha
+        default: v0.18.6-alpha
         type: string
       cases:
         description: "Cases to run: all, or names separated by spaces"
@@ -83,7 +83,7 @@ concurrency:
 env:
   # The earlier version: the one the upgrade test starts from, and the one
   # the cases that run two versions at once start next to the build.
-  PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.5-alpha' }}
+  PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
 
 jobs:
   harness-linux:
