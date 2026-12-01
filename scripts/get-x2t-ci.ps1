@@ -1,7 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $targetDir = Join-Path $PSScriptRoot "..\src-tauri\binaries"
-$repo = $env:GITHUB_REPOSITORY
+# X2T_RELEASE_REPO names another repository whose release to take, for a copy
+# of this repository without one.
+$repo = if ($env:X2T_RELEASE_REPO) { $env:X2T_RELEASE_REPO } else { $env:GITHUB_REPOSITORY }
 $zipName = "x2t-binaries-windows-x64-10.0.0.169.zip"
 $tempZip = Join-Path $env:TEMP $zipName
 

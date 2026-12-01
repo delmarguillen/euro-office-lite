@@ -200,6 +200,76 @@ jobs:
           EO_SMALL_DISK: ${{ runner.temp }}/small-disk
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 real_x2t_save
 
+  # The real x2t tests of text and of saves on a nearly full disk, with the
+  # x2t of the Windows builds. The small disk is a VHDX of 64 MB on S:.
+  # It takes about 9 minutes, twice the others: it runs on main, on the rc
+  # branches, on pull requests to main and when run by hand.
+  real-x2t-windows:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/main' ||
+      contains(github.ref_name, 'rc-') ||
+      github.base_ref == 'main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
+
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ runner.os }}-cargo-tests-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-tests-
+
+      - name: Create frontend placeholder
+        shell: bash
+        run: |
+          mkdir -p src-dist
+          echo '<!doctype html><title>test placeholder</title>' > src-dist/index.html
+
+      # The job token, read-only, downloads the zip from the public release.
+      - name: Download x2t
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          X2T_RELEASE_REPO: delmarguillen/euro-office-lite
+        run: .\scripts\get-x2t-ci.ps1
+
+      - name: Create the small disk
+        shell: pwsh
+        run: .\ci\small-disk-windows.ps1 -Vhd "$env:RUNNER_TEMP\small-disk.vhdx" -SizeMB 64 -Letter S
+
+      - name: Build the tests
+        id: build
+        env:
+          TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run
+
+      - name: Real x2t text tests
+        env:
+          TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
+          EO_X2T_BINARIES: ${{ github.workspace }}\src-tauri\binaries
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored text_round_trip_tests::real_x2t
+
+      # Run even when the tests before failed: they do not depend on them.
+      - name: Real x2t save tests on a nearly full disk
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
+          EO_X2T_BINARIES: ${{ github.workspace }}\src-tauri\binaries
+          EO_SMALL_DISK: S:\small
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 real_x2t_save
+
   sdkjs-patch-tests:
     runs-on: ubuntu-22.04
 
