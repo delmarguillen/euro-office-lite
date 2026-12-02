@@ -236,6 +236,59 @@ test_do_without_page_is_a_probe_failure() {
   [[ $outcome == "probe-failed | do: the inspector on port "*" named no page" ]]
 }
 
+# --- the warning before an ODT is written ---------------------------------------------
+
+# in_save_case KEY=VALUE... -- COMMAND...: COMMAND with the functions of
+# run.sh, a case made of the pairs, and the two answers of a system's lib.sh
+# replaced by stand-ins that say what they were asked. FAKE_NO_WARNING plays a
+# build that does not ask.
+in_save_case() {
+  (
+    . "$HARNESS/run.sh"
+    sleep() { :; }
+    declare -A CASE=()
+    while [ "$1" != -- ]; do
+      CASE[${1%%=*}]=${1#*=}
+      shift
+    done
+    shift
+    press_warning_button() {
+      [ -z "${FAKE_NO_WARNING:-}" ] || return 1
+      echo "pressed $2"
+    }
+    accept_save_as() { echo "accepted Save As"; }
+    "$@"
+  )
+}
+
+test_saved_target() {
+  [ "$(in_save_case -- saved_target /c/a/text.odt)" = /c/a/text.odt ] || return 1
+  [ "$(in_save_case saved_file=text.docx -- saved_target /c/a/text.odt)" = /c/a/text.docx ] || return 1
+  [ "$(in_save_case save_as=minutes.odt -- saved_target /c/a/edit.docx)" = /c/a/minutes.odt ]
+}
+
+warning_outcome() {
+  answer_save_warning 1
+  echo "| $DETAIL"
+}
+
+test_save_warning_answers() {
+  [ "$(in_save_case -- warning_outcome)" = "| " ] || return 1
+  [ "$(in_save_case save_answer=anyway -- warning_outcome)" = $'pressed anyway\n| ' ] || return 1
+  [ "$(in_save_case save_answer=docx -- warning_outcome)" = $'pressed docx\naccepted Save As\n| ' ] || return 1
+  [ "$(FAKE_NO_WARNING=1 in_save_case save_answer=docx -- warning_outcome)" = "| no warning to answer docx" ]
+}
+
+# The keys of the GTK warning, and a refusal for an answer it does not have.
+test_warning_keys() {
+  (
+    . "$HARNESS/lib.sh"
+    [ "$(warning_keys anyway)" = "Tab Return" ] || exit 1
+    [ "$(warning_keys docx)" = "Tab Tab Return" ] || exit 1
+    ! warning_keys cancel >/dev/null
+  )
+}
+
 # --- the probes, in node, against a page made of a few objects ------------------------
 
 # A page with no editor, and one whose editor is the document editor: it has
@@ -370,6 +423,9 @@ check "a probe file that is not there: probe-failed" test_missing_probe_file
 check "a do that answers OK goes on" test_do_ok
 check "a do that throws: do-failed with its reason" test_do_error_fails
 check "a do the inspector never ran: probe-failed" test_do_without_page_is_a_probe_failure
+check "the file a save judges: the document, saved_file or save_as" test_saved_target
+check "the answers to the warning before an ODT is written" test_save_warning_answers
+check "the keys of the warning on Linux" test_warning_keys
 check_with node "a probe on a page without what it reads says what is missing" test_probe_names_what_is_missing
 check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state

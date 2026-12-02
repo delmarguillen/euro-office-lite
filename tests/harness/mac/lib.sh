@@ -273,6 +273,34 @@ type_save_path() {
   send_keys Return
 }
 
+# warning_label ANSWER: the button of the warning the app shows before it
+# writes an ODT. The alert is a sheet of the window, so press_button finds it.
+warning_label() {
+  case $1 in
+    anyway) echo "Save as ODT anyway" ;;
+    docx) echo "Save as DOCX" ;;
+    *) return 1 ;;
+  esac
+}
+
+# press_warning_button PID ANSWER: answers that warning. Fails when it does
+# not open. The wait first lets a Save As sheet before it close.
+press_warning_button() {
+  local label
+  label=$(warning_label "$2") || { log "no button for the answer $2"; return 1; }
+  sleep 2
+  press_button "$1" "$label" || return 1
+  note "warning: pressed $label"
+}
+
+# accept_save_as PID: Return in the save panel that opens next, which saves
+# under the name it offers.
+accept_save_as() {
+  sleep 2
+  activate_app
+  send_keys Return
+}
+
 dismiss_dialogs() {
   local i
   for (( i = 0; i < 5; i++ )); do

@@ -288,6 +288,9 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
 | `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf` or `edit-kill-recover`; on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save` and `edit-kill-recover`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window |
+| `save_as` | optional, for `open-save` and `open-edit-save`: a file name. The save is Save As (Ctrl+Shift+S) with that name, next to the input, typed in the native dialog, instead of Ctrl+S; the file judged is that one |
+| `save_answer` | optional, for the same actions: the button pressed in the warning the app shows before it writes an ODT, `anyway` (Save as ODT anyway) or `docx` (Save as DOCX, then Return in the Save As that follows, which saves under the name it offers). Linux presses it with the keys `warning_keys` in `lib.sh` gives, macOS by its label, Windows by the id rfd gives the button. A build that does not ask saves anyway, with `no warning to answer ...` in the detail |
+| `saved_file` | optional, for the same actions: the file the save writes when it is not the input, next to it (`text.docx` after `save_answer = "docx"`). The file judged is that one, and the input must be left as it was |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
 | `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
@@ -320,6 +323,9 @@ Outcomes:
   `.md`, left a new `[SAVE] markdown` line in the log. The editors do not
   write a document with no changes, so a case that needs a save types
   something first.
+- `save-as-no-dialog`: the case names `save_as` and Ctrl+Shift+S opened no
+  dialog within 20 s. `original-changed`: the case names `save_as` or
+  `saved_file`, that file was written, and the input changed too.
 - `saved-unchanged`, `save-failed` (a `.md`): a `[SAVE] markdown success`
   line logged after the Ctrl+S and the file byte for byte as before, or a
   new `[SAVE] markdown failed:` line. Lines already in the log before the
@@ -540,7 +546,9 @@ arrives, and the comment of its file says what to change then. Its
 | `ods-column-width` (Linux) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
-| `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
+| `odt-open` | ODT with one paragraph | after the warning before an ODT is written, answered Save as ODT anyway, the saved `content.xml` has the typed word and the paragraph |
+| `odt-save-docx` | the ODT of `odt-open` | the warning answered Save as DOCX and the Save As accepted: `text.docx` has the typed word and the paragraph, and the ODT is unchanged |
+| `odt-saveas-warning` | the DOCX of `docx-edit-save` | Save As `minutes.odt` asks first; answered Save as ODT anyway, its `content.xml` has the typed word and the first paragraph |
 | `potx-open` | POTX template with one slide | opens |
 | `pptx-edit-save` | PPTX with one slide covered by a text box | the saved slide has the typed word and the text |
 | `txt-big-emoji-end` (Windows, macOS) | TXT over 64 KiB, an emoji only in its last line | refused with the open error dialog |

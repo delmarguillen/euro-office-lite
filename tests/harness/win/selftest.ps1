@@ -86,7 +86,7 @@ function Test-Scripts {
 
 function Test-CaseFiles {
     $names = @(Get-SelectedCases 'all')
-    Assert-Equal 'number of cases' $names.Count 56
+    Assert-Equal 'number of cases' $names.Count 58
     foreach ($name in $names) {
         $case = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') ($name + '.toml'))
         $complete = ($null -ne $case) -and (Get-CaseValue $case 'input') -and (Get-CaseValue $case 'generate') -and (Get-CaseValue $case 'expect')
@@ -310,7 +310,7 @@ function Test-ShellPanels {
 
 # --- a stand-in for the app -----------------------------------------------------
 
-$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true }
+$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true; NoWarning = $false; Warning = ''; WarningPath = ''; Edited = ''; Offered = ''; Clicked = @() }
 
 function Start-Sleep { }
 function Test-Windows { return $true }
@@ -405,6 +405,8 @@ function Start-App([string]$exe, [string]$file) {
     $Fake.Dialogs = @()
     $Fake.Chords = @()
     $Fake.SaveDialog = $false
+    $Fake.Warning = ''
+    $Fake.Clicked = @()
     $Fake.Session = '1700000000000-{0}' -f $Fake.ProcessId
     $name = Split-Path -Leaf $file
     $lines = @('[OPEN] success editor_bin=10 bytes media_files=0', ('[RECOVER] begin session=' + $Fake.Session + ' bytes=10'), '[EO] Document ready: docType=word')
@@ -483,29 +485,99 @@ function Save-FakeDocument {
     New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $row; 'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>' }
 }
 
-# Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns.
+# Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns;
+# the text typed in the document is kept for what the dialog saves.
 function Open-FakeSaveDialog {
+    $Fake.Edited = $Fake.Typed
+    $Fake.Offered = ''
     $Fake.SaveDialog = $true
     $Fake.Typed = ''
     $Fake.Dialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]3; Title = 'Save As' })
 }
 
-# Return in the Save As dialog: a PDF with the text of the document, at the
-# path that was typed.
+# A fixed build asks before it writes an ODT; with NoWarning, the stand-in
+# plays a build that does not.
+function Test-FakeAsks([string]$path) {
+    if ($Fake.NoWarning) { return $false }
+    return ($path -like '*.odt')
+}
+
+# The warning before an ODT is written, by Ctrl+S or by Save As to $path.
+function Show-FakeWarning([string]$from, [string]$path) {
+    $Fake.Warning = $from
+    $Fake.WarningPath = $path
+    $Fake.Dialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]4; Title = 'Save as ODT?' })
+}
+
+# A DOCX saved from an ODT input: its text and what was typed.
+function Save-FakeDocxAs([string]$path) {
+    New-Zip $path @{ 'word/document.xml' = '<w:t>Harness ODT text' + $Fake.Edited + '</w:t>' }
+}
+
+# An ODT saved from a DOCX input: its first paragraph and what was typed.
+function Save-FakeOdtAs([string]$path) {
+    New-Zip $path @{ 'content.xml' = '<text:p>Paragraph 0: the quick brown fox' + $Fake.Edited + '</text:p>' }
+}
+
+# Save as DOCX: Save As offering the name of the document as .docx.
+function Open-FakeDocxSaveAs {
+    Open-FakeSaveDialog
+    $Fake.Offered = [System.IO.Path]::ChangeExtension($Fake.File, '.docx')
+}
+
+# The buttons of the warning by their ids: 1004 Save as DOCX, 1008 Save as ODT
+# anyway. Any other id closes it, as Cancel does.
+function Click-TaskDialogButton([IntPtr]$dialog, [int]$id) {
+    $Fake.Clicked += $id
+    $Fake.Dialogs = @()
+    $from = $Fake.Warning
+    $Fake.Warning = ''
+    if ($id -eq 1004) { Open-FakeDocxSaveAs; return }
+    if ($id -ne 1008) { return }
+    if ($from -eq 'save-as') { Save-FakeOdtAs $Fake.WarningPath; return }
+    Save-FakeDocument
+}
+
+# Return in the Save As dialog: the file at the path that was typed, or at
+# the name it offered. An ODT asks first; a PDF holds the text of the document.
 function Save-FakeExport {
     $Fake.SaveDialog = $false
+    $path = $Fake.Typed
+    if (-not $path) { $path = $Fake.Offered }
     if ($Fake.WritesNothing) { return }
+    if (Test-FakeAsks $path) { Show-FakeWarning 'save-as' $path; return }
+    if ($path -like '*.docx') { Save-FakeDocxAs $path; return }
+    if ($path -like '*.odt') { Save-FakeOdtAs $path; return }
     $lines = @('1234.5', '1,234.50', '3/5/2026')
     if ($Fake.File -like '*.docx') { $lines = @('Paragraph 0: the quick brown fox jumps over the lazy dog.') }
-    New-Pdf $Fake.Typed $lines
+    New-Pdf $path $lines
+}
+
+# Return presses the default button: Save in Save As, Save as DOCX in the
+# warning.
+function Press-FakeReturn {
+    if ($Fake.Warning) {
+        Click-TaskDialogButton ([IntPtr]4) 1004
+        return
+    }
+    $saving = $Fake.SaveDialog
+    $Fake.Dialogs = @()
+    if ($saving) { Save-FakeExport }
+}
+
+function Press-FakeCtrlS {
+    if (Test-FakeAsks $Fake.File) {
+        Show-FakeWarning 'ctrl+s' $Fake.File
+        return
+    }
+    Save-FakeDocument
 }
 
 function Send-KeyChord([int[]]$codes) {
     $chord = Format-Codes $codes
     $Fake.Chords += $chord
-    if ($chord -eq '0D' -and $Fake.SaveDialog) { Save-FakeExport }
-    if ($chord -eq '0D') { $Fake.Dialogs = @() }
-    if ($chord -eq '11 53') { Save-FakeDocument }
+    if ($chord -eq '0D') { Press-FakeReturn }
+    if ($chord -eq '11 53') { Press-FakeCtrlS }
     if ($chord -eq '11 10 53') { Open-FakeSaveDialog }
 }
 
@@ -532,7 +604,7 @@ function Test-FullRun([string]$inputs) {
         $wantedNotOk = 'docx-export-pdf=no-pdftotext xlsx-export-pdf=no-pdftotext'
     }
     Assert-Equal 'all: exit status' $status $wantedStatus
-    Assert-Equal 'all: cases in result.json' @($result.cases).Count 56
+    Assert-Equal 'all: cases in result.json' @($result.cases).Count 58
     # The cases that ask the page for its state or read the structure of a PDF are for Linux.
     $skipped = @($result.cases | Where-Object { $_.observed -eq 'skipped' } | ForEach-Object { $_.case })
     Assert-Equal 'all: cases skipped on Windows' ($skipped -join ' ') 'docx-fonts-glyphs docx-recover-text docx-refused-start docx-symbols-export-pdf docx-toc-fields ods-column-width txt-big-emoji-end-linux txt-emoji-linux txt-utf16-bom-emoji-linux xlsx-cell-style-border-side xlsx-cell-style-state'
@@ -631,6 +703,35 @@ function Test-RecoveryRun([string]$inputs) {
     $status = Invoke-Harness $options
     $Fake.KeepsRecovery = $true
     Assert-Equal 'lost recovery: observed and exit status' ((Read-Result $options).cases[0].observed + ' ' + $status) 'recovery-not-offered 1'
+}
+
+function Get-OdtCaseRun([string]$inputs, [string]$name, [string]$outName) {
+    $options = New-FakeOptions $name $inputs $false $outName
+    $status = Invoke-Harness $options
+    $only = (Read-Result $options).cases[0]
+    return @{ Status = $status; Case = $only; Dir = (Join-Path $options.Out $name) }
+}
+
+# The warning before an ODT is written is answered by the id of its button,
+# never with Return, which would press Save as DOCX.
+function Test-OdtWarningRuns([string]$inputs) {
+    $run = Get-OdtCaseRun $inputs 'odt-open' 'run-odt-keep'
+    Assert-Equal 'odt keep: observed' $run.Case.observed 'saved-as-expected'
+    Assert-Equal 'odt keep: the button clicked' ($Fake.Clicked -join ' ') '1008'
+    $run = Get-OdtCaseRun $inputs 'odt-save-docx' 'run-odt-docx'
+    Assert-Equal 'odt docx: observed' $run.Case.observed 'saved-as-expected'
+    Assert-Equal 'odt docx: the button clicked' ($Fake.Clicked -join ' ') '1004'
+    $odt = Join-Path $run.Dir 'text.odt'
+    $source = Join-Path (Join-Path $run.Dir 'source') 'text.odt'
+    Assert-Equal 'odt docx: the ODT is left as it was' (Test-SameBytes $odt $source) $true
+    $run = Get-OdtCaseRun $inputs 'odt-saveas-warning' 'run-odt-saveas'
+    Assert-Equal 'odt save as: observed' $run.Case.observed 'saved-as-expected'
+    Assert-Equal 'odt save as: the button clicked' ($Fake.Clicked -join ' ') '1008'
+    $Fake.NoWarning = $true
+    $run = Get-OdtCaseRun $inputs 'odt-open' 'run-odt-no-warning'
+    $Fake.NoWarning = $false
+    Assert-Equal 'odt without a warning: still saved' $run.Case.observed 'saved-as-expected'
+    Assert-Equal 'odt without a warning: noted' $run.Case.detail.Contains('no warning to answer anyway') $true
 }
 
 function Test-ControlRun([string]$inputs) {
@@ -733,6 +834,7 @@ Test-MarkdownSaveOutcomes $TestInputs
 Test-ExportNotWritten $TestInputs
 Test-RecoveryRun $TestInputs
 Test-ControlRun $TestInputs
+Test-OdtWarningRuns $TestInputs
 Test-BadInputs $TestInputs
 Test-RefusesBusyMachine $TestInputs
 Test-BackupRestore

@@ -1,0 +1,16 @@
+# Open a DOCX, type a word at the end, Save As a name ending in .odt: the app
+# asks before it writes an ODT, the case answers "Save as ODT anyway", and the
+# ODT holds the new word and the old paragraphs.
+description = "DOCX: open, type at the end, Save As minutes.odt, Save as ODT anyway; its content.xml has the new text and the old paragraphs"
+generate = "mkdocx.py 3"
+input = "edit.docx"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = " Harness131odt"
+save_as = "minutes.odt"
+save_answer = "anyway"
+check = "zip-match"
+match_1 = 'content.xml Harness131odt'
+match_2 = 'content.xml Paragraph 0: the quick brown fox'
+expect = "saved-as-expected"
+screenshot = "on-failure"
