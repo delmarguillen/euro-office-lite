@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Fri, 13 Nov 2026 13:19:05 +0100
+Subject: [PATCH 01/11] fix(OdfFile): convert each section's headers and
+ footers once
+
+A DOCX section without its own header or footer of a type inherits the
+one of the previous section. The DOCX to ODT converter kept these
+references in one list and added every later section's references to
+it. Each new section then converted all headers and footers seen so far
+and kept only the last one of each type. The output was right, but a
+document with N sections converted N(N+1)/2 footers, and every discarded
+copy left its automatic text styles in styles.xml. A 39-section document
+with text boxes in its footers took about three minutes to save as ODT,
+and its styles.xml grew from 1.3 MB to 15.7 MB.
+
+A section's reference now replaces the inherited one of the same type,
+so the list holds at most one reference per type. A section may list
+two references of the same type; the section converter uses the last
+one, so the last reference of the type is the one that gets replaced.
+
+The first new test converts a document with four sections: three with
+their own footer and one that inherits the last footer. It checks the
+footer of every master page and that every automatic text style in
+styles.xml is used. The second converts a document whose first section
+lists two default footers and checks that the second section shows its
+own footer.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+Origin: Euro-Office/core#327 306443a100f09650cd659ddd75dd62d799d32af1
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp | 51 +++++++++++++---------
+ 1 file changed, 30 insertions(+), 21 deletions(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index 12f533f51..22c66de5e 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -2013,35 +2013,44 @@ void DocxConverter::convert( ComplexTypes::Word::CShading* shading, _CP_OPT(odf_
+ 		}
+ 	}
+ }
+-void DocxConverter::apply_HF_from(OOX::Logic::CSectionProperty *props, OOX::Logic::CSectionProperty *other)
++// A section keeps the inherited header/footer of every type it does not define itself. The section
++// converter converts every reference in the list and the last one of each type wins, so the reference
++// replaces the last one of the same type (a section may list a type twice) or is added if there is none.
++static void set_hdr_ftr_ref(std::vector<nullable<ComplexTypes::Word::CHdrFtrRef>> & refs,
++							const nullable<ComplexTypes::Word::CHdrFtrRef> & other)
+ {
+-	if (props == NULL || other== NULL)return;
++	if (false == other.IsInit()) return;
+ 
+-	if (other->m_arrFooterReference.size() > 0)
+-	{
+-		for (size_t i =0 ; i < other->m_arrFooterReference.size() ; i++)
+-		{
+-			nullable < ComplexTypes::Word::CHdrFtrRef> ref; ref.Init();
++	nullable < ComplexTypes::Word::CHdrFtrRef> ref; ref.Init();
+ 
+-			ref->m_oId= other->m_arrFooterReference[i]->m_oId;
+-			ref->m_oType= other->m_arrFooterReference[i]->m_oType;
++	ref->m_oId= other->m_oId;
++	ref->m_oType= other->m_oType;
+ 
+-			props->m_arrFooterReference.push_back(ref);
+-		}
+-		
+-	}
+-	if (other->m_arrHeaderReference.size() > 0)
++	const int type = other->m_oType.IsInit() ? other->m_oType->GetValue() : 0;
++	for (size_t i = refs.size(); i > 0; i--)
+ 	{
+-		for (size_t i =0 ; i < other->m_arrHeaderReference.size() ; i++)
+-		{
+-			nullable < ComplexTypes::Word::CHdrFtrRef> ref; ref.Init();
++		if (false == refs[i - 1].IsInit()) continue;
+ 
+-			ref->m_oId= other->m_arrHeaderReference[i]->m_oId;
+-			ref->m_oType= other->m_arrHeaderReference[i]->m_oType;
+-
+-			props->m_arrHeaderReference.push_back(ref);
++		if ((refs[i - 1]->m_oType.IsInit() ? refs[i - 1]->m_oType->GetValue() : 0) == type)
++		{
++			refs[i - 1] = ref;
++			return;
+ 		}
+ 	}
++	refs.push_back(ref);
++}
++void DocxConverter::apply_HF_from(OOX::Logic::CSectionProperty *props, OOX::Logic::CSectionProperty *other)
++{
++	if (props == NULL || other== NULL)return;
++
++	for (size_t i =0 ; i < other->m_arrFooterReference.size() ; i++)
++	{
++		set_hdr_ftr_ref(props->m_arrFooterReference, other->m_arrFooterReference[i]);
++	}
++	for (size_t i =0 ; i < other->m_arrHeaderReference.size() ; i++)
++	{
++		set_hdr_ftr_ref(props->m_arrHeaderReference, other->m_arrHeaderReference[i]);
++	}
+ }
+ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool bSection, const std::wstring& master_name, bool bAlways)
+ {

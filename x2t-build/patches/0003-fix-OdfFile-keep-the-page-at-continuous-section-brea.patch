@@ -1,0 +1,293 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Thu, 26 Nov 2026 17:36:37 +0100
+Subject: [PATCH 03/11] fix(OdfFile): keep the page at continuous section
+ breaks in DOCX -> ODT (#335)
+
+* fix(OdfFile): keep the page at continuous section breaks in DOCX -> ODT
+
+A continuous section break does not start a new page in Word, and
+LibreOffice imports it as a text section without a page break; only a
+change of orientation turns it into a new page. The ODT writer treated a
+section with the same column count as its predecessor as a page section
+and gave it a new master page, also when the break was continuous. In ODF
+a paragraph that names a master page starts a new page, so every such
+section began on a new page. This also hits every ODT that is opened and
+saved again, because the saved text sections come back as continuous
+section breaks: LibreOffice then shows one extra page per section or
+index.
+
+Keep the current master page for a continuous section break when the
+column count and the orientation stay the same and the section brings no
+headers, footers or title page of its own. The first section and all
+other section breaks are converted as before.
+
+Tested with a new test_odf case (DOCX with four continuous sections,
+orientation change before the third): it fails without the fix and
+passes with it. All ctest suites and the conversion test pass.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* fix(OdfFile): keep line numbering of a continuous section in DOCX -> ODT
+
+The previous commit skips the page conversion of a continuous section
+that keeps the page. That conversion also writes the line numbering
+settings, so a document whose line numbering is set only on such a
+section lost it. Keep the page only when the section has no line
+numbering or the previous section has it too; in that case the previous
+section has already written the settings.
+
+Tested with a new test_odf case (three continuous sections, line
+numbering only on the middle one): it fails without this change and
+passes with it.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* fix(OdfFile): keep margins and page numbers of a kept continuous section
+
+A continuous section that keeps the page skipped its whole page
+conversion, so its own left and right margins, page number restart and
+page number format were lost when they differed from the previous
+section. Before, such a section started a new page but had the right
+margins and numbering.
+
+Left and right margins that differ from the page's now become the
+indents of a text section (fo:margin-left/right of its section style),
+as LibreOffice's DOC import does. The following section starts a new
+text section without indents, also when it starts a new page. A
+section inside a text section with columns still gets a new page with
+its margins, as before.
+
+ODF restarts page numbers and changes their format only with a new
+master page, so a continuous section with w:pgNumType w:start or
+another number format starts a new page again, as before.
+
+A new text section now first moves elements that are still open (a
+table whose first paragraph starts the section) to the end of the
+previous section instead of the document root, so they keep their
+order; before, they ended up in front of all sections.
+
+Tested with two new test_odf cases, one for the indents and one for the
+page numbers: both fail without this change and pass with it.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* test(OdfFile): keep a table in order when its first paragraph starts a section
+
+A section that starts with a table opens its text section from the
+table's first paragraph, while the table is still open. The previous
+commit moves such a table to the end of the previous section instead of
+the document root, where it ended up in front of all sections. Add a
+test for that and correct the comment in add_section(): the table goes
+to the previous section, not to the one it starts.
+
+Tested with a new test_odf case (a two-column section, then a
+one-column section that starts with a table): it fails without the
+flush_section() call in add_section() and passes with it.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+---------
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+Origin: Euro-Office/core#335 c58deb308cdf3459756945e5abda146866a0a7cb
+Backport-Note: conflicts in DocxConverter.cpp resolved by keeping NULL where Euro-Office has nullptr (their clang-tidy cleanup is not ported); tests and build files of Euro-Office dropped
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp    | 63 ++++++++++++++++++-
+ OdfFile/Writer/Converter/DocxConverter.h      |  3 +
+ .../Writer/Format/odt_conversion_context.cpp  | 20 ++++++
+ .../Writer/Format/odt_conversion_context.h    |  1 +
+ 4 files changed, 86 insertions(+), 1 deletion(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index 13351424d..0dffdd5ab 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -132,6 +132,39 @@ namespace Oox2Odf
+ 			&& props->m_oPgSz->m_oOrient->GetValue() == SimpleTypes::pageorientLandscape;
+ 	}
+ 
++	int page_number_format(OOX::Logic::CSectionProperty* props)
++	{
++		return props->m_oPgNumType.IsInit() && props->m_oPgNumType->m_oFmt.IsInit()
++			? props->m_oPgNumType->m_oFmt->GetValue() : SimpleTypes::numberformatDecimal;
++	}
++
++	// A continuous section break does not start a new page, unless the orientation changes (as in Word and
++	// LibreOffice). Only sections without their own headers, footers or title page keep the page here.
++	bool keeps_page(OOX::Logic::CSectionProperty* prev, OOX::Logic::CSectionProperty* props)
++	{
++		if (!prev || !props) return false;
++		if (!props->m_oType.IsInit() || !props->m_oType->m_oVal.IsInit()
++			|| props->m_oType->m_oVal->GetValue() != SimpleTypes::sectionmarkContinious)
++			return false;
++		if (props->m_oTitlePg.IsInit() || !props->m_arrHeaderReference.empty() || !props->m_arrFooterReference.empty())
++			return false;
++		// The line numbering settings are written by the section conversion that is skipped here; the previous section
++		// has already written them if it has line numbering too.
++		if (props->m_oLnNumType.IsInit() && !prev->m_oLnNumType.IsInit())
++			return false;
++		// ODF restarts page numbers (style:page-number) and changes their format only with a new master page.
++		if ((props->m_oPgNumType.IsInit() && props->m_oPgNumType->m_oStart.IsInit())
++			|| page_number_format(prev) != page_number_format(props))
++			return false;
++		return is_landscape(prev) == is_landscape(props);
++	}
++
++	// Difference between two left (or right) margins in points, 0 if one of them is not set.
++	double margin_difference(SimpleTypes::CTwipsMeasure* margin, SimpleTypes::CTwipsMeasure* page_margin)
++	{
++		return margin && page_margin ? margin->ToPoints() - page_margin->ToPoints() : 0;
++	}
++
+ DocxConverter::DocxConverter(const std::wstring & path, bool bTemplate) : docx_flat_document(NULL), docx_document(NULL)
+ {
+     const OOX::CPath oox_path(std::wstring(path.c_str()));
+@@ -316,6 +349,7 @@ void DocxConverter::convert_document()
+ 		sections[i].bFirst = (i == 0);
+ 		sections[i].bTurnsPage = i > 0 && sections[i - 1].props && sections[i].props
+ 			&& is_landscape(sections[i - 1].props) != is_landscape(sections[i].props);
++		sections[i].bKeepPage = i > 0 && sections[i].bContinue && keeps_page(sections[i - 1].props, sections[i].props);
+ 	}
+ 
+ 	convert(doc->m_oSectPr.GetPointer(), false, L"Standard", true);
+@@ -2077,12 +2111,38 @@ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool b
+ 							const std::wstring& master_name, bool bAlways, bool bPageStart)
+ {
+ 	if (oox_section_pr == NULL) return;
++	const bool bKeepPage = current_section_properties && current_section_properties->bKeepPage;
+ 	const bool first_section = current_section_properties && current_section_properties->bFirst;
+ 	const bool turns_page = current_section_properties && current_section_properties->bTurnsPage;
+ 	current_section_properties = NULL;
+ 
+ 	odt_context->text_context()->set_type_break(-1, 0);
+ 
++	if (bKeepPage) // same columns, continuous: no new master page, so no page break
++	{
++		// Left and right margins that differ from the page's become the indents of a text section; a section
++		// with the page's margins after an indented one needs a new text section without indents.
++		double left = 0, right = 0;
++		if (page_section_properties && page_section_properties->m_oPgMar.IsInit() && oox_section_pr->m_oPgMar.IsInit())
++		{
++			left = margin_difference(oox_section_pr->m_oPgMar->m_oLeft.GetPointer(),
++				page_section_properties->m_oPgMar->m_oLeft.GetPointer());
++			right = margin_difference(oox_section_pr->m_oPgMar->m_oRight.GetPointer(),
++				page_section_properties->m_oPgMar->m_oRight.GetPointer());
++		}
++		if (left == 0 && right == 0 && !bSectionIndents)
++			return;
++		if (odt_context->get_current_section_columns() < 2)
++		{
++			odt_context->add_section(true);
++			odt_context->set_section_margins(left, right);
++			bSectionIndents = left != 0 || right != 0;
++			return;
++		}
++		// inside a text section with columns: a new page with the section's margins, as before
++	}
++	page_section_properties = oox_section_pr;
++
+ 	bool continuous = false;
+ 
+ 	if (oox_section_pr->m_oType.IsInit() && oox_section_pr->m_oType->m_oVal.IsInit())
+@@ -2438,10 +2498,11 @@ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool b
+ 			//nullable<ComplexTypes::Word::CRel                            > m_oPrinterSettings;
+ 			//nullable<OOX::Logic::CSectPrChange                           > m_oSectPrChange;
+ //--------------------------------------------------------------------------------------------------------------------------------------------		
+-	if (bSection)
++	if (bSection || bSectionIndents) // a new page section also ends the indents of a kept section
+ 	{
+ 		odt_context->add_section(continuous);
+ 	}
++	bSectionIndents = false;
+ 	if ( oox_section_pr->m_oCols.IsInit() )
+ 	{
+ 		int num_columns = oox_section_pr->m_oCols->m_oNum.IsInit() ? oox_section_pr->m_oCols->m_oNum->GetValue() : 1;
+diff --git a/OdfFile/Writer/Converter/DocxConverter.h b/OdfFile/Writer/Converter/DocxConverter.h
+index 52df32857..6257f2e04 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.h
++++ b/OdfFile/Writer/Converter/DocxConverter.h
+@@ -178,6 +178,7 @@ namespace Oox2Odf
+             size_t start_para = 0;
+             size_t end_para = 0;
+ 			bool bContinue = false;
++			bool bKeepPage = false;
+ 			bool bFirst = false;		// the first section of the document
+ 			bool bTurnsPage = false;	// its page orientation differs from the previous section's
+ 		} *current_section_properties;
+@@ -188,6 +189,8 @@ namespace Oox2Odf
+ 		NSBinPptxRW::CDrawingConverter *drawingConverter;
+ 		odf_writer::odt_conversion_context *odt_context;
+         OOX::Logic::CSectionProperty *last_section_properties;
++		OOX::Logic::CSectionProperty *page_section_properties = NULL; // the section whose margins the current page uses
++		bool bSectionIndents = false; // the current text section has left or right indents
+ 
+ 		void apply_HF_from(OOX::Logic::CSectionProperty *props, OOX::Logic::CSectionProperty *other);
+ 		
+diff --git a/OdfFile/Writer/Format/odt_conversion_context.cpp b/OdfFile/Writer/Format/odt_conversion_context.cpp
+index e4fb22f53..205d42518 100644
+--- a/OdfFile/Writer/Format/odt_conversion_context.cpp
++++ b/OdfFile/Writer/Format/odt_conversion_context.cpp
+@@ -1097,6 +1097,9 @@ int odt_conversion_context::get_current_section_columns()
+ }
+ void odt_conversion_context::add_section(bool continuous)
+ {
++	// Elements still open (a table whose first paragraph starts the new section) go to the end of the previous
++	// section, so they keep their order; only elements before the first section go to the root.
++	flush_section();
+ //--dump first elements to root------------------------------------------------
+ 	for (size_t i = 0; i< current_root_elements_.size(); i++)
+ 	{
+@@ -1109,6 +1112,7 @@ void odt_conversion_context::add_section(bool continuous)
+ 	
+ 	state.empty			= true;
+ 	state.continuous	= continuous;
++	state.count_columns	= 1;
+ //----------------------------------------------------------------
+ 	styles_context()->create_style(L"", odf_types::style_family::Section, true, false, -1);		
+ 
+@@ -1162,6 +1166,22 @@ void odt_conversion_context::add_section_columns(int count, double space_pt, boo
+ 		}
+ 	}
+ }
++void odt_conversion_context::set_section_margins(double left_pt, double right_pt)
++{
++	if (sections_.empty() || (left_pt == 0 && right_pt == 0)) return;
++
++	style* style_ = dynamic_cast<style*>(sections_.back().style_elm.get());
++	if (!style_)return;
++
++	style_section_properties* section_properties = style_->content_.add_get_style_section_properties();
++
++	if (left_pt != 0)
++		section_properties->common_horizontal_margin_attlist_.fo_margin_left_ =
++			length(length(left_pt, length::pt).get_value_unit(length::cm), length::cm);
++	if (right_pt != 0)
++		section_properties->common_horizontal_margin_attlist_.fo_margin_right_ =
++			length(length(right_pt, length::pt).get_value_unit(length::cm), length::cm);
++}
+ void odt_conversion_context::add_section_column(std::vector<std::pair<double, double>> width_space)
+ {
+ 	if (sections_.empty() || width_space.empty()) return;
+diff --git a/OdfFile/Writer/Format/odt_conversion_context.h b/OdfFile/Writer/Format/odt_conversion_context.h
+index 920073838..f943e1b06 100644
+--- a/OdfFile/Writer/Format/odt_conversion_context.h
++++ b/OdfFile/Writer/Format/odt_conversion_context.h
+@@ -147,6 +147,7 @@ public:
+ 	void	add_section					(bool continuous);
+ 	void	add_section_columns			(int count, double space_pt, bool separator, bool flag );
+ 	void	add_section_column			(std::vector<std::pair<double,double>> width_space);
++	void	set_section_margins			(double left_pt, double right_pt);
+ 	int		get_current_section_columns	();
+ 	void	flush_section				();
+ 

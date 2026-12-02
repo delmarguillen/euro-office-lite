@@ -1,0 +1,221 @@
+name: Build x2t Linux x64 from source (measurement)
+
+# Builds x2t and the libraries it loads from ONLYOFFICE core v10.0.0.169 plus the
+# patches of x2t-build/patches, to measure what the build costs (time, disk,
+# memory) and whether the result fixes the ODF defects of the official x2t.
+# It publishes nothing: no release, no environment, no secrets. The results are
+# artifacts and the job summaries.
+#
+# Two jobs, because a job may run for six hours at most:
+#   thirdparty  boost, ICU, OpenSSL and V8, packed and kept in the Actions cache;
+#   core        the core projects and x2t, the package and the checks.
+# The cache belongs to the branch the workflow runs on: run it again on the same
+# branch to reuse it. Change THIRDPARTY_KEY to build the third-party part again.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-x2t-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  THIRDPARTY_KEY: x2t-thirdparty-linux-x64-v10.0.0.169-1
+  OFFICIAL_ZIP: x2t-binaries-linux-x64-10.0.0.169.zip
+  OFFICIAL_ZIP_SHA256: 5443749c7ce3df9353551570976f3487479d0ca5bb43e05553837d24e9d4e077
+  # The public repository, whose 'dependencies' release holds the official zip.
+  OFFICIAL_ZIP_REPO: delmarguillen/euro-office-lite
+
+jobs:
+  thirdparty:
+    name: Third-party libraries and V8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        run: |
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          x2t-build/ci/prepare-runner.sh "$RUNNER_TEMP/x2t-logs"
+
+      - name: Start the memory and disk monitor
+        run: |
+          nohup x2t-build/ci/monitor.sh "$LOGS/monitor.csv" "$WORK" > /dev/null 2>&1 &
+          disown
+
+      - name: Restore the third-party pack from the cache
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/x2t-thirdparty.tar.zst
+          key: ${{ env.THIRDPARTY_KEY }}
+
+      - name: Fetch sources and toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: x2t-build/ci/stage.sh "$LOGS" fetch-sources x2t-build/fetch-sources.sh "$WORK"
+
+      - name: Build boost, ICU, OpenSSL and the other third-party libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: x2t-build/ci/stage.sh "$LOGS" thirdparty python3 x2t-build/build_x2t.py "$WORK" thirdparty
+
+      - name: Build V8
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: x2t-build/ci/stage.sh "$LOGS" v8 python3 x2t-build/build_x2t.py "$WORK" v8
+
+      - name: Pack the third-party libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" pack-thirdparty x2t-build/ci/pack-thirdparty.sh "$WORK" "$RUNNER_TEMP/x2t-thirdparty.tar.zst"
+          V8="$WORK/core/Common/3dParty/v8_89"
+          {
+            echo "- Third-party folder after the build: $(du -sh "$WORK/core/Common/3dParty" | cut -f1)"
+            echo "- of which V8 (checkout, depot_tools and objects): $(du -sh "$V8" | cut -f1)"
+            echo "- libv8_monolith.a: $(du -h "$V8/v8/out.gn/linux_64/obj/libv8_monolith.a" | cut -f1)"
+            echo "- Sysroot, Qt, Python and CMake: $(du -shc "$WORK/build_tools/tools/linux" "$WORK/tools" | tail -1 | cut -f1)"
+          } >> "$LOGS/facts.md"
+
+      - name: Save the third-party pack to the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/x2t-thirdparty.tar.zst
+          key: ${{ env.THIRDPARTY_KEY }}
+
+      - name: Upload the third-party pack for the next job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-thirdparty-linux-x64
+          path: ${{ runner.temp }}/x2t-thirdparty.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Summary
+        if: always()
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          {
+            echo "- Third-party pack restored from the cache: ${CACHE_HIT:-false}"
+            if [ -f "$RUNNER_TEMP/x2t-thirdparty.tar.zst" ]; then
+              echo "- Third-party pack (what the cache holds): $(du -h "$RUNNER_TEMP/x2t-thirdparty.tar.zst" | cut -f1), sha256 $(sha256sum "$RUNNER_TEMP/x2t-thirdparty.tar.zst" | cut -c1-16)…"
+            fi
+          } >> "$LOGS/facts.md"
+          x2t-build/ci/summary.sh "Job thirdparty" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-thirdparty
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14
+
+  core:
+    name: core, x2t and checks
+    needs: thirdparty
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        run: |
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          x2t-build/ci/prepare-runner.sh "$RUNNER_TEMP/x2t-logs"
+
+      - name: Start the memory and disk monitor
+        run: |
+          nohup x2t-build/ci/monitor.sh "$LOGS/monitor.csv" "$WORK" > /dev/null 2>&1 &
+          disown
+
+      - name: Fetch sources and toolchain
+        run: x2t-build/ci/stage.sh "$LOGS" fetch-sources x2t-build/fetch-sources.sh "$WORK"
+
+      - name: Download the third-party pack
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: x2t-thirdparty-linux-x64
+          path: ${{ runner.temp }}
+
+      - name: Unpack the third-party pack
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" unpack-thirdparty tar --zstd -xf "$RUNNER_TEMP/x2t-thirdparty.tar.zst" -C "$WORK/core/Common/3dParty"
+          rm -f "$RUNNER_TEMP/x2t-thirdparty.tar.zst"
+
+      - name: Build the core projects and x2t
+        run: x2t-build/ci/stage.sh "$LOGS" core python3 x2t-build/build_x2t.py "$WORK" core
+
+      - name: Download the official x2t
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$OFFICIAL_ZIP" "https://github.com/$OFFICIAL_ZIP_REPO/releases/download/dependencies/$OFFICIAL_ZIP"
+          ACTUAL="$(sha256sum "$RUNNER_TEMP/$OFFICIAL_ZIP" | cut -d' ' -f1)"
+          if [ "$ACTUAL" != "$OFFICIAL_ZIP_SHA256" ]; then
+            echo "ERROR: sha256 of $OFFICIAL_ZIP is $ACTUAL, expected $OFFICIAL_ZIP_SHA256"
+            exit 1
+          fi
+          mkdir -p "$WORK/official"
+          unzip -q "$RUNNER_TEMP/$OFFICIAL_ZIP" -d "$WORK/official"
+
+      - name: Package
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" package x2t-build/package.sh "$WORK" "$WORK/out/x2t-own" "$WORK/official"
+          mkdir -p "$RUNNER_TEMP/dist"
+          (cd "$WORK/out/x2t-own" && zip -qr "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" .)
+          {
+            echo "- core/build after the build: $(du -sh "$WORK/core/build" | cut -f1); whole core folder: $(du -sh "$WORK/core" | cut -f1)"
+            echo "- x2t: $(stat -c %s "$WORK/out/x2t-own/x2t") bytes, sha256 $(sha256sum "$WORK/out/x2t-own/x2t" | cut -d' ' -f1)"
+            echo "- Zip: $(du -h "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" | cut -f1), sha256 $(sha256sum "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" | cut -d' ' -f1)"
+          } >> "$LOGS/facts.md"
+
+      - name: Upload x2t
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-own-linux-x64
+          path: ${{ runner.temp }}/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Install what the checks need
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" check-tools bash -c '
+            pip install --quiet --break-system-packages python-docx openpyxl python-pptx Pillow lxml &&
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-calc'
+
+      - name: Check the result against the official x2t
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" verify x2t-build/verify.sh "$WORK/out/x2t-own" "$WORK/official" "$WORK/verify"
+
+      - name: Summary
+        if: always()
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          x2t-build/ci/summary.sh "Job core" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$WORK/verify/report.md" ]; then
+            cp "$WORK/verify/report.md" "$LOGS/report.md"
+            cat "$WORK/verify/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload logs and report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-core
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14

@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Tue, 24 Nov 2026 20:56:47 +0100
+Subject: [PATCH 04/11] fix(OdfFile): keep ODS percentage formats that are not
+ built-in ones (#431)
+
+* fix(OdfFile): keep ODS percentage formats that are not built-in ones
+
+When an ODS file is converted to XLSX, a percentage format was replaced
+by Excel's built-in format 10 (0.00%) whenever its code contained
+"0.00%", and by the built-in format 9 (0%) whenever it contained "0%".
+The format's own code was dropped. So a percentage with one or three
+decimals showed no decimals (2.4% became 2%, 0.099% became 0%), a
+percentage with a thousands separator lost the separator (3,300.00%
+became 3300.00%), and a colour or a second section for negative values
+was lost. Saving the file kept the wrong format.
+
+Use a built-in ID only when the code is exactly "0%" or "0.00%", as is
+already done for the built-in scientific format; every other
+percentage format gets a custom ID with its own code.
+
+Tested with two new cases in odf_number_formats_test: the exact codes
+still use IDs 9 and 10 without a custom entry, and six codes that
+contain "0%" or "0.00%" (thousands separators, one or three decimals,
+no integer digit, a section for negative values) get distinct custom
+IDs and keep their code. The second case fails without the fix.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* fix(OdfFile): quote literal text in ODS percentage formats
+
+number:text inside a number:percentage-style went into the XLSX format
+code unquoted. A style such as "Rendite " 0.00 "%" became
+Rendite 0.00%, where d and e are date tokens, and 0.00 "% p.a." became
+0.00% p.a. Before the previous commit most of these styles collapsed to
+built-in ID 10 and lost the text; now that the code is kept, the text
+has to be valid.
+
+Quote every run of the text that is not a "%" sign and holds more than
+the characters Excel shows without quotes (spaces, including no-break
+spaces, and $-+/():!^&'~{}<>=). "%", " %" and a "-" in a negative
+section stay exactly as before, so 0.00% keeps built-in ID 10 and
+0.00 % is unchanged.
+
+The number_formats test now also checks repeated lookups of the
+built-in IDs and keeps [Red]0.00% and quoted codes as custom codes. A
+new test_odf fixture covers text before the number, text after "%", a
+space before "%" and a plain "%".
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* fix(OdfFile): handle XML-encoded text when quoting percentage formats
+
+number_text::oox_convert gets the text of number:text XML-encoded, so
+the quoting added in the previous commit saw &quot;, &amp;, &apos;,
+&lt; and &gt; instead of the characters. A quote in the text was
+copied into the quoted run as it was, which left the format code with
+unbalanced quotes (0.00 "% a"b" gave 0.00%" a"b"), and &, ', < and >
+were quoted although Excel shows them without quotes.
+
+Treat each entity as the character it stands for and write it out
+unchanged. A quote inside quoted text is now written as "\"" (close
+the quote, an escaped quote, open again).
+
+Two more styles in the test fixture: a quote in the text, and "<&>"
+after the percent sign, which stays unquoted.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+---------
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+Origin: Euro-Office/core#431 4151d4753f8d239cabe085dde4f05dc1a88a66d1
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Reader/Converter/xlsx_numFmts.cpp |  4 +-
+ OdfFile/Reader/Format/number_style.cpp    | 85 ++++++++++++++++++++++-
+ 2 files changed, 84 insertions(+), 5 deletions(-)
+
+diff --git a/OdfFile/Reader/Converter/xlsx_numFmts.cpp b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+index 16f2838c0..7bd7c96e8 100644
+--- a/OdfFile/Reader/Converter/xlsx_numFmts.cpp
++++ b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+@@ -154,12 +154,12 @@ unsigned int xlsx_num_fmts::Impl::add_or_find(std::wstring format_code, char for
+ 		}
+ 		else if (format_code_type == odf_types::office_value_type::Percentage)
+ 		{
+-			if (std::wstring::npos != format_code.find(L"0.00%"))
++			if (format_code == L"0.00%")
+ 			{
+ 				format_code.clear();
+ 				id = 10;
+ 			}
+-			else if (std::wstring::npos != format_code.find(L"0%"))
++			else if (format_code == L"0%")
+ 			{
+ 				format_code.clear();
+ 				id = 9;
+diff --git a/OdfFile/Reader/Format/number_style.cpp b/OdfFile/Reader/Format/number_style.cpp
+index 4183da17b..1c852daa6 100644
+--- a/OdfFile/Reader/Format/number_style.cpp
++++ b/OdfFile/Reader/Format/number_style.cpp
+@@ -40,6 +40,8 @@
+ #include <xml/xmlchar.h>
+ #include <xml/utils.h>
+ 
++#include <vector>
++
+ #include "../../Common/CPColorUtils.h"
+ 
+ #include "serialize_elements.h"
+@@ -405,6 +407,80 @@ void number_number::oox_convert(oox::num_format_context & Context)
+         number_decimal_places_);
+ }
+ 
++namespace
++{
++// Literal text of a percentage style goes into the XLSX format code as it is only where it is a
++// "%" sign or made of characters that Excel shows without quotes (spaces and $-+/():!^&'~{}<>=).
++// Any other run is quoted, so that its letters are not read as format tokens:
++// "Rendite " 0.00 "%" must give "Rendite "0.00%, not Rendite 0.00% (d and e are date tokens).
++// The text arrives XML-encoded (text_to_stream): an entity counts as the one character it stands
++// for and is written out unchanged; a quote inside quoted text is written as "\"" (close the
++// quote, an escaped quote, open again).
++std::wstring quote_percentage_text(const std::wstring & text)
++{
++	struct token
++	{
++		wchar_t c;          // the character the token stands for
++		std::wstring xml;   // how it is written
++	};
++	std::wstring result;
++	std::vector<token> run;
++	auto flush = [&]()
++	{
++		if (run.empty())
++			return;
++		bool plain = true;
++		for (const token & t : run)
++		{
++			if (std::wstring(L" \u00A0\u202F$-+/():!^&'~{}<>=").find(t.c) == std::wstring::npos)
++				plain = false;
++		}
++		if (!plain)
++			result += L'"';
++		for (const token & t : run)
++		{
++			if (!plain && t.c == L'"')
++				result += L"\"\\" + t.xml + L"\"";
++			else
++				result += t.xml;
++		}
++		if (!plain)
++			result += L'"';
++		run.clear();
++	};
++	for (size_t i = 0; i < text.size(); ++i)
++	{
++		token t{text[i], std::wstring(1, text[i])};
++		if (text[i] == L'&')
++		{
++			static const std::pair<const wchar_t *, wchar_t> entities[] = {
++				{L"&quot;", L'"'}, {L"&apos;", L'\''}, {L"&lt;", L'<'}, {L"&gt;", L'>'}, {L"&amp;", L'&'}};
++			for (const auto & e : entities)
++			{
++				const std::wstring name(e.first);
++				if (text.compare(i, name.size(), name) == 0)
++				{
++					t = token{e.second, name};
++					i += name.size() - 1;
++					break;
++				}
++			}
++		}
++		if (t.c == L'%')
++		{
++			flush();
++			result += t.xml;
++		}
++		else
++		{
++			run.push_back(t);
++		}
++	}
++	flush();
++	return result;
++}
++}
++
+ void number_text::oox_convert(oox::num_format_context & Context)
+ {
+ 	std::wstringstream strm;
+@@ -416,10 +492,13 @@ void number_text::oox_convert(oox::num_format_context & Context)
+ 
+ 	std::wstring text_ = strm.str();
+ 
+-	if (odf_types::office_value_type::Date == Context.type() || 
++	if (odf_types::office_value_type::Percentage == Context.type())
++	{
++		text_ = quote_percentage_text(text_);
++	}
++	else if (odf_types::office_value_type::Date == Context.type() ||
+ 		odf_types::office_value_type::Time == Context.type() ||
+-		odf_types::office_value_type::Currency == Context.type() || 
+-		odf_types::office_value_type::Percentage == Context.type())
++		odf_types::office_value_type::Currency == Context.type())
+ 	{
+ 	}
+ 	else

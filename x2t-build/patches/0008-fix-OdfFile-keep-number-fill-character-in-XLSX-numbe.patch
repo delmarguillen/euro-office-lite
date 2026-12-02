@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Wed, 11 Nov 2026 21:05:41 +0100
+Subject: [PATCH 08/11] fix(OdfFile): keep number:fill-character in XLSX number
+ formats
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+number:fill-character repeats a character to fill the rest of the
+cell, for example to put the currency symbol at the left edge and the
+amount at the right, as LibreOffice's accounting format does. The ODS
+reader had no element for it, so it was dropped and the converted
+format code lost the alignment: [$€] #,##0.00 instead of
+[$€] * #,##0.00.
+
+Read number:fill-character and write it as * followed by the
+character, the spreadsheet format code for a fill character. An empty
+element fills nothing, as in LibreOffice.
+
+Tested with OdsToXlsxFillCharacter in test_odf: a currency format
+filled with spaces, a number format filled with dots and a control
+without a fill character. The two fill tests fail without the fix.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+Origin: Euro-Office/core#300 4e9e9cda8b475172a975cc74459e4bbda2805d5e
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Common/odf_elements_type.h     |  1 +
+ OdfFile/Reader/Format/number_style.cpp | 31 ++++++++++++++++++++++++++
+ OdfFile/Reader/Format/number_style.h   | 26 +++++++++++++++++++++
+ 3 files changed, 58 insertions(+)
+
+diff --git a/OdfFile/Common/odf_elements_type.h b/OdfFile/Common/odf_elements_type.h
+index fab05e9ed..046deabc9 100644
+--- a/OdfFile/Common/odf_elements_type.h
++++ b/OdfFile/Common/odf_elements_type.h
+@@ -594,6 +594,7 @@ enum ElementType
+     typeNumberText,
+     typeNumberNumber,
+     typeNumberEmbeddedText,
++    typeNumberFillCharacter,
+     typeNumberScientificNumber,
+     typeNumberFraction,
+ 	typeNumberBoolean,
+diff --git a/OdfFile/Reader/Format/number_style.cpp b/OdfFile/Reader/Format/number_style.cpp
+index 1c852daa6..a137f86f8 100644
+--- a/OdfFile/Reader/Format/number_style.cpp
++++ b/OdfFile/Reader/Format/number_style.cpp
+@@ -234,6 +234,37 @@ void number_embedded_text::add_space(const std::wstring & Text)
+ void number_embedded_text::oox_convert(oox::num_format_context & Context)
+ {
+ }
++// number:fill-character
++//////////////////////////////////////////////////////////////////////////////////////////////////
++const wchar_t * number_fill_character::ns = L"number";
++const wchar_t * number_fill_character::name = L"fill-character";
++
++void number_fill_character::add_attributes( const xml::attributes_wc_ptr & Attributes )
++{
++}
++
++void number_fill_character::add_child_element( xml::sax * Reader, const std::wstring & Ns, const std::wstring & Name)
++{
++    CP_NOT_APPLICABLE_ELM();
++}
++
++void number_fill_character::add_text(const std::wstring & Text)
++{
++    text_ += Text;
++}
++
++void number_fill_character::add_space(const std::wstring & Text)
++{
++    text_ += Text;
++}
++
++// The character repeats to fill the cell width: "*" and the character in a spreadsheet format code.
++// An empty element fills nothing, as in LibreOffice.
++void number_fill_character::oox_convert(oox::num_format_context & Context)
++{
++    if (!text_.empty())
++        Context.output() << L'*' << text_[0];
++}
+ // number:number
+ //////////////////////////////////////////////////////////////////////////////////////////////////
+ const wchar_t * number_number::ns = L"number";
+diff --git a/OdfFile/Reader/Format/number_style.h b/OdfFile/Reader/Format/number_style.h
+index 7345deb18..22ccf888e 100644
+--- a/OdfFile/Reader/Format/number_style.h
++++ b/OdfFile/Reader/Format/number_style.h
+@@ -297,6 +297,32 @@ private:
+ 
+ CP_REGISTER_OFFICE_ELEMENT2(number_embedded_text);
+ 
++//  number:fill-character
++class number_fill_character : public number_element
++{
++public:
++    static const wchar_t * ns;
++    static const wchar_t * name;
++
++	static const xml::NodeType xml_type = xml::typeElement;
++    static const ElementType type = typeNumberFillCharacter;
++
++	CPDOCCORE_DEFINE_VISITABLE();
++    CPDOCCORE_OFFICE_DOCUMENT_IMPL_NAME_FUNCS_;
++
++	virtual void oox_convert(oox::num_format_context & Context);
++
++private:
++    virtual void add_attributes		( const xml::attributes_wc_ptr & Attributes );
++    virtual void add_child_element	( xml::sax * Reader, const std::wstring & Ns, const std::wstring & Name);
++    virtual void add_text			(const std::wstring & Text);
++	virtual void add_space			(const std::wstring & Text);
++
++    std::wstring text_;
++};
++
++CP_REGISTER_OFFICE_ELEMENT2(number_fill_character);
++
+ //  number:scientific-number
+ class number_scientific_number : public number_element
+ {
