@@ -782,8 +782,10 @@ function Get-TestInputs([string]$inputs) {
 
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $Work 'fake-app.exe'), 'stand-in')
-# The config folder of the test, so the user's own state is never read or changed.
+# The config and temp folders of the test, so the user's own state is never
+# read or changed: the logs of the stand-in go to the temp folder of the app.
 $env:APPDATA = Join-Path $Work 'appdata'
+$env:LOCALAPPDATA = Join-Path $Work 'localappdata'
 New-Item -ItemType Directory -Force -Path (Get-ConfigDir) | Out-Null
 $TestInputs = Get-TestInputs $GivenInputs
 
