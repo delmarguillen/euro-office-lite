@@ -12,4 +12,6 @@ check = "zip-match"
 match_1 = 'word/document.xml Harness75twice'
 match_2 = 'word/document.xml Paragraph 1: the quick brown fox'
 expect = "second-refused-open-elsewhere"
+# Not on macOS yet: its harness cannot read the text of the app's dialogs.
+platforms = "linux windows"
 screenshot = "on-failure"
