@@ -1,6 +1,7 @@
 # Open a DOCX, type a word at the end, Save As a name ending in .odt: the app
 # asks before it writes an ODT, the case answers "Save as ODT anyway", and the
 # ODT holds the new word and the old paragraphs.
+# Not on macOS yet: its harness cannot read the text of the app's dialogs.
 description = "DOCX: open, type at the end, Save As minutes.odt, Save as ODT anyway; its content.xml has the new text and the old paragraphs"
 generate = "mkdocx.py 3"
 input = "edit.docx"
@@ -14,3 +15,4 @@ match_1 = 'content.xml Harness131odt'
 match_2 = 'content.xml Paragraph 0: the quick brown fox'
 expect = "saved-as-expected"
 screenshot = "on-failure"
+platforms = "linux windows"

@@ -548,7 +548,7 @@ arrives, and the comment of its file says what to change then. Its
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
 | `odt-open` | ODT with one paragraph | after the warning before an ODT is written, answered Save as ODT anyway, the saved `content.xml` has the typed word and the paragraph |
 | `odt-save-docx` | the ODT of `odt-open` | the warning answered Save as DOCX and the Save As accepted: `text.docx` has the typed word and the paragraph, and the ODT is unchanged |
-| `odt-saveas-warning` | the DOCX of `docx-edit-save` | Save As `minutes.odt` asks first; answered Save as ODT anyway, its `content.xml` has the typed word and the first paragraph |
+| `odt-saveas-warning` (Linux, Windows) | the DOCX of `docx-edit-save` | Save As `minutes.odt` asks first; answered Save as ODT anyway, its `content.xml` has the typed word and the first paragraph |
 | `potx-open` | POTX template with one slide | opens |
 | `pptx-edit-save` | PPTX with one slide covered by a text box | the saved slide has the typed word and the text |
 | `txt-big-emoji-end` (Windows, macOS) | TXT over 64 KiB, an emoji only in its last line | refused with the open error dialog |

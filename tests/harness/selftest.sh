@@ -284,7 +284,7 @@ test_warning_keys() {
   (
     . "$HARNESS/lib.sh"
     [ "$(warning_keys anyway)" = "Tab Return" ] || exit 1
-    [ "$(warning_keys docx)" = "Tab Tab Return" ] || exit 1
+    [ "$(warning_keys docx)" = "Return" ] || exit 1
     ! warning_keys cancel >/dev/null
   )
 }

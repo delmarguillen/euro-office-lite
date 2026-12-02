@@ -207,13 +207,12 @@ type_save_path() {
 }
 
 # warning_keys ANSWER: the keys that press a button of the warning the app
-# shows before it writes an ODT. GTK 3 packs the buttons of a dialog from the
-# end, so they read Cancel, Save as ODT anyway, Save as DOCX, and the focus
-# starts on the first one.
+# shows before it writes an ODT. Its buttons read Save as DOCX, Save as ODT
+# anyway and Cancel from left to right, and the focus starts on Save as DOCX.
 warning_keys() {
   case $1 in
     anyway) echo "Tab Return" ;;
-    docx) echo "Tab Tab Return" ;;
+    docx) echo "Return" ;;
     *) return 1 ;;
   esac
 }

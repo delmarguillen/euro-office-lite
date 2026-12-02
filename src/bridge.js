@@ -1760,8 +1760,8 @@ function _eoLayoutAnswer(label) {
   return _EO_LAYOUT_CANCEL;
 }
 
-// DOCX, the choice that loses nothing, is the first button: on Windows and
-// macOS the one Return presses.
+// DOCX, the choice that loses nothing, is the first button and the one Return
+// presses.
 async function _eoAskLayoutLoss() {
   if (_eoLayoutWarningOpen) return _EO_LAYOUT_CANCEL;
   _eoLayoutWarningOpen = true;
