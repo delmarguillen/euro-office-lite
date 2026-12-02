@@ -701,22 +701,24 @@ A round, in order:
    in `recover/ID/changes/changes0.json` and kills the app: a third recent
    file and a document to recover.
 4. The new package is installed over it.
-5. The new version is started with no document, and then on `recent-a.docx`.
+5. The new version is started with no document. Its recent files are read
+   once its start screen is up, before Recover, which opens a document and,
+   on Windows and macOS, saves it with Save As: both add recent files.
 
 The checks, each read from the log of the new version or from the disk:
 
 | check | ok when |
 |---|---|
 | `binary-is-new` | the installed binary has the sha256 of the one in the new package, and not the one the earlier version had. The two packages can have the same version string. Windows reads the exe of the installer with `7z`; without it, the check is only that the exe changed |
-| `started` | the new version, started with no document, gets a window. It is expected in every round. When it does not start, `recover-offered`, `recover-text`, `setting-kept` and `log-in-cache` are recorded as failed too |
+| `started` | the new version, started with no document, gets a window. It is expected in every round. When it does not start, `recover-offered`, `recover-text`, `recent-kept`, `setting-kept` and `log-in-cache` are recorded as failed too |
 | `recover-offered` | the log of the start with no document has `[RECOVER] candidates=N`, N at least 1 |
 | `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name, Windows with ten Tab and a space (`Get-ButtonKeys`); both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
 | `setting-kept` | Linux: the log of that start has `title bar mode=System source=setting`, which the app writes when it reads `title-bar.json`. Windows and macOS, where no start logs a setting: `default-folders.json` is in the config folder of `--to-id` with the bytes it was written with |
 | `log-in-cache` | the log of that start is in the cache folder of the user, not in the temp folder: 0.18.6 moved the logs and the folders of the instances there |
-| `recent-kept` | the log of the start on `recent-a.docx` has `[RECENT] editor list sent: entries=N`, N at least 3. Recovering one document and opening another add none: with the list lost, N is 1 or 2 |
+| `recent-kept` | `recent-files.json` in the config folder of `--to-id` lists the three documents the earlier version opened, each by its own path (`recent_kept.py`, which compares the files themselves, so two spellings of one path match). It is read on the first start of the new version, before Recover: the log only counts the entries the editor gets, and opening a document adds it back, so a count does not show one lost entry |
 
-No check reads a path with an identifier in it, except `setting-kept` on
-Windows and macOS, which takes it from `--to-id`. The log of a start is
+No check reads a path with an identifier in it, except `recent-kept`, and
+`setting-kept` on Windows and macOS, which take it from `--to-id`. The log of a start is
 found by the pid in its name (`js-debug-<start>-<pid>.log`) under the cache
 folder of the user and the temp folder, whatever folder the version keeps
 it in. So a new version with another identifier that moves the state passes
@@ -749,7 +751,7 @@ the same for every check.
   "seconds": 79,
   "checks": [
     {"check": "recent-kept", "ok": false, "expected_ok": false,
-     "detail": "log: [RECENT] editor list sent: entries=1, 3 were left"}
+     "detail": ".../recent-files.json: missing or not a list of recent files"}
   ]
 }
 ```

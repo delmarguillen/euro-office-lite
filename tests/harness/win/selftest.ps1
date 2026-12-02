@@ -682,12 +682,63 @@ function Test-UpgradeStartFailed {
     function Start-RunApp($run, [bool]$withDocument) { return $false }
     $Upgrade.Lose = 'recover'
     $Upgrade.RoundOut = Join-Path $Work 'upgrade-recover'
-    Test-StartScreen (Join-Path $Work 'killed.docx') 'sha'
+    Test-StartScreen @{ killed = (Join-Path $Work 'killed.docx') } 'sha'
     $checks = $Upgrade.Checks -join ' '
     Assert-Equal 'upgrade: a new version that does not start fails the round' ($Upgrade.Unexpected -gt 0) $true
-    foreach ($name in 'started', 'recover-offered', 'recover-text', 'setting-kept', 'log-in-cache') {
+    foreach ($name in 'started', 'recover-offered', 'recover-text', 'recent-kept', 'setting-kept', 'log-in-cache') {
         Assert-Equal ('upgrade: ' + $name + ' is recorded as failed') $checks.Contains('"check": "' + $name + '", "ok": false') $true
     }
+}
+
+# recent-files.json of the new version with these entries, in this order.
+function Set-RecentStore([string]$toId, [string[]]$paths) {
+    $dir = Join-Path $env:APPDATA $toId
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $entries = @($paths | ForEach-Object { '{"path": ' + (ConvertTo-JsonString $_) + ', "opened_at": 1}' })
+    $text = '{"enabled": true, "files": [' + ($entries -join ', ') + ']}'
+    [System.IO.File]::WriteAllText((Join-Path $dir 'recent-files.json'), $text)
+}
+
+# The recent-kept check of a start whose recent files are STORED. Recover
+# and its Save As put recent-a.docx back in the list, so a check made after
+# them would not see it lost.
+function Get-RecentKeptCheck([string[]]$stored) {
+    . (Join-Path $PSScriptRoot 'upgrade.ps1')
+    function Write-Log([string]$message) { }
+    function Start-RunApp($run, [bool]$withDocument) {
+        $run.ProcessId = 4242
+        return $true
+    }
+    function Find-InstanceLog([int]$processId) { return $startLog }
+    function Get-RecoveredText($run) {
+        Set-RecentStore $Upgrade.ToId @($documents['recent-a'], $documents['killed'], $documents['recent-b'])
+        return 'recovered'
+    }
+    function Save-Screenshot([string]$path) { return $true }
+    function Save-RunLog($run, [string]$name) { }
+    function Dismiss-Dialogs([int]$processId) { }
+    function Close-App([int]$processId) { return 'closed' }
+    $Upgrade.ToId = 'org.euro-office.lite'
+    $Upgrade.RoundOut = Join-Path $Work 'upgrade-keep'
+    $Upgrade.Python = Find-Python
+    $startLog = Join-Path $Work 'upgrade-start.log'
+    [System.IO.File]::WriteAllLines($startLog, [string[]]@('[RECOVER] candidates=1'))
+    $documents = @{}
+    foreach ($name in 'recent-a', 'recent-b', 'killed') {
+        $documents[$name] = Join-Path $Work ($name + '.docx')
+        [System.IO.File]::WriteAllText($documents[$name], 'stand-in')
+    }
+    Set-RecentStore $Upgrade.ToId @($stored | ForEach-Object { $documents[$_] })
+    Test-StartScreen $documents 'sha'
+    return @($Upgrade.Checks | Where-Object { $_.Contains('"check": "recent-kept"') })[0]
+}
+
+function Test-UpgradeRecentKept {
+    $check = Get-RecentKeptCheck @('killed', 'recent-b')
+    Assert-Equal 'upgrade: recent-kept sees recent-a.docx lost, before Recover adds it back' $check.Contains('"ok": false') $true
+    Assert-Equal 'upgrade: recent-kept names what is missing' $check.Contains('missing: recent-a.docx') $true
+    $check = Get-RecentKeptCheck @('killed', 'recent-b', 'recent-a')
+    Assert-Equal 'upgrade: recent-kept with the three documents' $check.Contains('"ok": true') $true
 }
 
 # --- backup.ps1 and restore.ps1, as scripts, on a config folder of the test --------
@@ -759,6 +810,7 @@ Test-BadInputs $TestInputs
 Test-RefusesBusyMachine $TestInputs
 Test-BackupRestore
 Test-UpgradeStartFailed
+Test-UpgradeRecentKept
 
 Remove-Item -LiteralPath $Work -Recurse -Force
 if ($Failures.Count -gt 0) {

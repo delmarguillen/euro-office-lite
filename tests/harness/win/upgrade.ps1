@@ -56,6 +56,8 @@ $Upgrade = @{
     Unexpected = 0
     OldSha = ''
     Exe = ''
+    # What runs the Python helpers of the harness.
+    Python = ''
     FailedRounds = @()
 }
 
@@ -370,19 +372,32 @@ function Test-SettingKept([string]$wantSha) {
     Add-Check 'setting-kept' $ok ('{0}: {1}, written with sha256 {2}' -f $path, $found, $wantSha)
 }
 
+# The three documents the earlier version opened are all in the recent files
+# of the new version. Read on its first start, before Recover or Save As adds
+# an entry that could stand in for a lost one.
+function Test-RecentKept($documents) {
+    $store = Join-Path (Get-ConfigDirOf $Upgrade.ToId) 'recent-files.json'
+    $script = Join-Path $HarnessDir 'recent_kept.py'
+    # Anything Python writes to standard error must not stop the script (5.1).
+    $ErrorActionPreference = 'Continue'
+    $detail = & $Upgrade.Python -I $script $store $documents['recent-a'] $documents['recent-b'] $documents['killed']
+    $ok = ($LASTEXITCODE -eq 0)
+    Add-Check 'recent-kept' $ok (@($detail) -join ' ')
+}
+
 # The new version did not start: every check of its start is recorded as
 # failed, so that no round, lose-recover included, passes without it.
 function Add-StartFailed {
     $reason = 'the new version did not start with no document'
-    foreach ($name in 'started', 'recover-offered', 'recover-text', 'setting-kept', 'log-in-cache') {
+    foreach ($name in 'started', 'recover-offered', 'recover-text', 'recent-kept', 'setting-kept', 'log-in-cache') {
         Add-Check $name $false $reason
     }
 }
 
-# Starts the new version with no document: recovery, the setting and where
-# the log is.
-function Test-StartScreen([string]$killedDoc, [string]$settingSha) {
-    $run = New-DocumentRun 'new-start' $killedDoc
+# Starts the new version with no document: recovery, the recent files, the
+# setting and where the log is.
+function Test-StartScreen($documents, [string]$settingSha) {
+    $run = New-DocumentRun 'new-start' $documents['killed']
     if (-not (Start-RunApp $run $false)) {
         Add-StartFailed
         return
@@ -395,6 +410,7 @@ function Test-StartScreen([string]$killedDoc, [string]$settingSha) {
     $shown = 'not logged'
     if ($offered) { $shown = $offered }
     Add-Check 'recover-offered' $isOffered ('log: [RECOVER] candidates=' + $shown)
+    Test-RecentKept $documents
     if ($isOffered) {
         $seen = Get-RecoveredText $run
         Add-Check 'recover-text' ($seen -eq 'recovered') ($seen + '; ' + $run.Detail)
@@ -407,29 +423,6 @@ function Test-StartScreen([string]$killedDoc, [string]$settingSha) {
     Save-RunLog $run 'new-start.log'
     Dismiss-Dialogs $run.ProcessId
     Write-Log ('new version closed after the start screen: ' + (Close-App $run.ProcessId))
-}
-
-# How many recent files the editor of the new version is given. The three
-# documents the earlier version opened must all be there; recovering one and
-# opening another add none.
-function Test-RecentKept([string]$doc) {
-    $run = New-DocumentRun 'new-recent' $doc
-    if (-not (Start-RunApp $run $true)) {
-        Add-Check 'recent-kept' $false 'the new version did not start on recent-a.docx'
-        return
-    }
-    $entries = ''
-    if ((Wait-Open $run 120) -eq 'ready') {
-        [void](Wait-Until 30 { (Get-LogValue $run.Log $RecentPattern) -ne '' })
-        $entries = @([regex]::Matches((Read-SharedText $run.Log), $RecentPattern) | ForEach-Object { $_.Groups[1].Value })[-1]
-    }
-    $kept = ($entries) -and ([int]$entries -ge 3)
-    $shown = 'not logged'
-    if ($entries) { $shown = $entries }
-    Add-Check 'recent-kept' ([bool]$kept) ('log: [RECENT] editor list sent: entries=' + $shown + ', 3 were left')
-    Save-RunLog $run 'new-recent.log'
-    Dismiss-Dialogs $run.ProcessId
-    Write-Log ('new version closed after recent-a.docx: ' + (Close-App $run.ProcessId))
 }
 
 # --- result ---------------------------------------------------------------------
@@ -492,8 +485,7 @@ function Invoke-Round($options, [string]$round) {
     Install-App $Upgrade.To
     $Upgrade.Exe = Get-AppExe
     Test-BinaryIsNew
-    Test-StartScreen $documents['killed'] $settingSha
-    Test-RecentKept $documents['recent-a']
+    Test-StartScreen $documents $settingSha
     Write-UpgradeResult $watch.Elapsed.TotalSeconds
     if ($Upgrade.Unexpected -gt 0) { $Upgrade.FailedRounds += $round }
 }
@@ -507,6 +499,7 @@ function Invoke-Upgrade {
     $options = New-Options 'upgrade' '' '' $false $false $Upgrade.Out $Upgrade.ClearDesktop
     $options.Python = Find-Python
     if (-not $options.Python) { Stop-Harness 'no Python to make the documents' }
+    $Upgrade.Python = $options.Python
     Initialize-Native
     if ($Upgrade.ClearDesktop) {
         $script:ClearsDesktop = $true

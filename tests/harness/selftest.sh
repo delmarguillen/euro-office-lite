@@ -377,7 +377,7 @@ in_upgrade_sh() {
     sleep() { :; }
     log() { :; }
     LOSE=$lose
-    OUT=$T/upgrade-$lose
+    OUT=$T/upgrade-${lose:-keep}
     mkdir -p "$OUT"
     CHECKS=()
     UNEXPECTED=0
@@ -402,9 +402,78 @@ test_upgrade_start_failed() {
   local out=$T/start-failed.txt name
   in_upgrade_sh recover start_that_fails > "$out"
   grep -q '^unexpected=0$' "$out" && return 1
-  for name in started recover-offered recover-text setting-kept log-in-cache; do
+  for name in started recover-offered recover-text recent-kept setting-kept log-in-cache; do
     has_check "$out" "$name" false || return 1
   done
+}
+
+# Git Bash on Windows gives Python its own form of a path it names in an
+# argument, not one written inside a file.
+native_path() {
+  command -v cygpath >/dev/null || { echo "$1"; return; }
+  cygpath -m "$1"
+}
+
+# write_recent_store PATH...: recent-files.json of the new version with these
+# entries, in this order.
+write_recent_store() {
+  local dir path entries=""
+  dir=$(config_dir_of "$TO_ID")
+  mkdir -p "$dir"
+  for path in "$@"; do
+    entries+="{\"path\": $(json_str "$(native_path "$path")"), \"opened_at\": 1},"
+  done
+  printf '{"enabled": true, "files": [%s]}' "${entries%,}" > "$dir/recent-files.json"
+}
+
+# The new version starts, offers the killed document and finds the entries
+# of $STORE in its recent files. Recover, as Save As or an open of recent-a
+# would, puts recent-a.docx back in the list. The documents of the round:
+# its log says the editor got three recent files whenever it opens one.
+start_with_recent_files() {
+  local name
+  XDG_CONFIG_HOME=$T/config-$1
+  XDG_CACHE_HOME=$T/cache
+  TO_ID=org.euro-office.lite
+  mkdir -p "$T/docs"
+  for name in recent-a recent-b killed; do
+    : > "$T/docs/$name.docx"
+  done
+  DOC_A=$T/docs/recent-a.docx
+  DOC_B=$T/docs/recent-b.docx
+  DOC_KILLED=$T/docs/killed.docx
+  case $1 in
+    all) write_recent_store "$DOC_KILLED" "$DOC_B" "$DOC_A" ;;
+    without-a) write_recent_store "$DOC_KILLED" "$DOC_B" ;;
+  esac
+  inspector_env() { :; }
+  launch_app() {
+    printf '%s\n' '[RECOVER] candidates=1' '[RECENT] editor list sent: entries=3' > "$2"
+    echo 4242
+  }
+  wait_open() { echo ready; }
+  recovered_text() {
+    write_recent_store "$DOC_A" "$DOC_KILLED" "$DOC_B"
+    OBSERVED=state-as-expected
+  }
+  instance_log() { echo "$(cache_root)/org.euro-office.lite/tmp/js-debug-1-$1.log"; }
+  screenshot() { :; }
+  dismiss_dialogs() { :; }
+  close_app() { echo closed; }
+  check_start_screen
+}
+
+# Only recent-a.docx is lost: Recover and an open put it back, so the recent
+# files are read before either.
+test_upgrade_recent_partial_loss() {
+  local out=$T/recent-without-a.txt
+  in_upgrade_sh "" start_with_recent_files without-a > "$out"
+  has_check "$out" recent-kept false || return 1
+  grep -q '"detail": "[^"]*missing: recent-a.docx"' "$out" || return 1
+  out=$T/recent-all.txt
+  in_upgrade_sh "" start_with_recent_files all > "$out"
+  has_check "$out" recent-kept true || return 1
+  grep -q '^unexpected=0$' "$out"
 }
 
 make_fake_inspector
@@ -430,6 +499,7 @@ check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and t
 check_with "pdffonts mutool pdftotext" "pdf-structure: its outcomes" test_pdf_structure_outcomes
 check "the table of pdffonts reads from its right end" test_pdf_font_table
 check "upgrade.sh: a new version that does not start fails the round" test_upgrade_start_failed
+check "upgrade.sh: recent-kept sees one recent file lost, before Recover adds it back" test_upgrade_recent_partial_loss
 
 echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]

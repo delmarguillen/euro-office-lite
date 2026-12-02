@@ -12,7 +12,7 @@
 # checked against its digest (fetch_release.py). --from-id and --to-id are the
 # identifiers of the two versions, whose folders hold the state: the same
 # unless the new version changes it. What is checked is read from the log of
-# the new version, never from a path with an identifier in it.
+# the new version, except the recent files: recent-files.json of --to-id.
 #
 # --rounds lists the rounds, each a whole run from the earlier version:
 # "keep" (the default) is the test itself. "lose-recent", "lose-recover" and
@@ -378,14 +378,25 @@ record_start_failed() {
   record_check started false "$reason"
   record_check recover-offered false "$reason"
   record_check recover-text false "$reason"
+  record_check recent-kept false "$reason"
   record_check setting-kept false "$reason"
   record_check log-in-cache false "$reason"
 }
 
-# Starts the new version with no document: recovery, the setting and where
-# the log is.
+# The three documents the earlier version opened are all in the recent files
+# of the new version. Read on its first start, before Recover or an open adds
+# an entry that could stand in for a lost one.
+check_recent_kept() {
+  local store detail ok=false
+  store=$(config_dir_of "$TO_ID")/recent-files.json
+  detail=$(python3 -I "$UPGRADE_DIR/recent_kept.py" "$store" "$DOC_A" "$DOC_B" "$DOC_KILLED") && ok=true
+  record_check recent-kept "$ok" "$detail"
+}
+
+# Starts the new version with no document: recovery, the recent files, the
+# setting and where the log is.
 check_start_screen() {
-  local dir=$OUT/new-start log_file=$OUT/new-start/app.log pid="" startup closed
+  local dir=$OUT/new-start log_file=$OUT/new-start/app.log pid="" offered=true startup closed
   mkdir -p "$dir"
   mapfile -t LAUNCH_ENV < <(inspector_env)
   pid=$(launch_app "" "$log_file") || pid=""
@@ -395,7 +406,9 @@ check_start_screen() {
     return
   fi
   record_check started true "pid $pid"
-  if check_recover_offered "$log_file"; then
+  check_recover_offered "$log_file" || offered=false
+  check_recent_kept
+  if $offered; then
     check_recover_text "$pid" "$dir" "$log_file"
   else
     record_check recover-text false "nothing was offered to recover"
@@ -407,29 +420,6 @@ check_start_screen() {
   dismiss_dialogs "$pid"
   closed=$(close_app "$pid" 5)
   log "new version closed after the start screen: $closed"
-}
-
-# How many recent files the editor of the new version is given. The three
-# documents the earlier version opened must all be there; recovering one and
-# opening another add none.
-check_recent() {
-  local log_file=$OUT/new-recent.log pid entries="" closed
-  if ! pid=$(launch_app "$DOC_A" "$log_file"); then
-    record_check recent-kept false "the new version did not start on recent-a.docx"
-    return
-  fi
-  if [ "$(wait_open "$log_file" 120)" = ready ]; then
-    wait_for 30 grep -q "$RECENT_LINE" "$log_file"
-    entries=$(sed -n "s/.*$RECENT_LINE\([0-9]*\).*/\1/p" "$log_file" | tail -1)
-  fi
-  if [ "${entries:-0}" -ge 3 ]; then
-    record_check recent-kept true "log: [RECENT] editor list sent: entries=$entries"
-  else
-    record_check recent-kept false "log: [RECENT] editor list sent: entries=${entries:-not logged}, 3 were left"
-  fi
-  dismiss_dialogs "$pid"
-  closed=$(close_app "$pid")
-  log "new version closed after recent-a.docx: $closed"
 }
 
 # --- result ---------------------------------------------------------------------
@@ -503,7 +493,6 @@ run_round() {
   log "new version: $(installed_version), binary sha256 $(installed_sha256)"
   check_binary
   check_start_screen
-  check_recent
   write_upgrade_result "$started"
   [ "$UNEXPECTED" -eq 0 ] || FAILED_ROUNDS="$FAILED_ROUNDS $round"
 }
