@@ -628,13 +628,24 @@ function Clear-Desktop {
     Close-ShellPanels
 }
 
-function Click-WindowCenter([IntPtr]$window) {
-    $rect = [EolNative]::RectOf($window)
-    $x = $rect[0] + [int]($rect[2] / 2)
-    $y = $rect[1] + [int]($rect[3] / 2)
+# A click of the left button at a point of the screen.
+function Click-Point([int]$x, [int]$y) {
     [void][EolNative]::SetCursorPos($x, $y)
     [EolNative]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
     [EolNative]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+}
+
+function Click-WindowCenter([IntPtr]$window) {
+    $rect = [EolNative]::RectOf($window)
+    Click-Point ($rect[0] + [int]($rect[2] / 2)) ($rect[1] + [int]($rect[3] / 2))
+}
+
+# A click near the top left corner of a window, under its title bar, where
+# the start screen has nothing to press: the page then takes the keys. The
+# bottom of the window can be under the taskbar on a small screen.
+function Click-WindowCorner([IntPtr]$window) {
+    $rect = [EolNative]::RectOf($window)
+    Click-Point ($rect[0] + 40) ($rect[1] + 100)
 }
 
 # WM_CLOSE, what the close button of the title bar sends.
@@ -664,6 +675,10 @@ function Click-TaskDialogButton([IntPtr]$dialog, [int]$id) {
 function Get-ButtonKeys([string]$label) {
     # The Markdown page opens in its preview: four Shift+Tab reach Edit.
     if ($label -ceq 'Edit') { return 'shift+Tab shift+Tab shift+Tab shift+Tab space' }
+    # On a start screen with one document to recover and nothing focused, the
+    # tenth Tab reaches its Recover: after Settings, the five kinds of new
+    # document, Open file, New from template and Discard all.
+    if ($label -ceq 'Recover') { return 'Tab Tab Tab Tab Tab Tab Tab Tab Tab Tab space' }
     return ''
 }
 

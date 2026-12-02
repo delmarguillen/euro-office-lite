@@ -10,6 +10,14 @@ name: Harness (macOS)
 #
 # result.json is uploaded on every run; codesign.log, the app logs and the
 # screenshots only when the job fails.
+#
+# A second job, upgrade-macos, installs the app of an earlier release from
+# the public repository (tests/harness/fetch_release.py), leaves user state
+# with it and replaces the app with the one of the build
+# (tests/harness/mac/upgrade.sh): recent files, the document to recover and
+# the settings file must still be there. Three more rounds remove a part of
+# that state between the two installs and must see it missing. upgrade.json
+# of each round is uploaded on every run; the logs only when the job fails.
 
 on:
   workflow_dispatch:
@@ -18,6 +26,26 @@ on:
         description: "macOS Dev Build run id to take dmg-<target> from"
         required: true
         type: string
+      build_repository:
+        description: "Repository of that run (owner/name), when it is not this one"
+        required: false
+        type: string
+      previous_release:
+        description: "Release the upgrade test starts from"
+        required: false
+        default: v0.18.6-alpha
+        type: string
+      cases:
+        description: "Cases to run: all, or names separated by spaces"
+        required: false
+        default: all
+        type: string
+      jobs:
+        description: "Jobs to run"
+        required: false
+        default: all
+        type: choice
+        options: [all, harness, upgrade]
 
   # After every macOS Dev Build; the job skips builds that did not succeed.
   # workflow_run only fires for the workflow file on the default branch, and
@@ -38,7 +66,9 @@ concurrency:
 
 jobs:
   harness-macos:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'upgrade'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 80
     strategy:
@@ -66,6 +96,7 @@ jobs:
         with:
           name: dmg-${{ matrix.target }}
           path: dmg/
+          repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -85,6 +116,8 @@ jobs:
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 65
         shell: /bin/bash -e {0}
+        env:
+          CASES: ${{ inputs.cases || 'all' }}
         run: |
           DMG=$(find dmg -name '*.dmg' -print -quit)
           if [ -z "$DMG" ]; then
@@ -96,7 +129,7 @@ jobs:
           ls -l "$DMG"
           shasum -a 256 "$DMG"
           echo "::endgroup::"
-          /bin/bash tests/harness/mac/run.sh all --dmg "$DMG" --out "$RUNNER_TEMP/harness"
+          /bin/bash tests/harness/mac/run.sh "$CASES" --dmg "$DMG" --out "$RUNNER_TEMP/harness"
 
       - name: Upload result.json
         if: always()
@@ -117,7 +150,101 @@ jobs:
             ${{ runner.temp }}/harness/codesign.log
             ${{ runner.temp }}/harness/*/app.log
             ${{ runner.temp }}/harness/*/app-restart.log
+            ${{ runner.temp }}/harness/*/app-second.log
             ${{ runner.temp }}/harness/*/exported.txt
             ${{ runner.temp }}/harness/*/screen.png
+          if-no-files-found: warn
+          retention-days: 7
+
+  upgrade-macos:
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'harness'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      # A red architecture does not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The job runs an app built from another branch: leave no token in
+          # .git/config.
+          persist-credentials: false
+
+      - name: Download the .dmg from the build run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dmg-${{ matrix.target }}
+          path: dmg/
+          repository: ${{ inputs.build_repository || github.repository }}
+          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release, and only this step has it:
+      # the app under test never runs with it. Only the path fetch_release.py
+      # prints, once the digest is checked, is used.
+      - name: Download the earlier release
+        id: previous
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
+          DMG_ARCH: ${{ matrix.arch }}
+        run: |
+          path=$(python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DMG_ARCH}\.dmg\$" "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Install harness dependencies
+        # bash 4 for mac/upgrade.sh.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install bash
+
+      - name: Run the upgrade test
+        # Below the job timeout, so the upload steps still run.
+        timeout-minutes: 50
+        shell: /bin/bash -e {0}
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.path }}
+        run: |
+          DMG=$(find dmg -name '*.dmg' -print -quit)
+          if [ -z "$DMG" ] || [ -z "$PREVIOUS" ]; then
+            echo "ERROR: a disk image is missing: build '$DMG', earlier release '$PREVIOUS'"
+            exit 1
+          fi
+          # The runner is thrown away after the job: --reset-state may remove
+          # the state of the app between the rounds.
+          /bin/bash tests/harness/mac/upgrade.sh --from "$PREVIOUS" --to "$DMG" --reset-state \
+            --rounds "keep lose-recent lose-recover lose-setting" --out "$RUNNER_TEMP/upgrade"
+
+      - name: Upload upgrade.json
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-macos-${{ matrix.arch }}-result-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/upgrade/*/upgrade.json
+          # There is none when the test could not run (exit 2).
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload logs and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: upgrade-macos-${{ matrix.arch }}-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/upgrade/*/*.log
+            ${{ runner.temp }}/upgrade/*/new-start/
           if-no-files-found: warn
           retention-days: 7

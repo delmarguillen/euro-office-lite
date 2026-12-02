@@ -1,6 +1,7 @@
 #!/bin/bash
 # selftest.sh: checks, without the app, the parts of run.sh that ask the page
-# for its state and read the structure of a PDF. Needs bash 4 and python3;
+# for its state and read the structure of a PDF, fetch_release.py, and the
+# checks of upgrade.sh with the app replaced by stubs. Needs bash 4 and python3;
 # a check that needs node, pdffonts, mutool or pdftotext is skipped without it.
 # Exit status: 0 every check passed, 1 otherwise.
 
@@ -128,7 +129,16 @@ do_outcome() {
 test_syntax() {
   bash -n "$HARNESS/run.sh" || return 1
   bash -n "$HARNESS/lib.sh" || return 1
+  bash -n "$HARNESS/upgrade.sh" || return 1
   python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/evaluate.py"
+}
+
+# fetch_release.py leaves a file under its name only when it has the digest.
+test_fetch_release_digest() {
+  mkdir -p "$T/fetch"
+  python3 -I "$HARNESS/test_fetch_release.py" "$HARNESS/fetch_release.py" "$T/fetch" > "$T/fetch.txt" && return
+  cat "$T/fetch.txt"
+  return 1
 }
 
 # The real ci/eo-inspect.py keeps a frame that comes with the handshake.
@@ -407,10 +417,123 @@ EOF
   ! PATH=$T/bin:$PATH in_run_sh pdf_fonts any.pdf >/dev/null
 }
 
+# --- the checks of upgrade.sh, with the app replaced by stubs -------------------------
+
+# in_upgrade_sh LOSE COMMAND...: runs COMMAND with the functions of upgrade.sh
+# in a round that removes the LOSE part of the state, then prints
+# "unexpected=N" and the checks it recorded, one per line.
+in_upgrade_sh() {
+  local lose=$1
+  shift
+  (
+    . "$HARNESS/upgrade.sh"
+    sleep() { :; }
+    log() { :; }
+    LOSE=$lose
+    OUT=$T/upgrade-${lose:-keep}
+    mkdir -p "$OUT"
+    CHECKS=()
+    UNEXPECTED=0
+    "$@"
+    echo "unexpected=$UNEXPECTED"
+    printf '%s\n' "${CHECKS[@]}"
+  )
+}
+
+# The new version never gets a window.
+start_that_fails() {
+  inspector_env() { :; }
+  launch_app() { return 1; }
+  check_start_screen
+}
+
+has_check() { grep -q "\"check\": \"$2\", \"ok\": $3," "$1"; }
+
+# A new version that does not start fails the round, lose-recover included,
+# where the checks of recovery are expected to fail anyway.
+test_upgrade_start_failed() {
+  local out=$T/start-failed.txt name
+  in_upgrade_sh recover start_that_fails > "$out"
+  grep -q '^unexpected=0$' "$out" && return 1
+  for name in started recover-offered recover-text recent-kept setting-kept log-in-cache; do
+    has_check "$out" "$name" false || return 1
+  done
+}
+
+# Git Bash on Windows gives Python its own form of a path it names in an
+# argument, not one written inside a file.
+native_path() {
+  command -v cygpath >/dev/null || { echo "$1"; return; }
+  cygpath -m "$1"
+}
+
+# write_recent_store PATH...: recent-files.json of the new version with these
+# entries, in this order.
+write_recent_store() {
+  local dir path entries=""
+  dir=$(config_dir_of "$TO_ID")
+  mkdir -p "$dir"
+  for path in "$@"; do
+    entries+="{\"path\": $(json_str "$(native_path "$path")"), \"opened_at\": 1},"
+  done
+  printf '{"enabled": true, "files": [%s]}' "${entries%,}" > "$dir/recent-files.json"
+}
+
+# The new version starts, offers the killed document and finds the entries
+# of $STORE in its recent files. Recover, as Save As or an open of recent-a
+# would, puts recent-a.docx back in the list. The documents of the round:
+# its log says the editor got three recent files whenever it opens one.
+start_with_recent_files() {
+  local name
+  XDG_CONFIG_HOME=$T/config-$1
+  XDG_CACHE_HOME=$T/cache
+  TO_ID=org.euro-office.lite
+  mkdir -p "$T/docs"
+  for name in recent-a recent-b killed; do
+    : > "$T/docs/$name.docx"
+  done
+  DOC_A=$T/docs/recent-a.docx
+  DOC_B=$T/docs/recent-b.docx
+  DOC_KILLED=$T/docs/killed.docx
+  case $1 in
+    all) write_recent_store "$DOC_KILLED" "$DOC_B" "$DOC_A" ;;
+    without-a) write_recent_store "$DOC_KILLED" "$DOC_B" ;;
+  esac
+  inspector_env() { :; }
+  launch_app() {
+    printf '%s\n' '[RECOVER] candidates=1' '[RECENT] editor list sent: entries=3' > "$2"
+    echo 4242
+  }
+  wait_open() { echo ready; }
+  recovered_text() {
+    write_recent_store "$DOC_A" "$DOC_KILLED" "$DOC_B"
+    OBSERVED=state-as-expected
+  }
+  instance_log() { echo "$(cache_root)/org.euro-office.lite/tmp/js-debug-1-$1.log"; }
+  screenshot() { :; }
+  dismiss_dialogs() { :; }
+  close_app() { echo closed; }
+  check_start_screen
+}
+
+# Only recent-a.docx is lost: Recover and an open put it back, so the recent
+# files are read before either.
+test_upgrade_recent_partial_loss() {
+  local out=$T/recent-without-a.txt
+  in_upgrade_sh "" start_with_recent_files without-a > "$out"
+  has_check "$out" recent-kept false || return 1
+  grep -q '"detail": "[^"]*missing: recent-a.docx"' "$out" || return 1
+  out=$T/recent-all.txt
+  in_upgrade_sh "" start_with_recent_files all > "$out"
+  has_check "$out" recent-kept true || return 1
+  grep -q '^unexpected=0$' "$out"
+}
+
 make_fake_inspector
 
 check "every script parses" test_syntax
 check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
+check "fetch_release.py leaves no file whose digest is not the release's" test_fetch_release_digest
 check_with node "every probe is JavaScript inside its expression" test_probes_parse
 check "every case with a probe is for Linux alone and names probes that exist" test_probe_cases_are_for_linux
 check "a probe whose matches are all there: state-as-expected" test_state_as_expected
@@ -431,6 +554,8 @@ check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state
 check_with "pdffonts mutool pdftotext" "pdf-structure: its outcomes" test_pdf_structure_outcomes
 check "the table of pdffonts reads from its right end" test_pdf_font_table
+check "upgrade.sh: a new version that does not start fails the round" test_upgrade_start_failed
+check "upgrade.sh: recent-kept sees one recent file lost, before Recover adds it back" test_upgrade_recent_partial_loss
 
 echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]

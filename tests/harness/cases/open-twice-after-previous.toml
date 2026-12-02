@@ -1,0 +1,11 @@
+# Two versions at once, in the order an update gives: the earlier version
+# (run.sh --previous) has the DOCX open, and the installed one is started on
+# the same file. The installed one must see the other and refuse the file.
+description = "DOCX: the installed app refuses a file an earlier version has open"
+generate = "mkdocx.py 2"
+input = "twice.docx"
+platforms = "linux"
+action = "open-twice"
+first_app = "previous"
+expect = "second-refused-open-elsewhere"
+screenshot = "on-failure"

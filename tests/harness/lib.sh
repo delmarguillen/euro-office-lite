@@ -133,6 +133,14 @@ dialogs_of() {
 
 has_dialog() { [ -n "$(dialogs_of "$1")" ]; }
 
+# windows_report PID: the windows of PID in one line, for the detail of a case.
+windows_report() {
+  local w
+  for w in $(windows_of "$1"); do
+    printf '%s; ' "$(x xdotool getwindowname "$w" 2>/dev/null)"
+  done
+}
+
 click_window_center() {
   local left top width height
   read -r left top width height < <(window_geometry "$1")
@@ -161,6 +169,19 @@ focus_document() {
   x xdotool windowactivate --sync "$w"
   sleep 0.5
   click_window_center "$w"
+  sleep 0.5
+}
+
+# focus_start_screen PID: brings the window of an app with no document up and
+# clicks near its bottom left corner, where the start screen has nothing to
+# press, so the page takes the keys.
+focus_start_screen() {
+  local w left top width height
+  w=$(main_window "$1")
+  x xdotool windowactivate --sync "$w"
+  sleep 0.5
+  read -r left top width height < <(window_geometry "$w")
+  x xdotool mousemove $(( left + 30 )) $(( top + height - 30 )) click 1
   sleep 0.5
 }
 
@@ -242,6 +263,24 @@ accept_save_as() {
   x xdotool windowactivate --sync "${dialog%% *}" key Return
 }
 
+window_shown() { x xwininfo -id "$1" 2>/dev/null | grep -q 'Map State: IsViewable'; }
+
+# type_open_path DIALOG PATH: Ctrl+L gives the GTK Open dialog its location
+# field, which takes a whole path. The first Return may only close the list
+# of completions under the field: a dialog that is still there gets another.
+type_open_path() {
+  x xdotool windowactivate --sync "$1"
+  sleep 1
+  send_keys ctrl+l
+  send_keys ctrl+a
+  send_text "$2"
+  sleep 1
+  send_keys Return
+  sleep 2
+  window_shown "$1" && send_keys Return
+  return 0
+}
+
 # Extra environment of the next launch_app: run.sh fills it for a case that
 # needs the inspector, and empties it for the others.
 LAUNCH_ENV=()
@@ -273,6 +312,21 @@ launch_app() {
   [ -n "$pid" ] || return 1
   wait_for 60 has_main_window "$pid" || return 1
   echo "$pid"
+}
+
+# launch_second_app FILE LOG: one more process of the app on FILE, while
+# another runs. Prints its pid.
+launch_second_app() { launch_app "$1" "$2"; }
+
+# launch_with BINARY FILE LOG: launch_app with another binary of the app.
+launch_with() { APP_BIN=$1 launch_app "$2" "$3"; }
+
+# end_process PID: ends a process whatever its window shows: SIGTERM, then SIGKILL.
+end_process() {
+  kill "$1" 2>/dev/null
+  wait_for 10 process_gone "$1" && return 0
+  kill -9 "$1" 2>/dev/null
+  wait_for 5 process_gone "$1"
 }
 
 # open_state LOG: "failed" or "ready" once the app log says so. A .md opens

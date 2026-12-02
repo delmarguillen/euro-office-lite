@@ -1,9 +1,12 @@
 #!/bin/bash
-# run.sh CASE|all [--deb FILE] [--control] [--screenshots] [--keep-display] [--out DIR]
+# run.sh CASE|all [--deb FILE] [--previous FILE] [--control] [--screenshots] [--keep-display] [--out DIR]
 #
 # Runs harness cases against the installed app on an X display of its own
-# (Xvfb + openbox) and writes OUT/result.json. With --deb, installs that
-# package first unless its binary is already the installed one. --control
+# (Xvfb + openbox) and writes OUT/result.json. CASE is one case, or several
+# in one argument, separated by spaces. With --deb, installs that
+# package first unless its binary is already the installed one. --previous is
+# the .deb of an earlier version, unpacked and not installed, for the cases
+# that run two versions at once; without it they are skipped. --control
 # judges each case by its control_expect (what a build without the fix does).
 # Exit status: 0 every case ok, 1 some case not ok, 2 the harness could not run.
 
@@ -12,6 +15,9 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 SELECTION=""
 DEB=""
+# The .deb of an earlier version, and its binary once unpacked.
+PREVIOUS_DEB=""
+PREVIOUS_BIN=""
 CONTROL=false
 ALWAYS_SHOOT=false
 KEEP_DISPLAY=false
@@ -23,6 +29,7 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case $1 in
       --deb) DEB=$2; shift ;;
+      --previous) PREVIOUS_DEB=$2; shift ;;
       --control) CONTROL=true ;;
       --screenshots) ALWAYS_SHOOT=true ;;
       --keep-display) KEEP_DISPLAY=true ;;
@@ -32,7 +39,7 @@ parse_args() {
     esac
     shift
   done
-  [ -n "$SELECTION" ] || die "usage: run.sh CASE|all [--deb FILE] [--control] [--screenshots] [--keep-display] [--out DIR]"
+  [ -n "$SELECTION" ] || die "usage: run.sh CASE|all [--deb FILE] [--previous FILE] [--control] [--screenshots] [--keep-display] [--out DIR]"
   [ -n "$OUT" ] || OUT=${HARNESS_WORK:-$HOME/eol-harness-work}/run-$(date +%Y%m%d-%H%M%S)
 }
 
@@ -100,6 +107,20 @@ platform_skip_reason() {
   echo "the case is for $platforms"
 }
 
+# The version each of the two apps of an open-twice case is: installed, or
+# previous for the one --previous gives.
+case_uses_previous() {
+  [ "$(case_value first_app)" = previous ] || [ "$(case_value second_app)" = previous ]
+}
+
+# previous_skip_reason: why a case that runs the previous version cannot run,
+# or nothing.
+previous_skip_reason() {
+  case_uses_previous || return 0
+  [ -n "$PREVIOUS_BIN" ] && return 0
+  echo "the case needs an earlier version: give its package with --previous"
+}
+
 # --- preparing a run -----------------------------------------------------------
 
 check_machine_free() {
@@ -127,6 +148,20 @@ ensure_installed() {
 # Without the app every case would wait a minute for it and end launch-failed.
 check_app_installed() {
   [ -x "$APP_BIN" ] || die "$APP_BIN is not installed: give a package with --deb"
+}
+
+# unpack_previous DEB: unpacks the package of an earlier version under OUT,
+# without installing it, and sets PREVIOUS_BIN. Tauri takes the resources of
+# a binary in .../data/usr/bin from next to it, not from /usr/lib.
+unpack_previous() {
+  local deb root=$OUT/previous/data
+  deb=$(readlink -f "$1")
+  [ -f "$deb" ] || die "no package at $1"
+  mkdir -p "$root"
+  dpkg-deb -x "$deb" "$root" || die "dpkg-deb could not unpack $deb"
+  PREVIOUS_BIN=$root$APP_BIN
+  [ -x "$PREVIOUS_BIN" ] || die "$deb has no $APP_BIN"
+  log "previous version: $(dpkg-deb -f "$deb" Version), binary sha256 $(sha256_of "$PREVIOUS_BIN")"
 }
 
 # --- one case --------------------------------------------------------------------
@@ -810,14 +845,182 @@ recover_and_probe() {
   probe_page "$dir"
 }
 
+# --- the same file in a second window ------------------------------------------------
+
+# What the backend logs when it refuses a file another window has open.
+ELSEWHERE_LINE='\[OPEN\] the file is open in another window'
+
+# The pid of the second app of an open-twice case, for run_case to end.
+SECOND_PID=""
+
+# second_state LOG: refused once the log of the second app says the file is
+# open in another window; else what open_state says.
+second_state() {
+  grep -q "$ELSEWHERE_LINE" "$1" && { echo refused; return 0; }
+  open_state "$1"
+}
+
+# wait_second LOG SECONDS: prints refused, failed, ready or timeout.
+wait_second() {
+  local i
+  for (( i = 0; i < $2 * 2; i++ )); do
+    second_state "$1" && return 0
+    sleep 0.5
+  done
+  echo timeout
+}
+
+# app_binary WHICH: the binary of the installed app, or of the previous version.
+app_binary() {
+  [ "$1" = previous ] && { echo "$PREVIOUS_BIN"; return; }
+  echo "$APP_BIN"
+}
+
+# first_app_log DIR: the log of the app a case starts with. The one of an
+# earlier version has a name of its own: the open times of DIR/app.log are
+# those of the installed app (scripts/check-budget.mjs).
+first_app_log() {
+  [ "$(case_value first_app)" = previous ] && { echo "$1/app-previous.log"; return; }
+  echo "$1/app.log"
+}
+
+# launch_first FILE LOG: the app a case starts with: the installed one unless
+# the case says first_app = "previous".
+launch_first() {
+  [ "$(case_value first_app)" = previous ] || { launch_app "$1" "$2"; return; }
+  launch_with "$PREVIOUS_BIN" "$1" "$2"
+}
+
+# launch_second FILE LOG: the second app of an open-twice case.
+launch_second() {
+  [ "$(case_value second_app)" = previous ] || { launch_second_app "$1" "$2"; return; }
+  launch_with "$PREVIOUS_BIN" "$1" "$2"
+}
+
+# observe_second PID LOG: sets OBSERVED from what the second app did with a
+# file the first has open. Refused as it must be: the log line and a dialog.
+observe_second() {
+  local second=$1 log_file=$2 state dialog
+  state=$(wait_second "$log_file" 120)
+  if [ "$state" = failed ]; then
+    OBSERVED=second-open-failed
+    note "second: $(grep -m1 -E '\[OPEN\] (markdown )?failed' "$log_file")"
+    return
+  fi
+  if [ "$state" != refused ]; then
+    # ready: the second app opened the file too; or timeout.
+    OBSERVED=second-opens
+    [ "$state" = timeout ] && OBSERVED=second-open-timeout
+    return
+  fi
+  note "second: $(grep -m1 "$ELSEWHERE_LINE" "$log_file")"
+  if ! wait_for 20 has_dialog "$second"; then
+    OBSERVED=second-refused-without-dialog
+    note "windows of the second app: $(windows_report "$second")"
+    return
+  fi
+  dialog=$(dialogs_of "$second" | head -1)
+  note "dialog: '${dialog#* }'"
+  OBSERVED=second-refused-open-elsewhere
+}
+
+# first_keeps_document PID DOC SHA LOG: the first app is still there with its
+# window and the file is as it was. With a `check`, the case then types into
+# the first and saves, and the check must find the saved file as the case says.
+# Sets OBSERVED only when the first app does not hold.
+first_keeps_document() {
+  local pid=$1 doc=$2 sha_before=$3 log_file=$4 refused=$OBSERVED
+  if process_gone "$pid" || ! has_main_window "$pid"; then
+    OBSERVED=first-closed
+    return
+  fi
+  if [ "$(sha256_of "$doc")" != "$sha_before" ]; then
+    OBSERVED=first-file-changed
+    return
+  fi
+  [ "$(case_value check)" = zip-match ] || return 0
+  edit_document "$pid"
+  if ! save_document "$pid" "$doc" "$sha_before" "$log_file"; then
+    OBSERVED=first-$OBSERVED
+    return
+  fi
+  check_zip_match "$doc"
+  if [ "$OBSERVED" != saved-as-expected ]; then
+    OBSERVED=first-$OBSERVED
+    return
+  fi
+  note "first: saved-as-expected"
+  OBSERVED=$refused
+}
+
+# open-twice: with the document open in one app, a second one is started on
+# the same file. The second must refuse it; it is ended before the first is
+# asked to go on, so no key goes to the wrong window.
+open_twice() {
+  local pid=$1 doc=$2 sha_before=$3 log_file=$4
+  local second_log
+  second_log=$(dirname "$doc")/app-second.log
+  if ! SECOND_PID=$(launch_second "$doc" "$second_log"); then
+    OBSERVED=second-launch-failed
+    SECOND_PID=""
+    return
+  fi
+  observe_second "$SECOND_PID" "$second_log"
+  [ "$OBSERVED" = second-refused-open-elsewhere ] || return 0
+  end_process "$SECOND_PID"
+  SECOND_PID=""
+  first_keeps_document "$pid" "$doc" "$sha_before" "$log_file"
+}
+
+# --- Open from the start screen --------------------------------------------------------
+
+# The start screen is up once it has asked for the documents to recover.
+start_screen_ready() { has_recovery_candidates "$1"; }
+
+# press_until_dialog PID KEYS: gives the start screen the focus and presses
+# KEYS, up to three times, until the app shows a dialog. A page that has just
+# loaded may not have the focus of the window yet.
+press_until_dialog() {
+  local pid=$1 keys=$2 try
+  for try in 1 2 3; do
+    focus_start_screen "$pid"
+    send_keys "$keys"
+    wait_for 7 has_dialog "$pid" && return 0
+  done
+  return 1
+}
+
+# open_with_dialog PID DOC LOG: on the start screen, the keys of the case
+# (Ctrl+O) open the native Open dialog, and the path of DOC is typed there.
+# Returns 1, with OBSERVED set, when there is no start screen or no dialog.
+open_with_dialog() {
+  local pid=$1 doc=$2 log_file=$3 dialog
+  if ! wait_for 60 start_screen_ready "$log_file"; then
+    OBSERVED=no-start-screen
+    return 1
+  fi
+  if ! press_until_dialog "$pid" "$(case_value keys_before)"; then
+    OBSERVED=open-no-dialog
+    note "windows: $(windows_report "$pid")"
+    return 1
+  fi
+  dialog=$(dialogs_of "$pid" | head -1)
+  note "dialog: '${dialog#* }'"
+  type_open_path "${dialog%% *}" "$doc"
+}
+
 observe_open_document() {
   local pid=$1 doc=$2 source=$3 sha_before=$4 log_file=$5 action
   action=$(case_value action)
   note "log: $(grep -m1 -E '\[OPEN\] (markdown )?success' "$log_file")"
   # The editor keeps loading for a moment after it says it is ready.
   sleep 3
-  if [ "$action" = open ]; then
+  if [ "$action" = open ] || [ "$action" = start-open-dialog ]; then
     OBSERVED=opens
+    return
+  fi
+  if [ "$action" = open-twice ]; then
+    open_twice "$pid" "$doc" "$sha_before" "$log_file"
     return
   fi
   if [ "$action" = open-export-pdf ]; then
@@ -892,15 +1095,18 @@ record_skipped() {
 
 run_case() {
   local name=$1 started=$SECONDS expected dir source doc sha_before pid state ok shot="" reason
+  local launch_file app_log
   OBSERVED=""
   DETAIL=""
   RESTARTED_PID=""
+  SECOND_PID=""
   if ! read_case "$HERE/cases/$name.toml"; then
     OBSERVED=bad-case-file
     record_case "$name" false "" "" 0
     return
   fi
   reason=$(platform_skip_reason)
+  [ -n "$reason" ] || reason=$(previous_skip_reason)
   if [ -n "$reason" ]; then
     record_skipped "$name" "$reason"
     return
@@ -920,17 +1126,21 @@ run_case() {
   # Only a case with a probe starts the app with its inspector open.
   LAUNCH_ENV=()
   [ -n "$(case_value probe)" ] && mapfile -t LAUNCH_ENV < <(inspector_env)
-  if ! pid=$(launch_app "$doc" "$dir/app.log"); then
+  # A start-open-dialog case starts with no document and opens it from there.
+  launch_file=$doc
+  [ "$(case_value action)" = start-open-dialog ] && launch_file=""
+  app_log=$(first_app_log "$dir")
+  if ! pid=$(launch_first "$launch_file" "$app_log"); then
     OBSERVED=launch-failed
     pid=$(app_pids | head -1)
-  else
-    state=$(wait_open "$dir/app.log" 120)
+  elif [ -n "$launch_file" ] || open_with_dialog "$pid" "$doc" "$app_log"; then
+    state=$(wait_open "$app_log" 120)
     case $state in
       failed)
-        observe_rejection "$pid" "$doc" "$sha_before" "$dir/app.log"
+        observe_rejection "$pid" "$doc" "$sha_before" "$app_log"
         probe_after_rejection "$pid" "$dir"
         ;;
-      ready) observe_open_document "$pid" "$doc" "$source" "$sha_before" "$dir/app.log" ;;
+      ready) observe_open_document "$pid" "$doc" "$source" "$sha_before" "$app_log" ;;
       *) OBSERVED=open-timeout ;;
     esac
   fi
@@ -942,6 +1152,8 @@ run_case() {
     shot=$name/screen.png
     screenshot "$OUT/$shot" || shot=""
   fi
+  # A second app that is still there: it opened the file, or showed no dialog.
+  [ -n "$SECOND_PID" ] && end_process "$SECOND_PID"
   if [ -n "$pid" ]; then
     dismiss_dialogs "$pid"
     local closed
@@ -989,6 +1201,7 @@ main() {
   check_machine_free
   [ -n "$DEB" ] && ensure_installed "$DEB"
   check_app_installed
+  [ -n "$PREVIOUS_DEB" ] && unpack_previous "$PREVIOUS_DEB"
   log_pdftotext
   log_pdf_structure_tools
   $KEEP_DISPLAY || trap stop_display EXIT

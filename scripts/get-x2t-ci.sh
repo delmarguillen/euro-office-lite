@@ -5,7 +5,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TARGET_DIR="$SCRIPT_DIR/../src-tauri/binaries"
-REPO="${GITHUB_REPOSITORY:-delmarguillen/euro-office-lite}"
+# X2T_RELEASE_REPO names another repository whose release to take, for a
+# copy of this repository without one.
+REPO="${X2T_RELEASE_REPO:-${GITHUB_REPOSITORY:-delmarguillen/euro-office-lite}}"
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 TARGET_TRIPLE="${1:-}"
