@@ -252,14 +252,69 @@ markdown_save_logged() { [ -n "$(new_save_lines "$1" "$2")" ]; }
 # save_ended DOC SHA LOG COUNT: the file changed, or a .md save was logged.
 save_ended() { file_changed "$1" "$2" || markdown_save_logged "$3" "$4"; }
 
-# save_document PID DOC SHA LOG: Ctrl+S, then waits for the file to change or
-# for a logged Markdown save. Returns 1, with OBSERVED set, when there are no
-# saved bytes to check: save-not-written, save-failed or saved-unchanged.
+# saved_target DOC: the file the save of the case writes. The name typed in
+# Save As (save_as), the file a save answered with DOCX writes (saved_file),
+# both next to DOC, or DOC itself.
+saved_target() {
+  local doc=$1 name
+  name=$(case_value save_as)
+  [ -n "$name" ] || name=$(case_value saved_file)
+  [ -n "$name" ] || { echo "$doc"; return; }
+  echo "$(dirname "$doc")/$name"
+}
+
+# open_save_as PID PATH: Ctrl+Shift+S opens the native Save As dialog, and
+# PATH is typed there. Fails when no dialog opens.
+open_save_as() {
+  local pid=$1 path=$2 dialog
+  send_keys_to "$pid" ctrl+shift+s
+  wait_for 20 has_dialog "$pid" || return 1
+  dialog=$(dialogs_of "$pid" | head -1)
+  note "dialog: '${dialog#* }'"
+  type_save_path "${dialog%% *}" "$path"
+}
+
+# answer_save_warning PID: the app asks before it writes an ODT. save_answer
+# is the button the case presses: anyway, or docx, whose Save As is then
+# accepted with the name it offers. Without the warning (a build that does
+# not ask) the save goes on, with a note.
+answer_save_warning() {
+  local pid=$1 answer
+  answer=$(case_value save_answer)
+  [ -n "$answer" ] || return 0
+  if ! press_warning_button "$pid" "$answer"; then
+    note "no warning to answer $answer"
+    return 0
+  fi
+  [ "$answer" = docx ] || return 0
+  accept_save_as "$pid" || note "no Save As after docx"
+}
+
+# start_save PID TARGET: Ctrl+S, or Save As to TARGET when the case names one,
+# then the answer of the case to the warning before an ODT is written.
+start_save() {
+  local pid=$1 target=$2
+  if [ -z "$(case_value save_as)" ]; then
+    send_keys_to "$pid" ctrl+s
+  elif ! open_save_as "$pid" "$target"; then
+    OBSERVED=save-as-no-dialog
+    return 1
+  fi
+  answer_save_warning "$pid"
+}
+
+# save_document PID DOC SHA LOG: Ctrl+S or Save As, then waits for the file the
+# case judges (saved_target) to change or for a logged Markdown save. Returns
+# 1, with OBSERVED set, when there are no saved bytes to check:
+# save-as-no-dialog, save-not-written, save-failed, saved-unchanged, or
+# original-changed when a save to another file also wrote over DOC.
 save_document() {
-  local pid=$1 doc=$2 sha_before=$3 log_file=$4 lines_before logged
+  local pid=$1 doc=$2 sha_before=$3 log_file=$4 target target_sha lines_before logged
+  target=$(saved_target "$doc")
+  target_sha=$(sha256_of "$target")
   lines_before=$(wc -l < "$log_file")
-  send_keys_to "$pid" ctrl+s
-  if ! wait_for 30 save_ended "$doc" "$sha_before" "$log_file" "$lines_before"; then
+  start_save "$pid" "$target" || return 1
+  if ! wait_for 30 save_ended "$target" "$target_sha" "$log_file" "$lines_before"; then
     OBSERVED=save-not-written
     return 1
   fi
@@ -269,17 +324,16 @@ save_document() {
     note "log: $(grep -m1 'markdown failed' <<< "$logged")"
     return 1
   fi
-  if ! file_changed "$doc" "$sha_before"; then
+  if ! file_changed "$target" "$target_sha"; then
     OBSERVED=saved-unchanged
     note "log: $(head -1 <<< "$logged")"
     return 1
   fi
-  # Let the writer finish: the hash must hold for two seconds.
-  local last=""
-  while [ "$last" != "$(sha256_of "$doc")" ]; do
-    last=$(sha256_of "$doc")
-    sleep 2
-  done
+  wait_file_settled "$target"
+  [ "$target" = "$doc" ] && return 0
+  file_changed "$doc" "$sha_before" || return 0
+  OBSERVED=original-changed
+  return 1
 }
 
 # Bytes of a text file that are not its BOM or line breaks.
@@ -354,16 +408,12 @@ export_ended() { has_content "$1" || grep -q 'SaveAs failed' "$2"; }
 # save_as_pdf PID PDF LOG: Ctrl+Shift+S opens the native Save As dialog, and
 # the app takes the format from the extension of the name typed there.
 save_as_pdf() {
-  local pid=$1 pdf=$2 log_file=$3 dialog
+  local pid=$1 pdf=$2 log_file=$3
   rm -f "$pdf"
-  send_keys_to "$pid" ctrl+shift+s
-  if ! wait_for 20 has_dialog "$pid"; then
+  if ! open_save_as "$pid" "$pdf"; then
     OBSERVED=export-no-dialog
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
-  note "dialog: '${dialog#* }'"
-  type_save_path "${dialog%% *}" "$pdf"
   # The first export of a fresh install builds the font cache before it writes.
   wait_for 120 export_ended "$pdf" "$log_file"
   if ! has_content "$pdf"; then
@@ -991,10 +1041,12 @@ observe_open_document() {
   fi
   [ "$action" = open-edit-save ] && edit_document "$pid"
   save_document "$pid" "$doc" "$sha_before" "$log_file" || return
+  local saved
+  saved=$(saved_target "$doc")
   case $(case_value check) in
-    same-text) check_same_text "$doc" "$source" ;;
-    zip-match) check_zip_match "$doc" ;;
-    expected-bytes) check_expected_bytes "$doc" "$source" ;;
+    same-text) check_same_text "$saved" "$source" ;;
+    zip-match) check_zip_match "$saved" ;;
+    expected-bytes) check_expected_bytes "$saved" "$source" ;;
     *) OBSERVED=saved; note "no check for this case" ;;
   esac
 }

@@ -1,0 +1,18 @@
+# Open an ODT, type a word at the end, Ctrl+S: the app asks before it writes an
+# ODT, the case answers "Save as DOCX" and accepts the name Save As offers.
+# The DOCX next to it holds the new word and the old paragraph, and the ODT is
+# left as it was.
+description = "ODT: open, type at the end, Ctrl+S, Save as DOCX; text.docx has the new text and the old paragraph, text.odt is unchanged"
+generate = "mkodf.py odt"
+input = "text.odt"
+input_sha256 = "3805e7abfc352e77dc19f1a04dc66a08baa99b0facd745cd348583aa4ca07774"
+action = "open-edit-save"
+keys_before = "ctrl+End"
+type = " Harness131docx"
+save_answer = "docx"
+saved_file = "text.docx"
+check = "zip-match"
+match_1 = 'word/document.xml Harness131docx'
+match_2 = 'word/document.xml Harness ODT text'
+expect = "saved-as-expected"
+screenshot = "on-failure"

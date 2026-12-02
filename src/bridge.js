@@ -774,6 +774,9 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Could not save the file.\n\nIt may be open in another program.',
     saveNoSpaceMsg: 'Could not save the file.\n\nThere is not enough free space on the disk.',
     saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
+    odtWarningTitle: 'Save as ODT?',
+    odtWarningMsg: 'Saving as ODT may lose part of this document\'s page layout: headers and footers of separate sections, the orientation of each section, and page numbers. DOCX keeps them.',
+    odtWarningDocx: 'Save as DOCX', odtWarningAnyway: 'Save as ODT anyway', cancel: 'Cancel',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
@@ -839,6 +842,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'No se pudo guardar el archivo.\n\nNo tiene permiso para escribir en esa ubicación, o el archivo es de solo lectura.',
     saveElsewhereMsg: 'No se pudo guardar el archivo.\n\nEl archivo está abierto en otra ventana. No se ha guardado nada.',
     saveMissingImageMsg: 'No se pudo guardar el archivo.\n\nFalta una imagen del documento en la carpeta temporal de la aplicación. No se ha guardado nada.',
+    odtWarningTitle: '¿Guardar como ODT?',
+    odtWarningMsg: 'Al guardar como ODT se puede perder parte del diseño de página de este documento: los encabezados y pies de las distintas secciones, la orientación de cada sección y los números de página. DOCX los conserva.',
+    odtWarningDocx: 'Guardar como DOCX', odtWarningAnyway: 'Guardar como ODT de todos modos', cancel: 'Cancelar',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
@@ -1712,6 +1718,91 @@ function _eoProposedFormat(docType, name) {
   var ext = String(name || '').split('.').pop().toLowerCase();
   if (_EO_TEMPLATES.indexOf(ext) !== -1) return ext;
   return _eoFamilyFormat(docType);
+}
+
+// The formats x2t 10.0.0.169 writes without each section's page setup: a
+// document with several sections is written as one, in the orientation of the
+// last, and can lose its headers and footers; a page number field of a footer
+// is written with its last value as text in front of it. Writing one asks
+// first and offers DOCX, which keeps them.
+var ODF_FORMATS_THAT_LOSE_LAYOUT = ['odt'];
+
+function _eoLosesLayout(name) {
+  var ext = String(name || '').split('.').pop().toLowerCase();
+  return ODF_FORMATS_THAT_LOSE_LAYOUT.indexOf(ext) !== -1;
+}
+
+// The answers of the warning.
+var _EO_LAYOUT_DOCX = 'docx';
+var _EO_LAYOUT_KEEP = 'keep';
+var _EO_LAYOUT_CANCEL = 'cancel';
+
+// The open document whose Ctrl+S the user already let write in its own format,
+// by the address of its images: a later Ctrl+S of it does not ask again.
+var _eoLayoutLossAccepted = null;
+// One warning at a time: a save asked for while it is open saves nothing.
+var _eoLayoutWarningOpen = false;
+
+function _eoLayoutLossAcceptedFor(ref) {
+  if (!_eoLayoutLossAccepted) return false;
+  return _eoLayoutLossAccepted.document === _eoOpenDocumentUrl(ref);
+}
+
+function _eoAcceptLayoutLoss(ref) {
+  _eoLayoutLossAccepted = { document: _eoOpenDocumentUrl(ref) };
+}
+
+// The dialog answers with the label of the button pressed. Anything else (the
+// window closed, Esc, the plain "Cancel" Windows answers for those) cancels.
+function _eoLayoutAnswer(label) {
+  if (label === _t('odtWarningDocx')) return _EO_LAYOUT_DOCX;
+  if (label === _t('odtWarningAnyway')) return _EO_LAYOUT_KEEP;
+  return _EO_LAYOUT_CANCEL;
+}
+
+// DOCX, the choice that loses nothing, is the first button and the one Return
+// presses.
+async function _eoAskLayoutLoss() {
+  if (_eoLayoutWarningOpen) return _EO_LAYOUT_CANCEL;
+  _eoLayoutWarningOpen = true;
+  try {
+    var label = await window.__TAURI__.dialog.message(_t('odtWarningMsg'), {
+      title: _t('odtWarningTitle'),
+      kind: 'warning',
+      buttons: { yes: _t('odtWarningDocx'), no: _t('odtWarningAnyway'), cancel: _t('cancel') }
+    });
+    return _eoLayoutAnswer(label);
+  } catch(e) {
+    window._eoLog('[SAVE] layout warning failed: ' + e);
+    return _EO_LAYOUT_CANCEL;
+  } finally {
+    _eoLayoutWarningOpen = false;
+  }
+}
+
+// The same Save As again with DOCX asked for, starting on the file just chosen.
+function _eoPickDocxInstead(target, docType) {
+  return invoke('pick_save_target', {
+    filters: _eoSaveAsFilters(docType, 'docx', null, _isLinux),
+    requestedExt: 'docx',
+    startToken: target.token
+  });
+}
+
+// The file a Save As writes once the warning is answered: the one chosen, one
+// chosen again after DOCX, or null for none. An .odt chosen again after DOCX
+// is a new choice the user has not agreed to yet, so it asks again.
+async function _eoTargetAfterLayoutWarning(ref, target, docType) {
+  while (target && _eoLosesLayout(target.name)) {
+    var answer = await _eoAskLayoutLoss();
+    if (answer === _EO_LAYOUT_KEEP) {
+      _eoAcceptLayoutLoss(ref);
+      return target;
+    }
+    if (answer !== _EO_LAYOUT_DOCX) return null;
+    target = await _eoPickDocxInstead(target, docType);
+  }
+  return target;
 }
 
 // Files reach the backend only as the tokens it handed out (path_grants.rs).
@@ -4037,6 +4128,20 @@ window.AscDesktopEditor = {
         isSaveAs = true;
         proposedExt = _eoProposedFormat(docType, currentName);
       }
+      // Ctrl+S of a format that loses layout asks once per document. DOCX
+      // turns it into a Save As, which asks again if an .odt is chosen there.
+      if (!isSaveAs && _eoLosesLayout(currentName) && !_eoLayoutLossAcceptedFor(ref)) {
+        var layoutAnswer = await _eoAskLayoutLoss();
+        if (layoutAnswer === _EO_LAYOUT_CANCEL) {
+          _eoEndSaveKeepingModified(ref, wasModified);
+          return;
+        }
+        if (layoutAnswer === _EO_LAYOUT_KEEP) _eoAcceptLayoutLoss(ref);
+        if (layoutAnswer === _EO_LAYOUT_DOCX) {
+          isSaveAs = true;
+          proposedExt = 'docx';
+        }
+      }
       // A cancelled Save As or a PDF export leaves the open document where it
       // was, so it must not end as a save.
       var keepsDocument = false;
@@ -4059,6 +4164,7 @@ window.AscDesktopEditor = {
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
+        target = await _eoTargetAfterLayoutWarning(ref, target, docType);
         keepsDocument = !target;
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();

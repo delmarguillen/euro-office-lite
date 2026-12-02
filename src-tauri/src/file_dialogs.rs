@@ -292,12 +292,15 @@ pub async fn pick_save_target(
     filters: Vec<DialogFilter>,
     requested_ext: Option<String>,
     suggested_name: Option<String>,
+    // A file this Save As already chose, when it is asked again in another
+    // format: the dialog starts on it instead of on the document.
+    start_token: Option<String>,
 ) -> Result<Option<GrantedFile>, String> {
     let fallback_ext = requested_ext
         .clone()
         .or_else(|| first_extension(&filters))
         .unwrap_or_else(|| "docx".to_string());
-    let own = save_start(&state, requested_ext.as_deref());
+    let own = save_start(&state, requested_ext.as_deref(), start_token.as_deref());
     let mut dialog = file_dialog_for(&window, Dialog::SaveAs { own: own.as_deref() });
     for filter in &filters {
         let extensions: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
@@ -366,22 +369,39 @@ fn first_extension(filters: &[DialogFilter]) -> Option<String> {
     filters.first()?.extensions.first().cloned()
 }
 
-fn save_start(state: &AppState, requested_ext: Option<&str>) -> Option<PathBuf> {
+fn save_start(
+    state: &AppState,
+    requested_ext: Option<&str>,
+    start_token: Option<&str>,
+) -> Option<PathBuf> {
+    let chosen = start_token.and_then(|token| chosen_before(state, token));
     let current = state.current_file.lock().unwrap().clone();
     let suggestion = state.save_suggestion.lock().unwrap().clone();
-    save_start_path(current.as_deref(), suggestion.as_deref(), requested_ext)
+    save_start_path(
+        chosen.as_deref(),
+        current.as_deref(),
+        suggestion.as_deref(),
+        requested_ext,
+    )
 }
 
-// The file the document already has, in the format asked for: the open
-// document, else where a recovered document was saved before. Save As starts in
-// its folder and offers its name. Only a starting point: the grant still comes
-// from the path the user picks.
+// The path behind a Save As grant. An expired token only loses the starting
+// point: the dialog then starts where it would have without it.
+fn chosen_before(state: &AppState, token: &str) -> Option<PathBuf> {
+    state.grants.resolve(token, GrantKind::Save).ok()
+}
+
+// Where Save As starts, in the format asked for: a file this Save As already
+// chose, else the open document, else where a recovered document was saved
+// before. Save As starts in its folder and offers its name. Only a starting
+// point: the grant still comes from the path the user picks.
 fn save_start_path(
+    chosen: Option<&Path>,
     current: Option<&Path>,
     suggestion: Option<&Path>,
     requested_ext: Option<&str>,
 ) -> Option<PathBuf> {
-    let start = current.or(suggestion)?;
+    let start = chosen.or(current).or(suggestion)?;
     Some(suggestion_with_ext(start, requested_ext))
 }
 
@@ -811,7 +831,7 @@ mod tests {
     fn a_template_is_offered_next_to_the_open_document() {
         let current = Path::new("/home/u/Docs/Letter.docx");
         assert_eq!(
-            save_start_path(Some(current), None, Some("dotx")),
+            save_start_path(None, Some(current), None, Some("dotx")),
             Some(PathBuf::from("/home/u/Docs/Letter.dotx"))
         );
     }
@@ -846,7 +866,7 @@ mod tests {
     fn an_open_document_starts_in_its_folder_with_the_format_asked_for() {
         let current = Path::new("/home/u/Docs/Budget.docx");
         assert_eq!(
-            save_start_path(Some(current), None, Some("pdf")),
+            save_start_path(None, Some(current), None, Some("pdf")),
             Some(PathBuf::from("/home/u/Docs/Budget.pdf"))
         );
     }
@@ -855,7 +875,7 @@ mod tests {
     fn an_open_document_without_a_format_starts_on_its_own_name() {
         let current = Path::new("/home/u/Docs/Budget.docx");
         assert_eq!(
-            save_start_path(Some(current), None, None),
+            save_start_path(None, Some(current), None, None),
             Some(PathBuf::from("/home/u/Docs/Budget.docx"))
         );
     }
@@ -865,7 +885,7 @@ mod tests {
         let current = Path::new("/home/u/Docs/Budget.docx");
         let suggestion = Path::new("/old/report.docx");
         assert_eq!(
-            save_start_path(Some(current), Some(suggestion), Some("pdf")),
+            save_start_path(None, Some(current), Some(suggestion), Some("pdf")),
             Some(PathBuf::from("/home/u/Docs/Budget.pdf"))
         );
     }
@@ -874,14 +894,34 @@ mod tests {
     fn after_a_recovery_the_suggestion_starts_in_the_format_asked_for() {
         let suggestion = Path::new("/old/report.docx");
         assert_eq!(
-            save_start_path(None, Some(suggestion), Some("pdf")),
+            save_start_path(None, None, Some(suggestion), Some("pdf")),
             Some(PathBuf::from("/old/report.pdf"))
         );
     }
 
     #[test]
+    fn a_file_chosen_earlier_wins_over_the_document_and_the_suggestion() {
+        let chosen = Path::new("/home/u/Shared/Minutes.odt");
+        let current = Path::new("/home/u/Docs/Budget.odt");
+        let suggestion = Path::new("/old/report.docx");
+        assert_eq!(
+            save_start_path(Some(chosen), Some(current), Some(suggestion), Some("docx")),
+            Some(PathBuf::from("/home/u/Shared/Minutes.docx"))
+        );
+    }
+
+    #[test]
+    fn a_file_chosen_earlier_starts_a_document_without_a_file() {
+        let chosen = Path::new("/home/u/Shared/Minutes.odt");
+        assert_eq!(
+            save_start_path(Some(chosen), None, None, Some("docx")),
+            Some(PathBuf::from("/home/u/Shared/Minutes.docx"))
+        );
+    }
+
+    #[test]
     fn without_a_document_or_a_suggestion_there_is_no_start() {
-        assert_eq!(save_start_path(None, None, Some("pdf")), None);
+        assert_eq!(save_start_path(None, None, None, Some("pdf")), None);
     }
 
     fn temp_dir_for(test: &str) -> PathBuf {

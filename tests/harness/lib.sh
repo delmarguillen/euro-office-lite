@@ -227,6 +227,42 @@ type_save_path() {
   send_keys Return
 }
 
+# warning_keys ANSWER: the keys that press a button of the warning the app
+# shows before it writes an ODT. Its buttons read Save as DOCX, Save as ODT
+# anyway and Cancel from left to right, and the focus starts on Save as DOCX.
+warning_keys() {
+  case $1 in
+    anyway) echo "Tab Return" ;;
+    docx) echo "Return" ;;
+    *) return 1 ;;
+  esac
+}
+
+# press_warning_button PID ANSWER: answers that warning. Fails when it does
+# not open. The wait first lets a Save As dialog before it close.
+press_warning_button() {
+  local pid=$1 keys dialog
+  keys=$(warning_keys "$2") || { log "no keys for the answer $2"; return 1; }
+  sleep 2
+  wait_for 20 has_dialog "$pid" || return 1
+  dialog=$(dialogs_of "$pid" | head -1)
+  note "warning: '${dialog#* }'"
+  x xdotool windowactivate --sync "${dialog%% *}"
+  sleep 1
+  send_keys "$keys"
+}
+
+# accept_save_as PID: Return in the Save As dialog that opens next, which
+# saves under the name it offers.
+accept_save_as() {
+  local pid=$1 dialog
+  sleep 2
+  wait_for 20 has_dialog "$pid" || return 1
+  dialog=$(dialogs_of "$pid" | head -1)
+  note "then: '${dialog#* }'"
+  x xdotool windowactivate --sync "${dialog%% *}" key Return
+}
+
 window_shown() { x xwininfo -id "$1" 2>/dev/null | grep -q 'Map State: IsViewable'; }
 
 # type_open_path DIALOG PATH: Ctrl+L gives the GTK Open dialog its location
