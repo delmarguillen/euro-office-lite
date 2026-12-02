@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
 Date: Thu, 26 Nov 2026 19:00:18 +0100
-Subject: [PATCH 10/11] fix(OdfFile): keep the number part of ODS formats with
+Subject: [PATCH 10/12] fix(OdfFile): keep the number part of ODS formats with
  a text part (#429)
 
 * fix(OdfFile): keep the number part of ODS formats with a text part

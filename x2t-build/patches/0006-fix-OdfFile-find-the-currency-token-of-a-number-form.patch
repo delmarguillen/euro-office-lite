@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
 Date: Fri, 27 Nov 2026 17:12:06 +0100
-Subject: [PATCH 06/11] fix(OdfFile): find the currency token of a number
+Subject: [PATCH 06/12] fix(OdfFile): find the currency token of a number
  format by plain search (#458)
 
 Converting a spreadsheet to ODS stopped when a custom number format code

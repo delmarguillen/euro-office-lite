@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
 Date: Wed, 11 Nov 2026 21:05:41 +0100
-Subject: [PATCH 08/11] fix(OdfFile): keep number:fill-character in XLSX number
+Subject: [PATCH 08/12] fix(OdfFile): keep number:fill-character in XLSX number
  formats
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

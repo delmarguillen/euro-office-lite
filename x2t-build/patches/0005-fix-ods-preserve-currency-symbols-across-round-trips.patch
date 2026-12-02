@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Julius Knorr <jus@bitgrid.net>
 Date: Mon, 14 Sep 2026 21:57:42 +0200
-Subject: [PATCH 05/11] fix(ods): preserve currency symbols across round trips
+Subject: [PATCH 05/12] fix(ods): preserve currency symbols across round trips
 
 Assisted-by: Codex:gpt-6
 Signed-off-by: Julius Knorr <jus@bitgrid.net>

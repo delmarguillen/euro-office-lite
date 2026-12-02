@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
 Date: Thu, 26 Nov 2026 17:36:37 +0100
-Subject: [PATCH 03/11] fix(OdfFile): keep the page at continuous section
+Subject: [PATCH 03/12] fix(OdfFile): keep the page at continuous section
  breaks in DOCX -> ODT (#335)
 
 * fix(OdfFile): keep the page at continuous section breaks in DOCX -> ODT
