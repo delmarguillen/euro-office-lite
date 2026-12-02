@@ -125,13 +125,17 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The token only reads the public release, and only this step has it:
-      # the app under test never runs with it.
+      # the app under test never runs with it. Only the path fetch_release.py
+      # prints, once the digest is checked, is used: when it fails there is none.
       - name: Download the earlier release
+        id: previous
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DEB_ARCH: ${{ matrix.deb_arch }}
-        run: python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DEB_ARCH}\.deb\$" "$RUNNER_TEMP/previous"
+        run: |
+          path=$(python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DEB_ARCH}\.deb\$" "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Install harness dependencies
         run: |
@@ -144,6 +148,7 @@ jobs:
         timeout-minutes: 35
         env:
           CASES: ${{ inputs.cases || 'all' }}
+          PREVIOUS: ${{ steps.previous.outputs.path }}
         run: |
           DEB=$(find deb -maxdepth 2 -name '*.deb' -print -quit)
           if [ -z "$DEB" ]; then
@@ -154,7 +159,6 @@ jobs:
           echo "::group::Package under test"
           dpkg-deb -f "$DEB" Package Version Architecture
           echo "::endgroup::"
-          PREVIOUS=$(find "$RUNNER_TEMP/previous" -name '*.deb' -print -quit 2>/dev/null)
           [ -n "$PREVIOUS" ] || echo "::warning::no earlier release: the cases that need one are skipped"
           bash tests/harness/run.sh "$CASES" --deb "$DEB" ${PREVIOUS:+--previous "$PREVIOUS"} --out "$RUNNER_TEMP/harness"
 
@@ -240,12 +244,16 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The token only reads the public release, and only this step has it:
-      # the app under test never runs with it.
+      # the app under test never runs with it. Only the path fetch_release.py
+      # prints, once the digest is checked, is used.
       - name: Download the earlier release
+        id: previous
         env:
           GITHUB_TOKEN: ${{ github.token }}
           DEB_ARCH: ${{ matrix.deb_arch }}
-        run: python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DEB_ARCH}\.deb\$" "$RUNNER_TEMP/previous"
+        run: |
+          path=$(python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DEB_ARCH}\.deb\$" "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Install harness dependencies
         run: |
@@ -256,9 +264,10 @@ jobs:
       - name: Run the upgrade test
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.path }}
         run: |
           DEB=$(find deb -maxdepth 2 -name '*.deb' -print -quit)
-          PREVIOUS=$(find "$RUNNER_TEMP/previous" -name '*.deb' -print -quit)
           if [ -z "$DEB" ] || [ -z "$PREVIOUS" ]; then
             echo "ERROR: a package is missing: build '$DEB', earlier release '$PREVIOUS'"
             exit 1

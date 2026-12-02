@@ -85,9 +85,12 @@ with two versions run next to the build (`v0.18.6-alpha` by default). The
 Windows and macOS workflows take the same four.
 
 A step downloads the `.deb` of that release with `fetch_release.py` and
-run.sh gets it as `--previous`; when the download fails the job goes on and
-the cases that need it are skipped. The token of the job goes to that step
-only, to read the public release: the app never runs with it.
+run.sh gets as `--previous` the path the script prints, which it prints only
+once the file has the sha256 digest the release gives for it. A file with
+another digest is removed, never left under its name. When the download
+fails the job goes on with no `--previous` and the cases that need it are
+skipped. The token of the job goes to that step only, to read the public
+release: the app never runs with it.
 
 The second job of each workflow, `upgrade-<system>`, is the
 [upgrade test](#upgrade-test).

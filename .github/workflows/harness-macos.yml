@@ -192,13 +192,17 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The token only reads the public release, and only this step has it:
-      # the app under test never runs with it.
+      # the app under test never runs with it. Only the path fetch_release.py
+      # prints, once the digest is checked, is used.
       - name: Download the earlier release
+        id: previous
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
           DMG_ARCH: ${{ matrix.arch }}
-        run: python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DMG_ARCH}\.dmg\$" "$RUNNER_TEMP/previous"
+        run: |
+          path=$(python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DMG_ARCH}\.dmg\$" "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Install harness dependencies
         # bash 4 for mac/upgrade.sh.
@@ -211,9 +215,10 @@ jobs:
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 50
         shell: /bin/bash -e {0}
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.path }}
         run: |
           DMG=$(find dmg -name '*.dmg' -print -quit)
-          PREVIOUS=$(find "$RUNNER_TEMP/previous" -name '*.dmg' -print -quit)
           if [ -z "$DMG" ] || [ -z "$PREVIOUS" ]; then
             echo "ERROR: a disk image is missing: build '$DMG', earlier release '$PREVIOUS'"
             exit 1

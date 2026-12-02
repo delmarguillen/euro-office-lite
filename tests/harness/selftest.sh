@@ -131,6 +131,14 @@ test_syntax() {
   python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/evaluate.py"
 }
 
+# fetch_release.py leaves a file under its name only when it has the digest.
+test_fetch_release_digest() {
+  mkdir -p "$T/fetch"
+  python3 -I "$HARNESS/test_fetch_release.py" "$HARNESS/fetch_release.py" "$T/fetch" > "$T/fetch.txt" && return
+  cat "$T/fetch.txt"
+  return 1
+}
+
 # The real ci/eo-inspect.py keeps a frame that comes with the handshake.
 test_inspector_reads_frames() {
   python3 -I "$HARNESS/test_eo_inspect.py" "$HARNESS/../../ci/eo-inspect.py" > "$T/inspector.txt" && return
@@ -358,6 +366,7 @@ make_fake_inspector
 
 check "every script parses" test_syntax
 check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
+check "fetch_release.py leaves no file whose digest is not the release's" test_fetch_release_digest
 check_with node "every probe is JavaScript inside its expression" test_probes_parse
 check "every case with a probe is for Linux alone and names probes that exist" test_probe_cases_are_for_linux
 check "a probe whose matches are all there: state-as-expected" test_state_as_expected
