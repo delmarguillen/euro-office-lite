@@ -371,18 +371,30 @@ check_log_place() {
   record_check log-in-cache "$ok" "log of the new version: ${startup:-not found}"
 }
 
+# The new version did not start: every check of its start is recorded as
+# failed, so that no round, lose-recover included, passes without it.
+record_start_failed() {
+  local reason="the new version did not start with no document"
+  record_check started false "$reason"
+  record_check recover-offered false "$reason"
+  record_check recover-text false "$reason"
+  record_check setting-kept false "$reason"
+  record_check log-in-cache false "$reason"
+}
+
 # Starts the new version with no document: recovery, the setting and where
 # the log is.
 check_start_screen() {
-  local dir=$OUT/new-start log_file=$OUT/new-start/app.log pid startup closed
+  local dir=$OUT/new-start log_file=$OUT/new-start/app.log pid="" startup closed
   mkdir -p "$dir"
   mapfile -t LAUNCH_ENV < <(inspector_env)
-  if ! pid=$(launch_app "" "$log_file"); then
-    record_check recover-offered false "the new version did not start"
-    record_check recover-text false "the new version did not start"
+  pid=$(launch_app "" "$log_file") || pid=""
+  LAUNCH_ENV=()
+  if [ -z "$pid" ]; then
+    record_start_failed
     return
   fi
-  LAUNCH_ENV=()
+  record_check started true "pid $pid"
   if check_recover_offered "$log_file"; then
     check_recover_text "$pid" "$dir" "$log_file"
   else

@@ -668,6 +668,28 @@ function Test-RefusesBusyMachine([string]$inputs) {
     Assert-Equal 'refuses to start with recovery entries' $message.StartsWith('stopped: ') $true
 }
 
+# --- upgrade.ps1, with the app replaced by stubs --------------------------------------
+
+# The functions of upgrade.ps1 are dot-sourced inside each of these, so
+# they and the stubs after them stay in that function and replace none of
+# the fakes above.
+
+# A new version that never gets a window, in a round that removes the
+# recovery folder: the checks of recovery are expected to fail there anyway.
+function Test-UpgradeStartFailed {
+    . (Join-Path $PSScriptRoot 'upgrade.ps1')
+    function Write-Log([string]$message) { }
+    function Start-RunApp($run, [bool]$withDocument) { return $false }
+    $Upgrade.Lose = 'recover'
+    $Upgrade.RoundOut = Join-Path $Work 'upgrade-recover'
+    Test-StartScreen (Join-Path $Work 'killed.docx') 'sha'
+    $checks = $Upgrade.Checks -join ' '
+    Assert-Equal 'upgrade: a new version that does not start fails the round' ($Upgrade.Unexpected -gt 0) $true
+    foreach ($name in 'started', 'recover-offered', 'recover-text', 'setting-kept', 'log-in-cache') {
+        Assert-Equal ('upgrade: ' + $name + ' is recorded as failed') $checks.Contains('"check": "' + $name + '", "ok": false') $true
+    }
+}
+
 # --- backup.ps1 and restore.ps1, as scripts, on a config folder of the test --------
 
 function Invoke-Script([string]$name, [string]$argument) {
@@ -736,6 +758,7 @@ Test-ControlRun $TestInputs
 Test-BadInputs $TestInputs
 Test-RefusesBusyMachine $TestInputs
 Test-BackupRestore
+Test-UpgradeStartFailed
 
 Remove-Item -LiteralPath $Work -Recurse -Force
 if ($Failures.Count -gt 0) {

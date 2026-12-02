@@ -370,14 +370,24 @@ function Test-SettingKept([string]$wantSha) {
     Add-Check 'setting-kept' $ok ('{0}: {1}, written with sha256 {2}' -f $path, $found, $wantSha)
 }
 
-# Starts the new version with no document: recovery, and where the log is.
-function Test-StartScreen([string]$killedDoc) {
+# The new version did not start: every check of its start is recorded as
+# failed, so that no round, lose-recover included, passes without it.
+function Add-StartFailed {
+    $reason = 'the new version did not start with no document'
+    foreach ($name in 'started', 'recover-offered', 'recover-text', 'setting-kept', 'log-in-cache') {
+        Add-Check $name $false $reason
+    }
+}
+
+# Starts the new version with no document: recovery, the setting and where
+# the log is.
+function Test-StartScreen([string]$killedDoc, [string]$settingSha) {
     $run = New-DocumentRun 'new-start' $killedDoc
     if (-not (Start-RunApp $run $false)) {
-        Add-Check 'recover-offered' $false 'the new version did not start'
-        Add-Check 'recover-text' $false 'the new version did not start'
+        Add-StartFailed
         return
     }
+    Add-Check 'started' $true ('pid ' + $run.ProcessId)
     [void](Wait-Until 60 { (Get-LogValue (Find-InstanceLog $run.ProcessId) $CandidatesPattern) -ne '' })
     $run.Log = Find-InstanceLog $run.ProcessId
     $offered = Get-LogValue $run.Log $CandidatesPattern
@@ -391,6 +401,7 @@ function Test-StartScreen([string]$killedDoc) {
     } else {
         Add-Check 'recover-text' $false 'nothing was offered to recover'
     }
+    Test-SettingKept $settingSha
     Add-Check 'log-in-cache' (Test-InUserCache $run.Log) ('log of the new version: ' + $run.Log)
     [void](Save-Screenshot (Join-Path $Upgrade.RoundOut 'new-start.png'))
     Save-RunLog $run 'new-start.log'
@@ -481,8 +492,7 @@ function Invoke-Round($options, [string]$round) {
     Install-App $Upgrade.To
     $Upgrade.Exe = Get-AppExe
     Test-BinaryIsNew
-    Test-StartScreen $documents['killed']
-    Test-SettingKept $settingSha
+    Test-StartScreen $documents['killed'] $settingSha
     Test-RecentKept $documents['recent-a']
     Write-UpgradeResult $watch.Elapsed.TotalSeconds
     if ($Upgrade.Unexpected -gt 0) { $Upgrade.FailedRounds += $round }
@@ -513,5 +523,8 @@ function Invoke-Upgrade {
     Write-Log ('rounds that did not go as expected: ' + ($Upgrade.FailedRounds -join ' '))
     return 1
 }
+
+# Dot-sourced (selftest.ps1): only the functions are wanted.
+if ($MyInvocation.InvocationName -eq '.') { return }
 
 exit (Invoke-Upgrade)

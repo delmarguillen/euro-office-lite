@@ -1,6 +1,7 @@
 #!/bin/bash
 # selftest.sh: checks, without the app, the parts of run.sh that ask the page
-# for its state and read the structure of a PDF. Needs bash 4 and python3;
+# for its state and read the structure of a PDF, fetch_release.py, and the
+# checks of upgrade.sh with the app replaced by stubs. Needs bash 4 and python3;
 # a check that needs node, pdffonts, mutool or pdftotext is skipped without it.
 # Exit status: 0 every check passed, 1 otherwise.
 
@@ -128,6 +129,7 @@ do_outcome() {
 test_syntax() {
   bash -n "$HARNESS/run.sh" || return 1
   bash -n "$HARNESS/lib.sh" || return 1
+  bash -n "$HARNESS/upgrade.sh" || return 1
   python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/evaluate.py"
 }
 
@@ -362,6 +364,49 @@ EOF
   ! PATH=$T/bin:$PATH in_run_sh pdf_fonts any.pdf >/dev/null
 }
 
+# --- the checks of upgrade.sh, with the app replaced by stubs -------------------------
+
+# in_upgrade_sh LOSE COMMAND...: runs COMMAND with the functions of upgrade.sh
+# in a round that removes the LOSE part of the state, then prints
+# "unexpected=N" and the checks it recorded, one per line.
+in_upgrade_sh() {
+  local lose=$1
+  shift
+  (
+    . "$HARNESS/upgrade.sh"
+    sleep() { :; }
+    log() { :; }
+    LOSE=$lose
+    OUT=$T/upgrade-$lose
+    mkdir -p "$OUT"
+    CHECKS=()
+    UNEXPECTED=0
+    "$@"
+    echo "unexpected=$UNEXPECTED"
+    printf '%s\n' "${CHECKS[@]}"
+  )
+}
+
+# The new version never gets a window.
+start_that_fails() {
+  inspector_env() { :; }
+  launch_app() { return 1; }
+  check_start_screen
+}
+
+has_check() { grep -q "\"check\": \"$2\", \"ok\": $3," "$1"; }
+
+# A new version that does not start fails the round, lose-recover included,
+# where the checks of recovery are expected to fail anyway.
+test_upgrade_start_failed() {
+  local out=$T/start-failed.txt name
+  in_upgrade_sh recover start_that_fails > "$out"
+  grep -q '^unexpected=0$' "$out" && return 1
+  for name in started recover-offered recover-text setting-kept log-in-cache; do
+    has_check "$out" "$name" false || return 1
+  done
+}
+
 make_fake_inspector
 
 check "every script parses" test_syntax
@@ -384,6 +429,7 @@ check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state
 check_with "pdffonts mutool pdftotext" "pdf-structure: its outcomes" test_pdf_structure_outcomes
 check "the table of pdffonts reads from its right end" test_pdf_font_table
+check "upgrade.sh: a new version that does not start fails the round" test_upgrade_start_failed
 
 echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]

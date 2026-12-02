@@ -708,6 +708,7 @@ The checks, each read from the log of the new version or from the disk:
 | check | ok when |
 |---|---|
 | `binary-is-new` | the installed binary has the sha256 of the one in the new package, and not the one the earlier version had. The two packages can have the same version string. Windows reads the exe of the installer with `7z`; without it, the check is only that the exe changed |
+| `started` | the new version, started with no document, gets a window. It is expected in every round. When it does not start, `recover-offered`, `recover-text`, `setting-kept` and `log-in-cache` are recorded as failed too |
 | `recover-offered` | the log of the start with no document has `[RECOVER] candidates=N`, N at least 1 |
 | `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name, Windows with ten Tab and a space (`Get-ButtonKeys`); both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
 | `setting-kept` | Linux: the log of that start has `title bar mode=System source=setting`, which the app writes when it reads `title-bar.json`. Windows and macOS, where no start logs a setting: `default-folders.json` is in the config folder of `--to-id` with the bytes it was written with |
@@ -728,7 +729,9 @@ behind fails `recent-kept`, `recover-offered`, `recover-text` or
 `recent-files.json`, `recover/` or the settings file from the config folder
 of `--from-id` between the two installs, as a migration that loses it
 would. Such a round is ok only when the checks of that part fail and every
-other check passes: it shows that the test sees the loss. In `upgrade.json`
+other check passes: it shows that the test sees the loss. `started` must
+pass in every round: a new version that does not start fails the round even
+where the checks of the lost part are expected to fail. In `upgrade.json`
 each check has `ok` and `expected_ok`, and `verdict` is `ok` when they are
 the same for every check.
 
