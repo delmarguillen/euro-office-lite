@@ -4595,6 +4595,8 @@ window.AscDesktopEditor = {
       } catch(e) {
         window._eoLog('[EO] open:recent parse error: ' + (e.message || e));
       }
+    } else if (cmd === 'create:new') {
+      _eoCreateNew(param);
     } else if (cmd === 'recent:forget') {
       invoke('clear_recent_files').then(function() {
         window.AscDesktopEditor.LocalFileRecents();
@@ -4858,6 +4860,88 @@ async function _eoNewFromTemplate() {
 }
 window._eoNewFromTemplate = _eoNewFromTemplate;
 
+// The editors that offer File > New (editor-patches.js gives them createUrl).
+var _EO_NEW_DOCUMENT_TYPES = ['word', 'cell', 'slide'];
+
+function _eoIsNewDocumentType(docType) {
+  return _EO_NEW_DOCUMENT_TYPES.indexOf(docType) >= 0;
+}
+
+// File > New, Ctrl+N and File > Create from template in an editor, as web-apps
+// sends them: 'word', 'cell', 'slide', or 'template:' and one of those. The new
+// document opens in another window; this one is left as it is.
+function _eoCreateNew(request) {
+  var text = String(request || '');
+  if (_eoIsOpening()) {
+    window._eoLog('[EO] create:new ignored: an open is in progress');
+    return;
+  }
+  var fromTemplate = text.indexOf('template:') === 0;
+  var docType = fromTemplate ? text.slice('template:'.length) : text;
+  if (!_eoIsNewDocumentType(docType)) {
+    window._eoLog('[EO] create:new ignored: unknown type ' + text);
+    return;
+  }
+  // Any template: the dialog does not filter by the editor's type.
+  if (fromTemplate) {
+    _eoNewFromTemplate();
+    return;
+  }
+  _eoNewBlankInNewWindow(docType);
+}
+
+async function _eoNewBlankInNewWindow(docType) {
+  try {
+    await invoke('new_blank_in_new_window', { docType: docType });
+  } catch (e) {
+    window._eoLog('[EO] new blank document in a new window failed: ' + (e.message || e));
+    await _eoShowNewWindowError();
+  }
+}
+
+// Ctrl+N in an editor frame, called from its keydown handler. On Windows and
+// macOS web-apps already turns it into create:new (Desktop.js); on Linux it
+// does nothing, so the bridge does it there, and only there, so it never runs
+// twice. Ctrl+Shift+N is left alone. True when the key was taken.
+function _eoNewDocumentShortcut(e) {
+  if (!_isLinux) return false;
+  if (!e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) return false;
+  if (String(e.key).toLowerCase() !== 'n') return false;
+  var docType = window.AscDesktopEditor._currentDocType;
+  if (!_eoIsNewDocumentType(docType)) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  _eoCreateNew(docType);
+  return true;
+}
+window._eoNewDocumentShortcut = _eoNewDocumentShortcut;
+
+// A window that File > New started in another one begins with a blank
+// document of that type, as the start screen's buttons do.
+async function _eoStartPendingBlank() {
+  var docType = null;
+  try {
+    docType = await invoke('take_pending_blank_document');
+  } catch (e) {
+    window._eoLog('[EO] pending blank document unavailable: ' + (e.message || e));
+    return;
+  }
+  if (!_eoIsNewDocumentType(docType)) return;
+  // Something already opens here: the blank document goes to another window
+  // rather than replace it.
+  if (_eoIsOpening() || !_eoOpensHere()) {
+    window._eoLog('[EO] blank document: this window is busy, starting it in a new one');
+    await _eoNewBlankInNewWindow(docType);
+    return;
+  }
+  if (!window._eoNewBlankHere) {
+    window._eoLog('[EO] blank document: editor launcher unavailable');
+    return;
+  }
+  window._eoLog('[EO] starting with a blank document: ' + docType);
+  window._eoNewBlankHere(docType);
+}
+
 // The files waiting in the backend: the launch argument, and on macOS the
 // files the Finder hands over (pending_open.rs). One drain at a time takes
 // them one by one, and LocalFileOpen decides between this window and a new
@@ -4895,10 +4979,12 @@ async function _eoOpenNextPending() {
 // An event emitted by the backend at startup is lost if no listener exists yet,
 // so the page drains the queue once DOMContentLoaded guarantees the later
 // scripts (and window._eoOpenPath) have run. Events before that only add to
-// the queue that this first drain collects.
+// the queue that this first drain collects. A blank document the window was
+// started with goes first: its opening indicator makes the files wait.
 var _eoPageReady = false;
-function _eoTakePendingOpenFile() {
+async function _eoTakePendingOpenFile() {
   _eoWaitForFonts();
+  await _eoStartPendingBlank();
   _eoPageReady = true;
   _eoDrainPendingOpens();
 }

@@ -272,6 +272,7 @@ function loadOpenEditor(page) {
     function _prepareSystemFonts() { return Promise.resolve(''); }
     function _prepareBundledFonts() { return Promise.resolve(); }
     function _fileTypeFor() { return 'docx'; }
+    function _createUrlFor() { return undefined; }
     function _log() {}
   ` + patches.slice(start, end + 6) + '\nwindow.__openEditor = openEditor;');
   return (docType, awaited) => page.bridge.sandbox.__openEditor(docType, awaited);
