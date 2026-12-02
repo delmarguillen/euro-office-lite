@@ -1641,6 +1641,13 @@ pub fn take_pending_open_file(state: State<'_, AppState>) -> Option<PendingOpenF
     })
 }
 
+// The type of the blank document this window was started with
+// (new_blank_in_new_window), once: a page reload goes to the start screen.
+#[tauri::command]
+pub fn take_pending_blank_document(state: State<'_, AppState>) -> Option<String> {
+    state.pending_open.take_blank().map(String::from)
+}
+
 #[tauri::command]
 pub async fn create_new(
     app: tauri::AppHandle,

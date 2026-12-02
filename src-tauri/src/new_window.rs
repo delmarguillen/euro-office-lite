@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use tauri::State;
 
 use crate::file_ops::{log_event, AppState};
-use crate::launch_args::{FROM_TEMPLATE, NEW_WINDOW};
+use crate::launch_args::{blank_document_type, FROM_TEMPLATE, NEW_DOCUMENT, NEW_WINDOW};
 use crate::path_grants::{GrantKind, PathGrants};
 use crate::temp_layout::DocumentClaim;
 
@@ -169,6 +169,35 @@ pub fn new_document_in_new_window(state: State<'_, AppState>, token: String) -> 
     Ok(OPENED.to_string())
 }
 
+// A blank document in a second window: NEW_WINDOW, then NEW_DOCUMENT and its
+// type. An unknown type is refused, so nothing is launched for it.
+pub fn blank_document_launch(doc_type: &str, title_bar_args: &[&str]) -> Result<Vec<OsString>, String> {
+    let Some(doc_type) = blank_document_type(doc_type) else {
+        return Err(format!("Unknown type: {doc_type}"));
+    };
+    let mut args: Vec<OsString> = title_bar_args.iter().map(OsString::from).collect();
+    args.push(OsString::from(NEW_WINDOW));
+    args.push(OsString::from(NEW_DOCUMENT));
+    args.push(OsString::from(doc_type));
+    Ok(args)
+}
+
+// File > New and Ctrl+N in an editor. This window and its document are left
+// as they are.
+#[tauri::command]
+pub fn new_blank_in_new_window(state: State<'_, AppState>, doc_type: String) -> Result<String, String> {
+    let args = blank_document_launch(&doc_type, &state.title_bar_args).map_err(|e| {
+        log_event(&state, "[NEW WINDOW] unknown document type: nothing launched");
+        e
+    })?;
+    spawn_this_app(&args).map_err(|e| {
+        log_event(&state, &format!("[NEW WINDOW] launch failed: {e}"));
+        e
+    })?;
+    log_event(&state, "[NEW WINDOW] launched a blank document");
+    Ok(OPENED.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +245,34 @@ mod tests {
         let parsed = crate::launch_args::parse_launch_args(launch.args.iter().map(|arg| arg.to_string_lossy().to_string()));
         let pending = crate::pending_open::launch_file(template, &parsed);
         assert!(pending.new_document);
+    }
+
+    #[test]
+    fn a_blank_document_gets_the_options_new_window_and_its_type() {
+        for doc_type in ["word", "cell", "slide"] {
+            let args = blank_document_launch(doc_type, &[SYSTEM_TITLE_BAR]).unwrap();
+            assert_eq!(
+                args,
+                vec![
+                    OsString::from(SYSTEM_TITLE_BAR),
+                    OsString::from(NEW_WINDOW),
+                    OsString::from(NEW_DOCUMENT),
+                    OsString::from(doc_type),
+                ]
+            );
+            // The new process reads it back as that blank document, with no file.
+            let parsed = crate::launch_args::parse_launch_args(args.iter().map(|arg| arg.to_string_lossy().to_string()));
+            assert!(parsed.new_window);
+            assert_eq!(parsed.document, None);
+            assert_eq!(crate::pending_open::launch_blank(&parsed), Some(doc_type));
+        }
+    }
+
+    #[test]
+    fn an_unknown_blank_document_type_launches_nothing() {
+        for doc_type in ["", "pdf", "form", "visio", "template:word", "word ", "/tmp/a.docx"] {
+            assert!(blank_document_launch(doc_type, &[]).is_err(), "{doc_type:?}");
+        }
     }
 
     // Any other file gets no new-document launch, so it goes through
