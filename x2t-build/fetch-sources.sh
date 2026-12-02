@@ -4,6 +4,10 @@
 #   - the patches of x2t-build/patches on top of core,
 #   - the toolchain of the official Linux builds: the Ubuntu 16.04 sysroot (gcc 5.4),
 #     qmake from Qt 5.9.9, CMake 3.30 and the Python that build_tools runs its scripts with.
+# The sysroot and qmake come from ONLYOFFICE-data/build_tools_data (Git LFS), as in
+# build_tools. When one of them cannot be downloaded there is a replacement: the
+# sysroot is built with make-sysroot.sh, and qmake is the one of the host
+# (packages qt5-qmake and qtbase5-dev-tools). The log says which one was used.
 # Usage: fetch-sources.sh WORK
 set -euo pipefail
 
@@ -13,9 +17,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TAG="v10.0.0.169"
 CORE_COMMIT="76af764fcb777291098c73728044249b6893af6a"
 DATA_URL="https://github.com/ONLYOFFICE-data/build_tools_data/raw/refs/heads/master"
-# sha256 of the files that build_tools downloads from ONLYOFFICE-data (Git LFS pointers of 2026-12-02).
+# sha256 of the files of ONLYOFFICE-data/build_tools_data at 382ce03 (2026-07-20).
 SYSROOT_SHA256="d74cfd1b7afb4e25066b04a9a2a6d42e9d95cf76e61bcd1a51cfd30c18b0c872"
 QT_SHA256="84181f983a5e76c2f8a63f8bf06d5ce27675f543c45febe014514633a1289f0e"
+PYTHON_SHA256="c251fd88959ad83a64711d37d7897d0bf7a3ed272f23b6ef6216e0eed0bf9360"
+PYTHON_EXTRACT_SHA256="1eb764fe6c73fd9d372966c038268c8c374d597613e9d4f341f3059dcec21539"
 # The CMake that build_tools installs (tools/linux/cmake.sh). libheif needs CMake below 4, and the
 # binary has to carry its own libstdc++: it runs with the libraries of the sysroot.
 CMAKE_VERSION="3.30.0"
@@ -23,15 +29,19 @@ CMAKE_SHA256="09846a3858583f38189b59177586adf125a08c15f3cddcaf7d7d7081ac86969f"
 
 log() { echo "[$(date '+%H:%M:%S')] $*"; }
 
-download() { # URL FILE [SHA256]
-    curl -fL --retry 3 --retry-delay 10 -o "$2" "$1"
-    if [ -n "${3:-}" ]; then
-        local actual
-        actual="$(sha256sum "$2" | cut -d' ' -f1)"
-        if [ "$actual" != "$3" ]; then
-            echo "ERROR: sha256 of $2 is $actual, expected $3" >&2
-            exit 1
-        fi
+# Downloads URL to FILE and checks its sha256. Returns 1, without the file, when either fails.
+download() { # URL FILE SHA256
+    if ! curl -fL --retry 3 --retry-delay 10 -o "$2" "$1"; then
+        log "WARNING: could not download $1"
+        rm -f "$2"
+        return 1
+    fi
+    local actual
+    actual="$(sha256sum "$2" | cut -d' ' -f1)"
+    if [ "$actual" != "$3" ]; then
+        log "WARNING: sha256 of $(basename "$2") is $actual, expected $3 ($(stat -c %s "$2") bytes: $(head -c 120 "$2" | tr -c '[:print:]' ' '))"
+        rm -f "$2"
+        return 1
     fi
 }
 
@@ -53,16 +63,19 @@ if [ ! -d "$WORK/core/.git" ]; then
     git -C "$WORK/core" -c user.name=x2t-build -c user.email=x2t-build@localhost \
         am --keep-cr --whitespace=nowarn "$HERE"/patches/*.patch
 fi
-log "core: $(git -C "$WORK/core" rev-parse HEAD) ($(git -C "$WORK/core" rev-list --count "$CORE_COMMIT"..HEAD) commits on $TAG)"
+log "core: $(git -C "$WORK/core" rev-parse HEAD), tree $(git -C "$WORK/core" rev-parse 'HEAD^{tree}') ($(git -C "$WORK/core" rev-list --count "$CORE_COMMIT"..HEAD) commits on $TAG)"
 
 LINUX="$WORK/build_tools/tools/linux"
+QT="$LINUX/qt_build/Qt-5.9.9"
+SYSROOT="$LINUX/sysroot/ubuntu16-amd64-sysroot"
 
 if [ ! -x "$LINUX/python3/bin/python3" ]; then
     log "Fetching the Python of build_tools"
-    download "$DATA_URL/python/python3.tar.gz" "$LINUX/python3.tar.gz"
-    download "$DATA_URL/python/extract.sh" "$LINUX/extract.sh"
+    download "$DATA_URL/python/python3.tar.gz" "$LINUX/python3.tar.gz" "$PYTHON_SHA256"
+    download "$DATA_URL/python/extract.sh" "$LINUX/extract.sh" "$PYTHON_EXTRACT_SHA256"
     chmod +x "$LINUX/extract.sh"
     (cd "$LINUX" && ./extract.sh > /dev/null)
+    # What build_tools' python.sh adds: its scripts call 'python'.
     ln -sf python3 "$LINUX/python3/bin/python"
     rm -f "$LINUX/python3.tar.gz" "$LINUX/extract.sh"
 fi
@@ -74,19 +87,44 @@ if [ ! -x "$WORK/tools/cmake/bin/cmake" ]; then
     (cd "$WORK/tools" && tar -xzf cmake.tar.gz && rm cmake.tar.gz && mv "cmake-$CMAKE_VERSION-linux-x86_64" cmake)
 fi
 
-if [ ! -x "$LINUX/qt_build/Qt-5.9.9/gcc_64/bin/qmake" ]; then
-    log "Fetching qmake (Qt 5.9.9)"
-    mkdir -p "$LINUX/qt_build/Qt-5.9.9"
-    download "$DATA_URL/qt/qt_binary_5.9.9_gcc_64.7z" "$LINUX/qt_build/Qt-5.9.9/qt.7z" "$QT_SHA256"
-    (cd "$LINUX/qt_build/Qt-5.9.9" && 7z x -y qt.7z > /dev/null && rm qt.7z)
-    # What build_tools' qt_binary_fetch.py does after unpacking.
-    echo "Prefix = $LINUX/qt_build/Qt-5.9.9/gcc_64" > "$LINUX/qt_build/Qt-5.9.9/gcc_64/onlyoffice_qt.conf"
+if [ ! -x "$QT/gcc_64/bin/qmake" ]; then
+    mkdir -p "$QT"
+    log "Fetching qmake (Qt 5.9.9 of build_tools)"
+    if download "$DATA_URL/qt/qt_binary_5.9.9_gcc_64.7z" "$QT/qt.7z" "$QT_SHA256" \
+            && (cd "$QT" && 7z x -y qt.7z > /dev/null && rm qt.7z) \
+            && [ -x "$QT/gcc_64/bin/qmake" ] && "$QT/gcc_64/bin/qmake" -v > /dev/null; then
+        # What build_tools' qt_binary_fetch.py does after unpacking.
+        echo "Prefix = $QT/gcc_64" > "$QT/gcc_64/onlyoffice_qt.conf"
+        echo "official Qt 5.9.9 package" > "$WORK/qmake-source.txt"
+    else
+        log "WARNING: the Qt package of build_tools is not usable; using the qmake of the host"
+        ls -la "$QT" || true
+        rm -rf "$QT/gcc_64" "$QT/qt.7z"
+        HOST_QMAKE_DIR="/usr/lib/x86_64-linux-gnu/qt5/bin"
+        if [ ! -x "$HOST_QMAKE_DIR/qmake" ]; then
+            echo "ERROR: no qmake in $HOST_QMAKE_DIR; install qt5-qmake and qtbase5-dev-tools" >&2
+            exit 1
+        fi
+        # The layout of build_tools' use_system_qt.py.
+        mkdir -p "$QT/gcc_64"
+        ln -s "$HOST_QMAKE_DIR" "$QT/gcc_64/bin"
+        ln -s /usr/lib/x86_64-linux-gnu "$QT/gcc_64/lib"
+        echo "qmake of the host" > "$WORK/qmake-source.txt"
+    fi
 fi
 
-if [ ! -x "$LINUX/sysroot/ubuntu16-amd64-sysroot/usr/bin/gcc" ]; then
-    log "Fetching the Ubuntu 16.04 sysroot"
-    download "$DATA_URL/sysroot/ubuntu16-amd64-sysroot.tar.gz" "$LINUX/sysroot/ubuntu16-amd64-sysroot.tar.gz" "$SYSROOT_SHA256"
-    (cd "$LINUX/sysroot" && tar -xzf ubuntu16-amd64-sysroot.tar.gz && rm ubuntu16-amd64-sysroot.tar.gz)
+if [ ! -x "$SYSROOT/usr/bin/gcc" ]; then
+    log "Fetching the Ubuntu 16.04 sysroot of build_tools"
+    if download "$DATA_URL/sysroot/ubuntu16-amd64-sysroot.tar.gz" "$LINUX/sysroot/ubuntu16-amd64-sysroot.tar.gz" "$SYSROOT_SHA256" \
+            && (cd "$LINUX/sysroot" && tar -xzf ubuntu16-amd64-sysroot.tar.gz && rm ubuntu16-amd64-sysroot.tar.gz) \
+            && [ -x "$SYSROOT/usr/bin/gcc" ]; then
+        echo "official sysroot package" > "$WORK/sysroot-source.txt"
+    else
+        log "WARNING: the sysroot of build_tools is not usable; building it with make-sysroot.sh"
+        rm -rf "$SYSROOT" "$LINUX/sysroot/ubuntu16-amd64-sysroot.tar.gz"
+        "$HERE/make-sysroot.sh" "$SYSROOT"
+        echo "built with make-sysroot.sh" > "$WORK/sysroot-source.txt"
+    fi
     # What build_tools' sysroot/fetch.py does after unpacking.
     (cd "$LINUX/sysroot" && python3 -c "
 import importlib.util, sys
@@ -100,7 +138,8 @@ fi
 # build_tools downloads both sysroots unless both folders exist; arm64 is not built here.
 mkdir -p "$LINUX/sysroot/ubuntu16-arm64-sysroot"
 
-log "gcc: $("$LINUX/sysroot/ubuntu16-amd64-sysroot/usr/bin/gcc" --version | head -1)"
+log "gcc: $("$SYSROOT/usr/bin/gcc" --version | head -1) [$(cat "$WORK/sysroot-source.txt" 2> /dev/null || echo "already there")]"
+log "qmake: $("$QT/gcc_64/bin/qmake" -v | tail -1) [$(cat "$WORK/qmake-source.txt" 2> /dev/null || echo "already there")]"
 log "cmake: $("$WORK/tools/cmake/bin/cmake" --version | head -1)"
-log "qmake: $("$LINUX/qt_build/Qt-5.9.9/gcc_64/bin/qmake" -v | tail -1)"
+log "python: $("$LINUX/python3/bin/python3" --version 2>&1)"
 log "Sources ready in $WORK"
