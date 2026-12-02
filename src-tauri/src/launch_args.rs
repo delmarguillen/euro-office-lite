@@ -9,11 +9,24 @@ pub const NEW_WINDOW: &str = "--new-window";
 // Added with NEW_WINDOW when the file is a template to start a new document
 // from (new_document_in_new_window). Only a template honours it.
 pub const FROM_TEMPLATE: &str = "--from-template";
+// Followed by a type, word, cell or slide: start with a blank document of that
+// type (new_blank_in_new_window). The only option that takes a value.
+pub const NEW_DOCUMENT: &str = "--new-document";
 
 // The same choice for a launcher that cannot add options: "system" or "none".
 pub const TITLE_BAR_ENV: &str = "EURO_OFFICE_LITE_TITLE_BAR";
 
 const KNOWN_OPTIONS: [&str; 4] = [SYSTEM_TITLE_BAR, NO_TITLE_BAR, NEW_WINDOW, FROM_TEMPLATE];
+
+// The types a blank document can have, as the editors name them.
+pub fn blank_document_type(value: &str) -> Option<&'static str> {
+    match value {
+        "word" => Some("word"),
+        "cell" => Some("cell"),
+        "slide" => Some("slide"),
+        _ => None,
+    }
+}
 
 // Where the window's title bar comes from. Only Linux Wayland acts on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +49,8 @@ pub struct LaunchArgs {
     pub no_title_bar: bool,
     pub new_window: bool,
     pub from_template: bool,
+    // The value after NEW_DOCUMENT, as given: blank_document_type checks it.
+    pub new_document: Option<String>,
 }
 
 // `args` leaves out the program name. Known options are taken wherever they
@@ -45,7 +60,13 @@ where
     I: IntoIterator<Item = String>,
 {
     let mut parsed = LaunchArgs::default();
-    for arg in args {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        // Its value is never the document, whatever it is.
+        if arg == NEW_DOCUMENT {
+            parsed.new_document = args.next();
+            continue;
+        }
         if KNOWN_OPTIONS.contains(&arg.as_str()) {
             parsed.system_title_bar |= arg == SYSTEM_TITLE_BAR;
             parsed.no_title_bar |= arg == NO_TITLE_BAR;
@@ -275,6 +296,39 @@ mod tests {
         assert_eq!(parsed.document, Some("a.dotx".to_string()));
         assert!(title_bar_options(&parsed).is_empty());
         assert!(!parse(&[NEW_WINDOW, "a.dotx"]).from_template);
+    }
+
+    #[test]
+    fn new_document_takes_the_next_argument_as_its_type() {
+        let parsed = parse(&[SYSTEM_TITLE_BAR, NEW_WINDOW, NEW_DOCUMENT, "cell"]);
+        assert!(parsed.new_window);
+        assert_eq!(parsed.new_document, Some("cell".to_string()));
+        assert_eq!(parsed.document, None);
+        assert_eq!(title_bar_options(&parsed), vec![SYSTEM_TITLE_BAR]);
+        assert_eq!(parse(&["a.docx"]).new_document, None);
+    }
+
+    // The value is consumed even when it is no type, so it never becomes the
+    // document; a missing value leaves nothing.
+    #[test]
+    fn the_value_of_new_document_is_never_the_document() {
+        let parsed = parse(&[NEW_DOCUMENT, "a.docx"]);
+        assert_eq!(parsed.new_document, Some("a.docx".to_string()));
+        assert_eq!(parsed.document, None);
+        let parsed = parse(&[NEW_WINDOW, NEW_DOCUMENT]);
+        assert!(parsed.new_window);
+        assert_eq!(parsed.new_document, None);
+        assert_eq!(parsed.document, None);
+    }
+
+    #[test]
+    fn only_word_cell_and_slide_are_blank_document_types() {
+        assert_eq!(blank_document_type("word"), Some("word"));
+        assert_eq!(blank_document_type("cell"), Some("cell"));
+        assert_eq!(blank_document_type("slide"), Some("slide"));
+        for other in ["", "pdf", "form", "visio", "Word", " word", "a.docx", "--new-window"] {
+            assert_eq!(blank_document_type(other), None, "{other:?}");
+        }
     }
 
     #[test]

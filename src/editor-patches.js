@@ -974,6 +974,7 @@
                     e.stopPropagation();
                     window.AscDesktopEditor.LocalFileOpen();
                   }
+                  window._eoNewDocumentShortcut(e);
                   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'p') {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1264,6 +1265,14 @@
       return 'docx';
     }
 
+    // web-apps shows File > New and Create from template with a createUrl, and
+    // only this one turns them, and Ctrl+N on Windows and macOS, into
+    // execCommand('create:new') (Desktop.js). The PDF editor gets none.
+    function _createUrlFor(docType) {
+      if (docType === 'word' || docType === 'cell' || docType === 'slide') return 'desktop://create.new';
+      return undefined;
+    }
+
     window._openEditor = openEditor;
     window._eoOpenPath = _openPath;
     // `awaited`, when given, is the document the backend is still converting
@@ -1322,6 +1331,7 @@
           mode: 'edit',
           lang: window._eoCurrentLang || 'en',
           targetApp: 'desktop',
+          createUrl: _createUrlFor(docType),
           user: {
             id: 'local-user',
             name: _t('user')
@@ -1388,12 +1398,20 @@
         e.stopPropagation();
         window.AscDesktopEditor.Print();
       }
+      window._eoNewDocumentShortcut(e);
     }, true);
+
+    // A blank document in this window: the start screen's buttons, and a
+    // window started by File > New in another one (bridge.js).
+    function newBlankHere(docType) {
+      window._eoShowOpening(_t('creatingDocument'));
+      openEditor(docType);
+    }
+    window._eoNewBlankHere = newBlankHere;
 
     document.querySelectorAll('.btn[data-type]').forEach(function(btn) {
       btn.addEventListener('click', function() {
-        window._eoShowOpening(_t('creatingDocument'));
-        openEditor(btn.dataset.type);
+        newBlankHere(btn.dataset.type);
       });
     });
 

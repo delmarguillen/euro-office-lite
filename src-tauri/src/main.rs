@@ -529,6 +529,15 @@ fn main() {
         }
         path
     };
+    let blank_document = pending_open::launch_blank(&launch);
+    if let Some(doc_type) = blank_document {
+        log_startup(&format!("Starting with a blank document: {doc_type}"));
+    } else if launch.new_document.is_some() {
+        log_startup(&format!(
+            "WARNING: {} ignored: it needs word, cell or slide and no document",
+            launch_args::NEW_DOCUMENT
+        ));
+    }
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -569,8 +578,9 @@ fn main() {
             markdown_reloads: Mutex::new(markdown::PageReloads::default()),
             pending_recent: Mutex::new(None),
             recovery: Mutex::new(None),
-            pending_open: pending_open::PendingOpens::with_launch_file(
+            pending_open: pending_open::PendingOpens::with_launch(
                 file_to_open.map(|path| pending_open::launch_file(path, &launch)),
+                blank_document,
             ),
             grants: path_grants::PathGrants::default(),
             text_options: Mutex::new(None),
@@ -601,8 +611,10 @@ fn main() {
             file_dialogs::pick_save_target,
             file_dialogs::locate_linked_file,
             file_ops::take_pending_open_file,
+            file_ops::take_pending_blank_document,
             new_window::open_in_new_window,
             new_window::new_document_in_new_window,
+            new_window::new_blank_in_new_window,
             file_ops::open_pdf_viewer,
             file_ops::print_to_printer,
             file_ops::print_with_system_dialog,

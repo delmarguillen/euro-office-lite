@@ -1,5 +1,6 @@
 // Files waiting for the page to open them: the launch argument, and on macOS
-// the files the Finder hands over after launch (double click, Open With).
+// the files the Finder hands over after launch (double click, Open With). Also
+// the blank document a window started by File > New begins with.
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -18,6 +19,8 @@ pub struct PendingFile {
 #[derive(Default)]
 pub struct PendingOpens {
     queue: Mutex<VecDeque<PendingFile>>,
+    // The type of a blank document to start with (launch_blank).
+    blank: Mutex<Option<&'static str>>,
 }
 
 impl PendingOpens {
@@ -27,6 +30,17 @@ impl PendingOpens {
             pending.push(file);
         }
         pending
+    }
+
+    pub fn with_launch(file: Option<PendingFile>, blank: Option<&'static str>) -> Self {
+        let pending = Self::with_launch_file(file);
+        *pending.blank.lock().unwrap() = blank;
+        pending
+    }
+
+    // Comes out once, so a page loaded again later starts on the start screen.
+    pub fn take_blank(&self) -> Option<&'static str> {
+        self.blank.lock().unwrap().take()
     }
 
     pub fn push(&self, file: PendingFile) {
@@ -58,6 +72,16 @@ pub fn starts_new_document(path: &Path, new_window: bool, from_template: bool) -
 pub fn launch_file(path: PathBuf, args: &crate::launch_args::LaunchArgs) -> PendingFile {
     let new_document = starts_new_document(&path, args.new_window, args.from_template);
     PendingFile { path, new_document }
+}
+
+// The blank document a launch asks for with --new-document: a known type, and
+// only when no document is given, as a launch opens a single one.
+pub fn launch_blank(args: &crate::launch_args::LaunchArgs) -> Option<&'static str> {
+    if args.document.is_some() {
+        return None;
+    }
+    let value = args.new_document.as_deref()?;
+    crate::launch_args::blank_document_type(value)
 }
 
 // Only a local file URL with an absolute path is opened. The Err names the
@@ -141,7 +165,10 @@ pub fn on_opened<R: tauri::Runtime>(app: &tauri::AppHandle<R>, urls: Vec<tauri::
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch_args::{FROM_TEMPLATE as FROM_TEMPLATE_ARG, NEW_WINDOW as NEW_WINDOW_ARG};
+    use crate::launch_args::{
+        FROM_TEMPLATE as FROM_TEMPLATE_ARG, NEW_DOCUMENT as NEW_DOCUMENT_ARG,
+        NEW_WINDOW as NEW_WINDOW_ARG,
+    };
 
     fn url(text: &str) -> tauri::Url {
         tauri::Url::parse(text).unwrap()
@@ -202,6 +229,36 @@ mod tests {
             assert!(!launched(&[NEW_WINDOW_ARG, FROM_TEMPLATE_ARG, name]).new_document, "{name}");
             assert!(!launched(&[FROM_TEMPLATE_ARG, name]).new_document, "{name}");
         }
+    }
+
+    fn blank_of(args: &[&str]) -> Option<&'static str> {
+        let parsed = crate::launch_args::parse_launch_args(args.iter().map(|arg| arg.to_string()));
+        launch_blank(&parsed)
+    }
+
+    #[test]
+    fn new_document_with_a_known_type_starts_a_blank_document() {
+        assert_eq!(blank_of(&[NEW_WINDOW_ARG, NEW_DOCUMENT_ARG, "word"]), Some("word"));
+        assert_eq!(blank_of(&[NEW_WINDOW_ARG, NEW_DOCUMENT_ARG, "cell"]), Some("cell"));
+        assert_eq!(blank_of(&[NEW_DOCUMENT_ARG, "slide"]), Some("slide"));
+    }
+
+    #[test]
+    fn an_unknown_type_a_missing_one_or_a_document_start_no_blank_document() {
+        assert_eq!(blank_of(&[NEW_WINDOW_ARG, NEW_DOCUMENT_ARG, "pdf"]), None);
+        assert_eq!(blank_of(&[NEW_WINDOW_ARG, NEW_DOCUMENT_ARG]), None);
+        assert_eq!(blank_of(&[NEW_DOCUMENT_ARG, "word", "/d/Report.docx"]), None);
+        assert_eq!(blank_of(&["/d/Report.docx"]), None);
+        assert_eq!(blank_of(&[]), None);
+    }
+
+    #[test]
+    fn the_blank_document_comes_out_once() {
+        let pending = PendingOpens::with_launch(None, Some("cell"));
+        assert_eq!(pending.take(), None);
+        assert_eq!(pending.take_blank(), Some("cell"));
+        assert_eq!(pending.take_blank(), None);
+        assert_eq!(PendingOpens::with_launch_file(None).take_blank(), None);
     }
 
     #[test]
