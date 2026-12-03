@@ -3,7 +3,8 @@
 # The official x2t was built with the macOS SDK 26.5 (LC_BUILD_VERSION of its x2t).
 # Picks, among the Xcodes in /Applications:
 #   1. one whose macOS SDK is that version,
-#   2. or the one with the highest SDK of the same major version,
+#   2. or the one with the highest SDK of the same major version; among several
+#      with that SDK, the first by name, which is the oldest Xcode,
 #   3. or the Xcode that is selected on the host.
 # The list of what is installed and the reason for the choice go to stderr.
 # Usage: select-xcode.sh

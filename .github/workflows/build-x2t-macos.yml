@@ -104,7 +104,10 @@ jobs:
             echo "SUFFIX=-$COPY" >> "$GITHUB_ENV"
           fi
           x2t-build/ci/platform.sh "$PLATFORM"
-          x2t-build/ci/prepare-macos.sh "$RUNNER_TEMP/x2t-logs"
+          # runner.log keeps what the runner has, the list of its Xcodes among it.
+          mkdir -p "$RUNNER_TEMP/x2t-logs"
+          set -o pipefail
+          x2t-build/ci/prepare-macos.sh "$RUNNER_TEMP/x2t-logs" 2>&1 | tee "$RUNNER_TEMP/x2t-logs/runner.log"
 
       - name: Start the memory and disk monitor
         run: |
