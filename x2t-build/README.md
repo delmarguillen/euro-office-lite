@@ -346,7 +346,9 @@ six jobs, the two builds side by side:
 `macos-15-intel` (Core i7-8700B, 4 vCPU, 14 GB, macOS 15.7.9) for `mac_64`.
 Both have Xcode 16.0 to 16.4 and 26.0.1 to 26.3; none has the macOS SDK 26.5 of
 the official x2t, and the build took Xcode 26.2 (17C52, SDK 26.2, Apple clang
-17.0.0 `clang-1700.6.3.2`, `ld` 956.6). Each platform was built on two runners:
+17.0.0 `clang-1700.6.3.2`). x2t records the linker 956.6: that is `ld-classic`,
+which `base.pri` asks for; `ld -v` of that Xcode says 1230.1. Each platform was
+built on two runners:
 
 | Job | Time of the stages | Peak memory | Disk written |
 |---|---|---|---|
@@ -359,6 +361,12 @@ Memory is what the whole machine used; it was 4.0 GB (arm64) and 4.7 GB (x64)
 before the build started. The two Intel runners took 25 and 14 minutes for the
 same compilation: that is the runner, not the build. `verify` of `mac_arm64`
 got no runner at first (GitHub was short of them) and passed when run again.
+
+Run 47215923380, the same day, built it all again with the two lines in
+`known-results.txt`: `KNOWN` in the four builds, the same two zips, every job
+green. Its build stages took 19 min 36 s and 21 min 20 s (`mac_arm64`), 21 min
+08 s and 31 min 43 s (`mac_64`). So far `mac_64` has taken between 21 and 41
+minutes for the same work.
 
 | | mac_arm64 | mac_64 |
 |---|---|---|
