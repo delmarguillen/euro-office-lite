@@ -1,5 +1,7 @@
 # x2t executables this build is known to give. The build is reproducible: the same
 # sources and the same toolchain give the same bytes, on any host.
+# On Linux the toolchain is pinned. On macOS it is the Xcode of the runner, named
+# in each line: another Xcode can give another x2t.
 # One line per result: PLATFORM  TREE-OF-CORE  SHA256-OF-X2T  # where it was seen
 # TREE-OF-CORE is what apply-patches.sh prints: git rev-parse 'HEAD^{tree}' in core.
 # check-known.sh fails when a build differs from its line, and asks for a new line

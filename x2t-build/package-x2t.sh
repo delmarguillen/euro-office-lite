@@ -6,6 +6,8 @@
 # Usage: package-x2t.sh OFFICIAL_ZIP X2T OUT_ZIP
 set -euo pipefail
 
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+
 OFFICIAL_ZIP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 X2T="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 mkdir -p "$(dirname "$3")"
@@ -30,6 +32,7 @@ if [ "$BEFORE" != "$AFTER" ]; then
     echo "ERROR: the entries of $OUT_ZIP are not the ones of the official zip" >&2
     exit 1
 fi
-(cd "$(dirname "$OUT_ZIP")" && sha256sum "$(basename "$OUT_ZIP")" > "$(basename "$OUT_ZIP").sha256")
-echo "x2t: $(stat -c %s "$X2T") bytes, sha256 $(sha256sum "$X2T" | cut -d' ' -f1)"
-echo "zip: $(stat -c %s "$OUT_ZIP") bytes, sha256 $(cut -d' ' -f1 "$OUT_ZIP.sha256")"
+# The format of sha256sum, which "sha256sum -c" and "shasum -a 256 -c" read.
+echo "$(sha256_of "$OUT_ZIP")  $(basename "$OUT_ZIP")" > "$OUT_ZIP.sha256"
+echo "x2t: $(size_of "$X2T") bytes, sha256 $(sha256_of "$X2T")"
+echo "zip: $(size_of "$OUT_ZIP") bytes, sha256 $(cut -d' ' -f1 "$OUT_ZIP.sha256")"

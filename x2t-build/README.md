@@ -1,4 +1,4 @@
-# Own x2t build (Linux x64 and arm64)
+# Own x2t build (Linux and macOS, x64 and arm64)
 
 Builds x2t from `ONLYOFFICE/core` at tag `v10.0.0.169` (the x2t the app ships),
 with a small patch series on top: ODF fixes ported from `Euro-Office/core` and a
@@ -9,9 +9,12 @@ This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-linux-<x64|arm64>-10.0.0.169-own.zip` and its `.sha256`.
-The patches touch `OdfFile/` only, which is linked statically into the `x2t`
-executable, so the 17 libraries of the official zip stay as they are.
+by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own.zip` and its
+`.sha256`. The patches touch `OdfFile/` only, which is linked statically into the
+`x2t` executable, so the 17 libraries of the official zip stay as they are.
+
+Linux comes first in this file. macOS has its own section, "macOS", with its own
+steps; the patches, the tests and the round trip are the same for both.
 
 ## How to rebuild (GitHub Actions)
 
@@ -38,7 +41,8 @@ Follow the steps in order. Nothing here publishes anything.
      or changing a patch: see "Add or change a patch".
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; the
      `PAGE field test: own` and `Header drawing test: own` sections end in
-     `all passed`.
+     `all passed`; the last line is `Round trip: the same as
+     tests/roundtrip/expected.md`.
    - `compare`: `The ODF round trip gives the same on x64 and arm64`.
 4. **Take the result.** Artifacts `x2t-own-linux-x64` and `x2t-own-linux-arm64`
    hold the zip and its `.sha256`. `sha256sum -c *.sha256` must say `OK`. The
@@ -56,6 +60,7 @@ Follow the steps in order. Nothing here publishes anything.
 | `x2t-at-tag`, `x2t-checkpoint` or `x2t-patched` fails | A compile or link error; the end of the log is in the job output | With a new patch: the patch does not compile with GCC 5.4 (C++14). Otherwise stop and report |
 | `apply-patches.sh` fails | A patch does not apply on the ones before it | Fix the patch (see below) |
 | `verify` fails with `ERROR: … fails with our x2t` | A test of a patch fails | Read `report.md` in `x2t-logs-verify-<arch>`. Do not ship the zip |
+| `verify` fails with `ERROR: the round trip is not tests/roundtrip/expected.md` | Our x2t or the official one converts one of the 19 files differently | Read `roundtrip.diff` in `x2t-logs-verify-<arch>`. With a new patch that is expected: see "Add or change a patch". Otherwise stop and report |
 | `compare` fails | x64 and arm64 convert differently | Read the diff in the job summary. Do not ship the zip |
 
 A run that failed for the network can be run again as it is. Any other failure
@@ -97,9 +102,13 @@ runs with `qemu-user-static`:
 1. Put the patch in `patches/` with the next number (`git format-patch`
    format, with an `Origin:` trailer). It must apply with `git am` after the
    ones before it.
-2. Rebuild. `build` ends with `With all the patches: NEW…` and prints a line
-   `PLATFORM  TREE  SHA256` for each platform.
-3. Add both lines to `known-results.txt`. The next run says `KNOWN`.
+2. Rebuild, Linux and macOS. `build` ends with `With all the patches: NEW…` and
+   prints a line `PLATFORM  TREE  SHA256` for each platform.
+3. Add the four lines to `known-results.txt`. The next run says `KNOWN`.
+4. If the patch changes what the round trip gives, `verify` fails with
+   `the round trip is not tests/roundtrip/expected.md`. Read `roundtrip.diff`:
+   when every changed line is what the patch is for, copy the `roundtrip.md` of
+   `x2t-logs-verify-x64` (Linux) over `tests/roundtrip/expected.md`.
 
 `CHECKPOINT_PATCHES` in the workflow builds `linux_64` once more with only the
 first patches, for which `known-results.txt` has a result of the full route. It
@@ -136,6 +145,14 @@ Tests, both `SCRIPT X2T_DIR`, both run by `verify.sh`:
   x2t, none with ours.
 - `tests/test_header_drawing.py` (patch 0013), with the fixture of the fix:
   1 of 3 checks fails with the official x2t, none with ours.
+
+The round trip, also run by `verify.sh`: the 19 files of `tests/roundtrip/src`
+go through `tools/odf-fidelity/roundtrip.py` with the official x2t and with
+ours, and `check_fixes.py` writes what each kept (`roundtrip.md`). The result
+must be `tests/roundtrip/expected.md` on every platform. The 19 files are kept
+in the repository so that Linux and macOS convert the same bytes;
+`tests/roundtrip/make-fixtures.sh` wrote them, on Linux, with the generators of
+`tools/odf-fidelity` and LibreOffice.
 
 ## The two routes
 
@@ -175,6 +192,100 @@ its log. arm64 needs the official packages.
 
 `ci/` holds the helpers of the workflow: each stage keeps its log and its time,
 and a monitor samples memory and disk.
+
+## macOS
+
+The same short route, on a Mac of each architecture. What differs from Linux:
+
+| | Linux | macOS |
+|---|---|---|
+| Where it builds | x64 host, arm64 cross-compiled | `macos-15` for `mac_arm64`, `macos-15-intel` for `mac_64`: `build_tools` builds for the host, and the checks run the x2t they just built |
+| Compiler | gcc 5.4 of the Ubuntu 16.04 sysroot | the Xcode of the runner whose macOS SDK is the one of the official x2t (26.5), or the nearest one; `macos/select-xcode.sh` says which and why |
+| qmake | Qt 5.9.9 of `build_tools_data` | Qt 5.15.19, the two files `bin/qmake` and `mkspecs/` of the Homebrew bottle of `qt@5`, by sha256 (`macos/fetch-qmake.sh`). `build_tools_data` has no Qt for macOS |
+| Libraries of the official zip | 17 `lib*.so` and two of ICU | 17 frameworks (`macos/use-official-frameworks.sh`). ICU is inside `UnicodeConverter.framework`; three empty static libraries stand for the ones `icu.pri` names |
+| After the link | nothing | `install_name_tool -add_rpath @executable_path`, as `build_tools` does, and an ad hoc signature: `codesign --force --sign -`, no certificate, no hardened runtime |
+| x2t at the tag | the official one byte for byte (`identity.sh`) | cannot be: the official x2t carries ONLYOFFICE's signature. `macos/compare_official.py` compares the load commands, each section and the imported symbols |
+| Same result twice | `known-results.txt` | `known-results.txt`, and each push builds every platform on two runners and compares the zips |
+
+### How to rebuild (GitHub Actions)
+
+1. **Start the run.** The workflow is `.github/workflows/build-x2t-macos.yml`.
+   Either:
+   - push the branch to `feat/132-x2t-own-linux` of the public repository (the
+     Linux workflow starts too), or
+   - when the workflow is on the default branch: *Actions → Build x2t for macOS
+     from source → Run workflow*. Tick `twice` to build on two runners.
+2. **Wait.** The jobs are:
+   | Job | Runner | What it does |
+   |---|---|---|
+   | `plan` | Linux | picks the platforms and the copies |
+   | `build` (`mac_arm64`, `mac_64`; copies `a` and `b` on a push) | `macos-15`, `macos-15-intel` | builds x2t, first at the tag, then with the patches; packages and checks the zip |
+   | `verify` (`mac_arm64`, `mac_64`) | `macos-15`, `macos-15-intel` | runs our x2t against the official one |
+   | `compare` | Linux | copies `a` and `b` must be the same zip |
+3. **Check** the summary page of the run. Every job must be green, and:
+   - `build`: the line `Zip: OK: the zip is the official one with our x2t,
+     signed and ready to run`. It stands for: everything but x2t is the official
+     zip, same minimum macOS as the official x2t, frameworks looked for in the
+     folder of x2t, `codesign --verify --strict` on x2t and on the 17 frameworks,
+     and x2t prints its version from the unpacked zip.
+   - `build`: the line `With all the patches: KNOWN…`. `NEW…` is right only
+     after adding or changing a patch, or the first time on a new Xcode.
+   - `build`: the line `x2t at the tag against the official one:` is a report.
+     Compare it with the one in "What the runs showed"; it must not get longer.
+   - `verify`: `version line` is `Version: 10.0.0.169` in both columns; in
+     `Libraries loaded at start` the row `own` says `17`, and `none` under
+     `anything else`; both tests end in `all passed`; the last line is
+     `Round trip: the same as tests/roundtrip/expected.md`.
+   - `compare`: `two runners gave the same zip` for each architecture.
+4. **Take the result.** Artifacts `x2t-own-macos-arm64` and `x2t-own-macos-x64`
+   hold the zip and its `.sha256`. `shasum -a 256 -c *.sha256` must say `OK`.
+   Unpack the zip with `unzip` or `ditto -x -k`: the frameworks need their
+   symbolic links.
+
+### When a macOS job fails
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `fetch-sources` fails with `sha256 of the qt@5 bottle is …` | ghcr.io served another file | Run the failed jobs again. If it repeats, stop and report: do not change the sha256 without asking |
+| `fetch-sources` fails with `qmake looks for its mkspecs in …` | The qmake of the bottle does not find its own files | Stop and report |
+| `official`, `fetch-sources` or `deps` fails with a download, curl or clone error | GitHub or the network | Run the failed jobs again |
+| `Prepare the runner` warns `… is not ready to build` | The Xcode that was picked has a pending licence or first launch; the build goes on with the default Xcode | Nothing, but `known` may then say `DIFFERENT` |
+| `x2t-at-tag` or `x2t-patched` fails | A compile or link error; the end of the log is in the job output | `Undefined symbols` naming `icu` or `u_…`: x2t now needs ICU code, the empty libraries no longer do; stop and report. With a new patch: the patch does not compile with Clang. Otherwise stop and report |
+| `Fail when a check did not pass`, known result `failure` | The patched x2t is not the one of `known-results.txt` | Look at the line `Xcode:` in the summary. If it is not the Xcode named in the line of `known-results.txt`, the runner image changed: check that `compare` is green, then replace the line. If the Xcode is the same and no patch changed, stop and report |
+| `Fail when a check did not pass`, zip `failure` | One of the checks of `macos/check-zip.sh` | Read `check-zip.log` in `x2t-logs-build-macos-<arch>`; each failed check is a line `ERROR:`. Do not ship the zip |
+| `verify` fails with `ERROR: the check of this system fails with our x2t` | x2t loads a library from outside its folder, or not the 17 frameworks | Read `loaded-libraries-own.txt` in `x2t-logs-verify-macos-<arch>`. Do not ship the zip |
+| `verify` fails with `ERROR: … fails with our x2t` or `the round trip is not …` | As on Linux | As on Linux |
+| `compare` fails | Two runners built different x2t: the build is not reproducible | Stop and report. Do not add the sha256 to `known-results.txt` |
+
+### How to rebuild (on a Mac)
+
+A Mac of the architecture to build for, with Xcode, `git` and `python3`. No
+Homebrew and no Qt: `fetch-sources.sh` downloads qmake.
+
+```
+PLATFORM=mac_arm64                         # or mac_64, on an Intel Mac
+ZIP=x2t-binaries-macos-arm64-10.0.0.169.zip   # the official zip of that platform
+mkdir official && unzip -q $ZIP -d official
+export DEVELOPER_DIR="$(x2t-build/macos/select-xcode.sh)"
+
+X2T_PATCHES=0 x2t-build/fetch-sources.sh WORK $PLATFORM
+x2t-build/use-official-libs.sh WORK official $PLATFORM
+export X2T_PLATFORM=$PLATFORM
+python3 x2t-build/build_x2t.py WORK deps    # boost and the ICU headers
+python3 x2t-build/build_x2t.py WORK x2t     # x2t at the tag
+python3 x2t-build/macos/compare_official.py WORK/core/build/bin/$PLATFORM/x2t official/x2t
+x2t-build/apply-patches.sh WORK
+python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
+x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own.zip
+x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own.zip $ZIP   # must end in OK
+
+mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+x2t-build/verify.sh own official REPORT_DIR
+```
+
+`verify.sh` needs `python-docx openpyxl python-pptx lxml`; the workflow installs
+them in a virtual environment.
 
 ## What the runs showed
 

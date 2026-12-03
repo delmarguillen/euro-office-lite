@@ -8,9 +8,10 @@ set -euo pipefail
 WORK="$(cd "$1" && pwd)"
 PLATFORM="${2:-linux_64}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/lib.sh"
 
 TREE="$(git -C "$WORK/core" rev-parse 'HEAD^{tree}')"
-ACTUAL="$(sha256sum "$WORK/core/build/bin/$PLATFORM/x2t" | cut -d' ' -f1)"
+ACTUAL="$(sha256_of "$WORK/core/build/bin/$PLATFORM/x2t")"
 EXPECTED="$(awk -v p="$PLATFORM" -v t="$TREE" '$1 == p && $2 == t {print $3}' "$HERE/known-results.txt")"
 
 echo "x2t of $PLATFORM for tree $TREE: sha256 $ACTUAL"

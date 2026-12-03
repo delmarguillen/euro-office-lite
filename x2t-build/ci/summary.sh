@@ -4,7 +4,11 @@
 JOB="$1"; LOG_DIR="$2"
 echo "### $JOB"
 echo
-echo "- Runner: $(nproc) CPU, $(awk '/^MemTotal/{printf "%.1f GB RAM", $2/1048576} /^SwapTotal/{printf ", %.1f GB swap", $2/1048576}' /proc/meminfo), $(. /etc/os-release && echo "$PRETTY_NAME"), image ${ImageVersion:-?}"
+if [ "$(uname -s)" = "Darwin" ]; then
+    echo "- Runner: $(sysctl -n hw.ncpu) CPU ($(sysctl -n machdep.cpu.brand_string)), $(sysctl -n hw.memsize | awk '{printf "%.1f GB RAM", $1/1073741824}'), macOS $(sw_vers -productVersion) $(uname -m), image ${ImageVersion:-?}"
+else
+    echo "- Runner: $(nproc) CPU, $(awk '/^MemTotal/{printf "%.1f GB RAM", $2/1048576} /^SwapTotal/{printf ", %.1f GB swap", $2/1048576}' /proc/meminfo), $(. /etc/os-release && echo "$PRETTY_NAME"), image ${ImageVersion:-?}"
+fi
 if [ -f "$LOG_DIR/stages.csv" ]; then
     echo
     echo "| stage | time | exit |"
