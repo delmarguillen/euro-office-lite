@@ -23,7 +23,7 @@ Follow the steps in order. Nothing here publishes anything.
    - push the branch to `feat/132-x2t-own-linux` of the public repository, or
    - when the workflow is on the default branch: *Actions → Build x2t for Linux
      from source → Run workflow*.
-2. **Wait** about 25 minutes. The jobs are:
+2. **Wait** about 25 minutes (the first run took 22). The jobs are:
    | Job | Runner | What it does |
    |---|---|---|
    | `plan` | x64 | picks the platforms |
@@ -194,27 +194,37 @@ and a monitor samples memory and disk.
   executable as linking it against ours (`b62ad64f…`). That is why the short
   route is enough.
 
-### The short route
+### The short route, run 47122420569 (2026-12-03)
 
-Before the first run in Actions, on a 4 vCPU, 15 GB x64 container (arm64 x2t
-run with `qemu-user-static`):
+`ubuntu-24.04` (4 vCPU, 16 GB) for `build`, `verify` of x64 and `compare`;
+`ubuntu-24.04-arm` (4 vCPU, 16 GB) for `verify` of arm64. 22 minutes in all,
+six jobs, the two builds side by side:
+
+| Job | Time of the stages | Peak memory | Disk written |
+|---|---|---|---|
+| `build`, `linux_64` | 19 min 19 s: boost and ICU headers 3 min 08 s, x2t at the tag 11 min 07 s, with 12 patches 2 min 08 s, with 13 patches 1 min 44 s | 8.4 GB | 5.0 GB |
+| `build`, `linux_arm64` | 13 min 37 s: boost and ICU headers 2 min 30 s, x2t at the tag 8 min 28 s, with 13 patches 1 min 45 s | 8.7 GB | 5.7 GB |
+| `verify`, `linux_64` | 1 min 17 s | 1.1 GB | 1.3 GB |
+| `verify`, `linux_arm64` | 1 min 06 s | 1.3 GB | 1.5 GB |
 
 | | linux_64 | linux_arm64 |
 |---|---|---|
 | x2t at the tag, without `.comment` | the official one, `f581243d…` | the official one, `46434668…` |
 | x2t with patches 0001 to 0012 | `b62ad64f…`, the one of the full route | not built |
-| x2t with the 13 patches | `cad7d70e…` | `42f19e06…` |
-| zip, sha256 | `d1f545c0…` | `c8f315e1…` |
-| `test_page_field.py` | 18 of 18 | 18 of 18 |
-| `test_header_drawing.py` | 3 of 3 | 3 of 3 |
-| round trip of the 19 files | better than the official one in the patched features, nothing worse | the same 342 lines as x64 |
+| x2t with the 13 patches | `cad7d70e…`, 46 685 464 bytes | `42f19e06…`, 45 418 344 bytes |
+| zip, sha256 | `d1f545c0…a251`, 62 844 760 bytes | `c8f315e1…0880`, 59 516 330 bytes |
+| `test_page_field.py` | 18 of 18 (official: 10 of 18) | 18 of 18 (official: 10 of 18) |
+| `test_header_drawing.py` | 3 of 3 (official: 2 of 3) | 3 of 3 (official: 2 of 3) |
+| round trip of the 19 files | better than the official one in the patched features, nothing worse | the same as x64, line by line |
 
-- Third-party code the short route needs: boost and the headers of ICU. Fetching
-  and building them took 3 min 24 s (x64) and 3 min 44 s (arm64); the folder is
-  2.7 GB, nearly all of it the boost checkout.
-- The 13 static libraries and x2t took 12 min 26 s (x64) and 14 min 35 s
-  (arm64) at the tag; about 2 min 30 s more after applying the patches.
-- Disk: 1.1 GB of toolchain, 2.7 GB of third-party code, 0.3 GB of `core/build`.
+- The same commit built on another machine (a 4 vCPU container, arm64 x2t run
+  with `qemu-user-static`) gave the same `x2t` at every step and the same two
+  zips.
+- Third-party code the short route needs: boost (headers and four static
+  libraries) and the headers of ICU. The folder is 2.7 GB, 2.0 GB of it the
+  boost checkout. No job of its own and no cache.
+- Disk after the build: 3.7 GB of `core` (0.3 GB of it `core/build`), 1.2 GB of
+  toolchain for x64 and 2.0 GB for arm64.
 
 ## Why ICU is copied as built
 

@@ -157,8 +157,10 @@ done
     echo "## ODF round trip, $(echo "$NAMES" | wc -w) files"
     echo
 } > "$OUT/roundtrip.md"
-if ! python3 "$REPO/x2t-build/check_fixes.py" $RT_ARGS -- $NAMES >> "$OUT/roundtrip.md" 2>&1; then
-    echo "ERROR: check_fixes.py failed"
+# Warnings go to a log of their own: they name paths of the host, and
+# roundtrip.md has to be the same on every platform.
+if ! python3 "$REPO/x2t-build/check_fixes.py" $RT_ARGS -- $NAMES >> "$OUT/roundtrip.md" 2> "$OUT/check_fixes.log"; then
+    echo "ERROR: check_fixes.py failed: $(tail -3 "$OUT/check_fixes.log")"
     FAILED=1
 fi
 cat "$OUT/roundtrip.md" >> "$REPORT"
