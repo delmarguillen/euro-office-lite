@@ -1,4 +1,4 @@
-# Own x2t build (Linux and macOS, x64 and arm64)
+# Own x2t build (Linux and macOS, x64 and arm64; Windows x64)
 
 Builds x2t from `ONLYOFFICE/core` at tag `v10.0.0.169` (the x2t the app ships),
 with a small patch series on top: ODF fixes ported from `Euro-Office/core` and a
@@ -9,12 +9,14 @@ This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own.zip` and its
-`.sha256`. The patches touch `OdfFile/` only, which is linked statically into the
-`x2t` executable, so the 17 libraries of the official zip stay as they are.
+by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own.zip` or
+`x2t-binaries-windows-x64-10.0.0.169-own.zip`, and its `.sha256`. The patches
+touch `OdfFile/` only, which is linked statically into the `x2t` executable, so
+the 17 libraries of the official zip stay as they are.
 
-Linux comes first in this file. macOS has its own section, "macOS", with its own
-steps; the patches, the tests and the round trip are the same for both.
+Linux comes first in this file. macOS and Windows have their own sections,
+"macOS" and "Windows", with their own steps; the patches, the tests and the
+round trip are the same for all.
 
 ## How to rebuild (GitHub Actions)
 
@@ -102,10 +104,11 @@ runs with `qemu-user-static`:
 1. Put the patch in `patches/` with the next number (`git format-patch`
    format, with an `Origin:` trailer). It must apply with `git am` after the
    ones before it.
-2. Rebuild, Linux and macOS. `build` ends with `With all the patches: NEW…`, and
-   its step "Compare with the known result" prints a line
+2. Rebuild, Linux, macOS and Windows. `build` ends with `With all the patches:
+   NEW…`, and its step "Compare with the known result" prints a line
    `PLATFORM  TREE  SHA256` for each platform.
-3. Add the four lines to `known-results.txt`. The next run says `KNOWN`.
+3. Add the five lines to `known-results.txt`, each with the comment of the line
+   it replaces and the new run. The next run says `KNOWN`.
 4. If the patch changes what the round trip gives, `verify` fails with
    `the round trip is not tests/roundtrip/expected.md`. Read `roundtrip.diff`:
    when every changed line is what the patch is for, copy the `roundtrip.md` of
@@ -290,6 +293,121 @@ x2t-build/verify.sh own official REPORT_DIR
 `verify.sh` needs `python-docx openpyxl python-pptx lxml`; the workflow installs
 them in a virtual environment.
 
+## Windows
+
+The same short route, on Windows x64. There is no Windows arm64 build: the
+official release has no zip for it. What differs from Linux and macOS:
+
+| | Linux | Windows |
+|---|---|---|
+| Where it builds | x64 host, arm64 cross-compiled | `windows-2022`, under Git Bash, as every script here expects |
+| Compiler | gcc 5.4 of the Ubuntu 16.04 sysroot | MSVC 14.29 (toolset v142, `cl` 19.29.30159), the one of the official `x2t.exe`. The runner has it inside Visual Studio 2022; `windows/msvc.py` finds it by its version and says which and why |
+| System headers and libraries | the sysroot (glibc 2.23) | the Windows SDK whose import libraries are of build 27412, as the official `x2t.exe` records: 10.0.19041.0. Its C runtime headers hold code that ends up inside `x2t.exe` |
+| qmake and jom | Qt 5.9.9 of `build_tools_data`, make | Qt 5.15.2 for MSVC 2019: `bin/qmake.exe` and `mkspecs/` of the `qtbase` package of download.qt.io; jom 1.1.7. Both by sha256 (`windows/fetch-tools.sh`) |
+| Libraries of the official zip | 17 `lib*.so` and two of ICU | 17 DLLs and `icuuc74.dll`. The linker needs an import library for each: `windows/import_libs.py` writes them from the export tables of the DLLs (`lib /def`), and checks that every symbol the official `x2t.exe` imports is there |
+| Work folder | any | `C:/workspace/oo_release_v10.0.0`, the one of the official build: `x2t.exe` holds the path of three source files |
+| Year | not in x2t | the version resource has the year of the build; it is set to 2026, the one of the official `x2t.exe` (`X2T_YEAR`) |
+| After the link | nothing | nothing. `x2t.exe` is not signed (the official one carries the Authenticode signature of ONLYOFFICE) |
+| x2t at the tag | the official one byte for byte (`identity.sh`) | the official one apart from its signature, its checksum and two time stamps: `windows/compare_official.py` must end in `SAME` |
+| Same result twice | `known-results.txt` | `known-results.txt`; `x2t.exe` is linked with `/Brepro`, and each push builds on two runners and compares the zips |
+| The zip | `zip` | `windows/package_x2t.py` (Git Bash has no `zip`): every other entry is copied as it is in the official zip |
+
+### How to rebuild (GitHub Actions)
+
+1. **Start the run.** The workflow is `.github/workflows/build-x2t-windows.yml`.
+   Either:
+   - push the branch to `feat/132-x2t-own-linux` of the public repository (the
+     Linux and macOS workflows start too), or
+   - when the workflow is on the default branch: *Actions → Build x2t for
+     Windows from source → Run workflow*. Tick `twice` to build on two runners.
+2. **Wait** about 30 minutes: the stages of `build` add up to 24, and `verify`
+   starts when `build` ends. The jobs are:
+   | Job | Runner | What it does |
+   |---|---|---|
+   | `plan` | Linux | picks the copies |
+   | `survey` | `windows-2022`, `windows-2025` | reports what each image has: Visual Studio, MSVC toolsets, Windows SDKs, CPU, memory, disk, Python |
+   | `build` (copies `a` and `b` on a push) | `windows-2022` | builds `x2t.exe`, first at the tag, then with the patches; packages and checks the zip |
+   | `verify` | `windows-2022`, `windows-2025` | runs our `x2t.exe` against the official one |
+   | `compare` | Linux | copies `a` and `b` must be the same zip |
+3. **Check** the summary page of the run. Every job must be green, and:
+   - `build`: the lines `MSVC: 14.29.30133, the toolset 14.29 of the official
+     x2t.exe` and `Windows SDK: 10.0.19041.0, its import libraries are of the
+     build of the official x2t.exe`. Anything else comes with a warning: the
+     image changed, see the table below.
+   - `build`: the line `Import libraries: OK…`.
+   - `build`: the line `x2t.exe at the tag against the official one: SAME:
+     apart from the signature, the checksum and the time stamps, the two files
+     are the same bytes`. It stands for: the compiler, the Windows SDK, qmake,
+     the sources and the import libraries are the ones of the official build.
+   - `build`: the line `Code with /Brepro against without: .text: 413 bytes
+     differ, in 368 places; … +32 in 364 places, +40 in 4 places`: see "Windows,
+     run 47357819471" for what it means.
+   - `build`: the line `With all the patches: KNOWN…`. `NEW…` is right only
+     after adding or changing a patch.
+   - `build`: the line `Zip: OK: the zip is the official one with our x2t.exe,
+     which starts from it`.
+   - `verify`, on both images: `version line` is `Version: 10.0.0.169` in both
+     columns; under `DLLs loaded when x2t.exe runs` the two lines `OK: our
+     x2t.exe loads the 22 DLLs of its folder from it, the same as the official
+     one, and nothing from outside Windows`; both tests end in `all passed`;
+     the last line is `Round trip: the same as tests/roundtrip/expected.md`.
+   - `compare`: `two runners gave the same zip`.
+4. **Take the result.** The artifact `x2t-own-windows-x64` holds
+   `x2t-binaries-windows-x64-10.0.0.169-own.zip` and its `.sha256`.
+   `sha256sum -c *.sha256` must say `OK`.
+
+### When a Windows job fails
+
+| What you see | What it means | What to do |
+|---|---|---|
+| A warning `MSVC: …, the newest one: there is no toolset 14.29` | The image no longer has the toolset v142 | The build goes on with another compiler and `known` says `DIFFERENT`. Stop and report: do not ship that zip as the known one |
+| A warning `Windows SDK: …, the newest one: no Windows SDK has import libraries of build 27412` | The image no longer has the Windows SDK 10.0.19041.0 (`windows-2025` does not have it) | As above. That SDK comes with the Visual Studio installer (component `Microsoft.VisualStudio.Component.Windows10SDK.19041`); this build has no way to fetch it by sha256 |
+| `Prepare the runner` fails with `vcvarsall.bat did not give …` | Visual Studio refused the toolset or the SDK that was picked | Read `msvc.log` in `x2t-logs-build-windows-x64`. Stop and report |
+| `fetch-sources` fails with `sha256 of … is …, expected …` | download.qt.io or the mirror of jom served another file | Run the failed jobs again. If it repeats, stop and report: do not change the sha256 without asking |
+| `official`, `fetch-sources` or `deps` fails with a download, curl or clone error | GitHub or the network | Run the failed jobs again |
+| `official-libs` ends in `ERROR: …` | A symbol the official `x2t.exe` imports is not in the import libraries, or `lib` failed | Stop and report. Do not edit the `.def` files by hand |
+| `x2t-at-tag` or `x2t-patched` fails | A compile or link error; the end of the log is in the job output | `unresolved external symbol`: x2t now needs something the DLLs of the zip do not export; stop and report. With a new patch: the patch does not compile with MSVC. `the year of the build could not be set`: see `build_x2t.py`, `pin_year`; stop and report |
+| `Fail when a check did not pass`, x2t at the tag `failure` | `x2t.exe` built without patches is not the official one: the toolset, the Windows SDK, qmake or the sources changed | Read `compare-official.log` in `x2t-logs-build-windows-x64`: the rows marked `≠` and the table of sections say what differs. Stop and report. Do not ship the zip |
+| `Fail when a check did not pass`, known result `failure` | The patched `x2t.exe` is not the one of `known-results.txt` | Look at the lines `MSVC:` and `Windows SDK:` of the summary. If they are not the ones named in the line of `known-results.txt`, the image changed: stop and report. If they are the same and no patch changed, stop and report too |
+| `Fail when a check did not pass`, zip `failure` | One of the checks of `windows/check-zip.sh` | Read `check-zip.log` in `x2t-logs-build-windows-x64`; each failed check is a line `ERROR:`. Do not ship the zip |
+| `verify` fails with `ERROR: the check of this system fails with our x2t` | `x2t.exe` does not start, or loads a DLL from outside its folder and Windows, or not the 22 of its folder | Read `report.md` and `loaded-*-own.txt` in `x2t-logs-verify-<image>`. Do not ship the zip |
+| `verify` fails with `ERROR: … fails with our x2t` or `the round trip is not …` | As on Linux | As on Linux |
+| `compare` fails | Two runners built different `x2t.exe`: the build is not reproducible | Stop and report. Do not add the sha256 to `known-results.txt` |
+
+### How to rebuild (on a Windows machine)
+
+Windows x64 with Visual Studio 2019 or 2022 (C++ tools with the toolset
+"MSVC v142 - VS 2019 C++ x64/x86 build tools" 14.29 and the Windows 10 SDK
+10.0.19041.0), Git for Windows and Python 3. Everything runs in Git Bash. No
+Qt: `fetch-sources.sh` downloads qmake and jom.
+
+```
+git config --global core.autocrlf false    # before cloning this repository
+PLATFORM=win_64
+ZIP=x2t-binaries-windows-x64-10.0.0.169.zip   # the official zip
+WORK=C:/workspace/oo_release_v10.0.0           # this folder, or x2t.exe differs
+mkdir -p $WORK official && unzip -q $ZIP -d official
+
+X2T_PATCHES=0 x2t-build/fetch-sources.sh $WORK $PLATFORM
+x2t-build/use-official-libs.sh $WORK official $PLATFORM   # must end in OK
+export X2T_PLATFORM=$PLATFORM
+python x2t-build/build_x2t.py $WORK deps                  # boost and the ICU headers
+X2T_BREPRO=0 python x2t-build/build_x2t.py $WORK x2t      # x2t.exe at the tag
+python x2t-build/windows/compare_official.py $WORK/core/build/bin/$PLATFORM/x2t.exe official/x2t.exe
+x2t-build/apply-patches.sh $WORK
+python x2t-build/build_x2t.py $WORK x2t                   # x2t.exe with the patches
+x2t-build/check-known.sh $WORK $PLATFORM                  # must end in KNOWN
+x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own.zip
+x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own.zip $ZIP   # must end in OK
+
+mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+x2t-build/verify.sh own official REPORT_DIR
+```
+
+`python x2t-build/windows/msvc.py $WORK` says which toolset and which Windows
+SDK the build will take. `verify.sh` needs `python-docx openpyxl python-pptx
+Pillow lxml`; the workflow installs them in a virtual environment.
+
 ## What the runs showed
 
 ### The full route, run 46926556717 (2026-12-02)
@@ -417,6 +535,86 @@ x2t at the tag against the official x2t (`compare-official.log`):
   without it will need a change there.
 - Third-party code: boost and the ICU headers, 2.6 GB, 1.9 GB of it the boost
   checkout. qmake and its mkspecs are 8.8 MB. `core` is 3.4 GB after the build.
+
+### Windows, run 47357819471 (2026-12-04)
+
+`windows-2022` (image `win22` 20261129.381.1, Windows 10.0.20348): 4 vCPU,
+16 GB, 80 GB free on `C:`. It has Visual Studio Enterprise 2022 17.14 with the
+MSVC toolsets 14.29.30133 (v142) and 14.44.35207 (v143), and the Windows SDKs
+10.0.17763.0, 10.0.19041.0, 10.0.22621.0 and 10.0.26100.0. `windows-2025`
+(image `win25-vs2026`) has Visual Studio 2026 with the toolsets 14.29.30133,
+14.44.35207 and 14.52.37025, but only the Windows SDK 10.0.26100.0: it can run
+`x2t.exe`, not build the official one. The build took MSVC 14.29.30133 (`cl`
+19.29.30159, `link` 14.29.30159.0) and the Windows SDK 10.0.19041.0. It was
+built on two runners:
+
+| Job | Time of the stages | Peak memory | Disk written |
+|---|---|---|---|
+| `build` | 23 min 33 s and 23 min 30 s: boost and ICU headers 7 min 49 s, x2t at the tag 11 min 20 s, with the 13 patches 2 min 46 s | 5.9 GB | 4.8 GB |
+| `verify`, `windows-2022` | 2 min 35 s | 2.5 GB | 0.8 GB |
+| `verify`, `windows-2025` | 2 min 52 s | 2.8 GB | 0.9 GB |
+
+Memory is what the whole machine used; it was 2.4 GB before the build started
+(2.3 and 2.7 GB in `verify`). After the build: 4.5 GB of `core` (0.4 GB of it
+`core/build`), of which 2.8 GB is boost and the ICU headers; qmake and its
+`mkspecs` are 5 MB.
+
+| | win_64 |
+|---|---|
+| x2t.exe with the 13 patches | 39 933 952 bytes, sha256 `eaede99e…c3ae` |
+| zip | 49 544 383 bytes, sha256 `e6a11dae…5140` |
+| the same from two runners | yes, `x2t.exe` and zip |
+| import libraries | 17, with the 571 symbols the official `x2t.exe` imports from those DLLs |
+| `x2t.exe` asks for | 38 DLLs and 996 symbols, the ones of the official `x2t.exe`, in the same order (`dumpbin /dependents` names the same 38) |
+| DLLs loaded at start | 22 of its folder (17 of ONLYOFFICE, `icuuc74`, `icudt74`, `msvcp140`, `vcruntime140`, `vcruntime140_1`), 32 of Windows on `windows-2022` and 34 on `windows-2025`, nothing else; the same list as the official `x2t.exe` |
+| DLLs loaded in a conversion from DOCX to ODT | the same 22, and 40 of Windows (41 on `windows-2025`); the same list as the official `x2t.exe` |
+| `test_page_field.py` | 18 of 18 (official: 10 of 18) |
+| `test_header_drawing.py` | 3 of 3 (official: 2 of 3) |
+| round trip of the 19 files | the same as on Linux, line by line (`expected.md`, 340 lines) |
+
+x2t at the tag against the official `x2t.exe` (`compare-official.log`):
+
+- Fact: the two files have the same bytes in their 6 sections. Of the first
+  39 920 128 bytes, 17 differ, all in the headers: the time stamp of the link
+  (twice: file header and debug directory), the checksum, and the entry that
+  says where the signature is. The official file then has 8 688 bytes more: its
+  Authenticode signature.
+- Fact: that only holds with the Windows SDK 10.0.19041.0, in the folder
+  `C:\workspace\oo_release_v10.0.0` and with the year 2026. Run 47245797046
+  built with the SDK 10.0.26100.0 in `C:/x2t-work`: same linker, same 38 DLLs
+  and 996 imports, but `.text` 113 456 bytes smaller and 249 functions fewer.
+  The C runtime headers of the newer SDK compare wide strings with a function
+  of 428 bytes that uses SSE2 and AVX2; the ones of 10.0.19041.0 have a loop,
+  which the compiler copies into each caller. The Rich header tells the two
+  SDKs apart: 16 import libraries of build 33145 against 27412.
+- Fact: three source files of `OdfFile` write their own path into `x2t.exe`
+  (`__FILE__`), so the work folder is part of the result.
+- Fact: `base.pri` asks PowerShell for the year and writes it into the
+  copyright line of the version resource. `build_x2t.py` answers 2026 instead
+  (`pin_year`), so that the build of January gives the same file.
+
+Reproducibility:
+
+- Fact: without `/Brepro`, the two runners gave files that differ in 2 bytes:
+  the low byte of the two time stamps of the link.
+- Fact: with `/Brepro` the two runners gave the same `x2t.exe`, at the tag
+  (sha256 `7c08c367…6d83`) and with the patches, and so the same zip.
+- Fact: `/Brepro` does not change the code. Linking the same objects with and
+  without it, `.text` differs in 413 bytes: 368 addresses of data inside
+  instructions, 364 of them 32 higher and 4 of them 40 higher (the four `lea`
+  of the start-up code that load the bounds of two tables). `.pdata` differs
+  in the address of the unwind data of each of the 69 413 functions, 40
+  higher; `.data` and `.rsrc` are the same bytes. What moves is in `.rdata`:
+  `/Brepro` adds an entry of 28 bytes to the debug directory and a record of
+  36 bytes, and turns the time stamps into a hash of the contents.
+- The zip is written by `windows/package_x2t.py` with the zlib of Python
+  (1.3.1 on the runner); the same `x2t.exe` gave the same zip under zlib 1.3.
+
+`x2t.exe` is not signed. Fact: it starts and converts on `windows-2022` and
+`windows-2025` as it is, started from a shell and by a script. Not measured: a
+machine whose policy (AppLocker, App Control) only lets signed programs run
+would refuse it, and an antivirus can treat an unsigned program with more
+suspicion than the official one.
 
 ## Why ICU is copied as built
 
