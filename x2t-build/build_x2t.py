@@ -28,8 +28,12 @@ Environment:
                   words, e.g. "OdfFormatLib X2tConverter" after a change in OdfFile/
   X2T_MSVC        Windows: the MSVC toolset to build with, as a version prefix
                   (default 14.29, the one of the official x2t.exe; see windows/msvc.py)
+  X2T_WINSDK      Windows: the Windows SDK to build with (default: the one whose
+                  import libraries the official x2t.exe has; see windows/msvc.py)
   X2T_BREPRO=0    Windows: link x2t.exe without /Brepro, as the official one was.
                   The file then holds the time of the link and is never the same twice.
+  X2T_YEAR        Windows: the year in the copyright line of x2t.exe (default 2026,
+                  the one of the official x2t.exe)
 """
 
 import os
@@ -45,6 +49,8 @@ PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64", "win_64")
 MAC_QT = "qt/5.15.19"
 # The folder of windows/fetch-tools.sh, inside WORK.
 WIN_QT = "qt/5.15.2"
+# The year of the official x2t.exe 10.0.0.169, as its version resource has it.
+WIN_YEAR = "2026"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHORT_STAGES = ("deps", "x2t")
 FULL_STAGES = ("thirdparty", "v8", "core")
@@ -137,6 +143,29 @@ def finish_mac_x2t(x2t):
     subprocess.check_call(["install_name_tool", "-add_rpath", "@executable_path", x2t])
     subprocess.check_call(["codesign", "--force", "--sign", "-", "--identifier", "x2t", x2t])
     subprocess.check_call(["codesign", "--verify", "--strict", "--verbose=2", x2t])
+
+
+def pin_year(work):
+    """Windows: makes the build write the year of the official x2t.exe, whatever the date.
+
+    core/Common/base.pri asks PowerShell for the year and writes it into the
+    copyright line of the version resource, so x2t.exe would change every
+    January. Nothing else in the build of the core projects runs PowerShell. A
+    powershell.cmd that answers with the year goes first in PATH; cmd finds it
+    before powershell.exe.
+    """
+    year = os.environ.get("X2T_YEAR", WIN_YEAR)
+    folder = work + "/year"
+    os.makedirs(folder, exist_ok=True)
+    with open(folder + "/powershell.cmd", "w", newline="\r\n") as handle:
+        handle.write("@echo off\nrem Written by x2t-build/build_x2t.py: the year base.pri asks for.\necho " + year + "\n")
+    os.environ["PATH"] = folder.replace("/", "\\") + os.pathsep + os.environ["PATH"]
+    # The question of base.pri, word for word, and who answers it.
+    answer = subprocess.check_output('powershell -NoLogo -NoProfile -Command "(Get-Date).Year"', shell=True)
+    first = shutil.which("powershell") or "nothing"
+    if answer.decode("ascii", "replace").strip() != year or not first.lower().endswith("powershell.cmd"):
+        sys.exit("ERROR: the year of the build could not be set to " + year + ": " + first + " answers " + repr(answer))
+    print("Year in the copyright line of x2t.exe: " + year, flush=True)
 
 
 def enter_msvc(work):
@@ -266,6 +295,8 @@ def main():
         install_icu_headers(work, platform)
 
     if "x2t" in stages:
+        if is_win:
+            pin_year(work)
         build_projects(work, platform, [p for p in PROJECTS if is_static(p)])
 
     if "thirdparty" in stages:

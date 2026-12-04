@@ -7,6 +7,9 @@ headers. So this reads both files and compares what the build decides: the
 headers, the tools the linker recorded, each section, the DLLs and the symbols
 imported and exported. Then it compares the bytes with the signature, the
 checksum and the time stamps left out.
+Where the code of the two has the same size, it also says how the bytes differ:
+when the linker only moved the data, every difference is an address that is
+higher or lower by the same amount, and the instructions are the same.
 The last line starts with SAME or DIFFERENT. The exit code is 0 either way: the
 comparison is a report, not a check.
 
@@ -140,6 +143,50 @@ def compare_sections(ours, theirs):
     return different
 
 
+def changed_values(mine, other):
+    """How two byte strings of the same length differ: (bytes, places, {change: places}).
+
+    A place is a run of bytes that differ. Read as a 32-bit number from its
+    first byte, it gives the change between the two; a place cut short by the
+    next one is read up to it.
+    """
+    differing = [index for index in range(len(mine)) if mine[index] != other[index]]
+    starts = [index for position, index in enumerate(differing)
+              if position == 0 or differing[position - 1] != index - 1]
+    changes = {}
+    for position, start in enumerate(starts):
+        end = starts[position + 1] if position + 1 < len(starts) else len(mine)
+        width = min(4, end - start)
+        change = (int.from_bytes(other[start:start + width], "little")
+                  - int.from_bytes(mine[start:start + width], "little")) % (1 << (8 * width))
+        if change >= 1 << (8 * width - 1):
+            change -= 1 << (8 * width)
+        changes[change] = changes.get(change, 0) + 1
+    return len(differing), len(starts), changes
+
+
+def compare_code(ours, theirs, ours_name, theirs_name):
+    """Says how the code and the table of functions differ when their sizes are the same."""
+    for name in (".text", ".pdata"):
+        mine = next((s for s in ours.sections if s["name"] == name), None)
+        other = next((s for s in theirs.sections if s["name"] == name), None)
+        if mine is None or other is None or mine["virtual_size"] != other["virtual_size"]:
+            continue
+        count, places, changes = changed_values(ours.section_bytes(mine), theirs.section_bytes(other))
+        if count == 0:
+            continue
+        ranked = sorted(changes.items(), key=lambda item: -item[1])
+        if len(ranked) == 1:
+            amount = ranked[0][0]
+            print('- %s: %d bytes differ, in %d places; every one is an address, %d %s in "%s"'
+                  % (name, count, places, abs(amount), "lower" if amount > 0 else "higher", ours_name))
+        else:
+            parts = ", ".join("%+d in %d places" % (-amount, number) for amount, number in ranked[:4])
+            print("- %s: %d bytes differ, in %d places; the values of %s against %s: %s%s"
+                  % (name, count, places, ours_name, theirs_name, parts, " and others" if len(ranked) > 4 else ""))
+    print()
+
+
 def compare_imports(ours, theirs):
     """Prints what differs in the import tables and returns whether they are the same."""
     mine, other = ours.imports(), theirs.imports()
@@ -173,6 +220,7 @@ def compare(ours_path, theirs_path, ours_name, theirs_name):
     print("Sections (" + ours_name + " / " + theirs_name + "):")
     print()
     different_sections = compare_sections(ours, theirs)
+    compare_code(ours, theirs, ours_name, theirs_name)
     same_imports = compare_imports(ours, theirs)
     mine, other = normalised(ours), normalised(theirs)
     print("Without the signature, the checksum and the time stamps: %d and %d bytes, sha256 %s and %s"

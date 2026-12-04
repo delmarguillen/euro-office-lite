@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Prepares a GitHub-hosted Windows runner for the x2t build, under Git Bash:
 # reports the machine, the Visual Studio toolsets and Windows SDKs it has and
-# the tools the build uses, and picks the MSVC toolset to build with.
-# The work folder is the same on every runner: the compiler can write the path
-# of a source file into what it compiles.
+# the tools the build uses, and picks the MSVC toolset and the Windows SDK to
+# build with.
+# The work folder is the one of the official build. The compiler writes the
+# path of three source files of OdfFile into x2t.exe (their __FILE__), and the
+# official x2t.exe has them under C:\workspace\oo_release_v10.0.0\core.
 # Usage: prepare-windows.sh LOG_DIR      (writes WORK=... to $GITHUB_ENV)
 set -euo pipefail
 LOG_DIR="$1"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 . "$HERE/lib.sh"
 mkdir -p "$LOG_DIR"
-WORK="C:/x2t-work"
+WORK="C:/workspace/oo_release_v10.0.0"
 mkdir -p "$WORK"
 PROGRAMS_X86="/c/Program Files (x86)"
 VSWHERE="$PROGRAMS_X86/Microsoft Visual Studio/Installer/vswhere.exe"
@@ -69,6 +71,9 @@ fi
 if ! grep -q '^MSVC: .*of the official x2t.exe' "$LOG_DIR/msvc.log"; then
     echo "::warning::$(grep -m1 '^MSVC: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
 fi
+if ! grep -q '^Windows SDK: .*of the official x2t.exe' "$LOG_DIR/msvc.log"; then
+    echo "::warning::$(grep -m1 '^Windows SDK: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
+fi
 echo "::endgroup::"
 
 echo "::group::Tools"
@@ -93,8 +98,10 @@ echo "Work folder: $WORK"
 {
     echo "- $(grep -m1 '^MSVC: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
     echo "- $(grep -m1 '^cl: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
-    echo "- Windows SDK: $(grep -m1 '^WindowsSDKVersion: ' "$LOG_DIR/msvc.log" | tr -d '\r' | cut -d' ' -f2)"
-    echo "- Visual Studio on the runner: $(grep -c '^  ' "$LOG_DIR/msvc.log") with C++ tools; $(grep '^  ' "$LOG_DIR/msvc.log" | tr -d '\r' | sed 's/^  //' | paste -sd ';' -)"
+    echo "- $(grep -m1 '^Windows SDK: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
+    echo "- C runtime headers (UCRT): $(grep -m1 '^UCRTVersion: ' "$LOG_DIR/msvc.log" | tr -d '\r' | cut -d' ' -f2); $(grep -m1 '^SDK import libraries: ' "$LOG_DIR/msvc.log" | tr -d '\r')"
+    echo "- Windows SDKs on the runner: $(grep '^  Windows SDK ' "$LOG_DIR/msvc.log" | tr -d '\r' | sed 's/^  Windows SDK //; s/ in .*: import libraries of build / (build /; s/$/)/' | paste -sd ' ' -)"
+    echo "- Visual Studio on the runner: $(grep -c ' in .*: MSVC ' "$LOG_DIR/msvc.log") with C++ tools; $(grep ' in .*: MSVC ' "$LOG_DIR/msvc.log" | tr -d '\r' | sed 's/^  //' | paste -sd ';' -)"
     echo "- Free disk on C: $(df -BG --output=avail /c | tail -1 | tr -dc '0-9') GB at the start"
     echo "- Work folder: $WORK"
 } >> "$LOG_DIR/facts.md"
