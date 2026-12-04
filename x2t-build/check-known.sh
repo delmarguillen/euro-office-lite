@@ -11,8 +11,10 @@ PLATFORM="${2:-linux_64}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/lib.sh"
 
+X2T="$WORK/core/build/bin/$PLATFORM/x2t"
+[ "${PLATFORM%%_*}" != "win" ] || X2T="$X2T.exe"
 TREE="$(git -C "$WORK/core" rev-parse 'HEAD^{tree}')"
-ACTUAL="$(sha256_of "$WORK/core/build/bin/$PLATFORM/x2t")"
+ACTUAL="$(sha256_of "$X2T")"
 EXPECTED="$(awk -v p="$PLATFORM" -v t="$TREE" '$1 == p && $2 == t {print $3}' "$HERE/known-results.txt")"
 
 echo "x2t of $PLATFORM for tree $TREE: sha256 $ACTUAL"

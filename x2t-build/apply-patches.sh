@@ -17,7 +17,8 @@ for patch in "$HERE"/patches/*.patch; do
     number="$((10#${name:0:4}))"
     [ "$number" -gt "$APPLIED" ] || continue
     [ "$number" -le "$LAST" ] || break
-    git -C "$WORK/core" -c user.name=x2t-build -c user.email=x2t-build@localhost \
+    # core.autocrlf: on Windows git would otherwise write the new files with CRLF.
+    git -C "$WORK/core" -c user.name=x2t-build -c user.email=x2t-build@localhost -c core.autocrlf=false \
         am -q --keep-cr --whitespace=nowarn "$patch"
     echo "Applied $name"
 done

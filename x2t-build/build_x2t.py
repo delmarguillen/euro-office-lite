@@ -5,6 +5,8 @@ build_tools has no target for x2t alone: make.py builds every third-party
 library and every project of the module. This driver runs the same build_tools
 code (same sysroot, same qmake options), but only for what x2t links.
 On macOS it builds with the Xcode of the host and the qmake of macos/fetch-qmake.sh.
+On Windows it builds with the MSVC toolset windows/msvc.py picks and the qmake and
+jom of windows/fetch-tools.sh.
 
 Usage: build_x2t.py WORK STAGE...
   WORK   folder with build_tools/ and core/ (see fetch-sources.sh)
@@ -18,11 +20,16 @@ Usage: build_x2t.py WORK STAGE...
          core        the core projects, up to x2t
 Environment:
   X2T_PLATFORM    linux_64 (default) or linux_arm64, cross-compiled on an x64 host;
-                  mac_64 or mac_arm64, on a Mac of that architecture
+                  mac_64 or mac_arm64, on a Mac of that architecture;
+                  win_64, on Windows x64
   X2T_SYSROOT=0   build with the compilers of the host instead of the Ubuntu
                   16.04 sysroot of the official builds
   X2T_PROJECTS    build only the core projects whose path holds one of these
                   words, e.g. "OdfFormatLib X2tConverter" after a change in OdfFile/
+  X2T_MSVC        Windows: the MSVC toolset to build with, as a version prefix
+                  (default 14.29, the one of the official x2t.exe; see windows/msvc.py)
+  X2T_BREPRO=0    Windows: link x2t.exe without /Brepro, as the official one was.
+                  The file then holds the time of the link and is never the same twice.
 """
 
 import os
@@ -33,9 +40,12 @@ import sys
 VERSION = "10.0.0"
 BUILD = "169"
 
-PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64")
+PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64", "win_64")
 # The folder of macos/fetch-qmake.sh, inside build_tools/tools/mac.
 MAC_QT = "qt/5.15.19"
+# The folder of windows/fetch-tools.sh, inside WORK.
+WIN_QT = "qt/5.15.2"
+HERE = os.path.dirname(os.path.abspath(__file__))
 SHORT_STAGES = ("deps", "x2t")
 FULL_STAGES = ("thirdparty", "v8", "core")
 
@@ -98,6 +108,9 @@ def install_icu_headers(work, platform):
     """
     icu_dir = work + "/core/Common/3dParty/icu"
     include = icu_dir + "/" + platform + "/build/include/unicode"
+    if platform.startswith("win"):
+        # icu.pri has another place for Windows.
+        include = icu_dir + "/" + platform + "/icu/include/unicode"
     if os.path.isdir(include):
         return
     source = icu_dir + "/icu-headers"
@@ -126,6 +139,46 @@ def finish_mac_x2t(x2t):
     subprocess.check_call(["codesign", "--verify", "--strict", "--verbose=2", x2t])
 
 
+def enter_msvc(work):
+    """Windows: puts the MSVC toolset into the environment of this process.
+
+    Returns the options that tell build_tools where "Visual Studio 2019" is: the
+    folder with the vcvarsall.bat of windows/msvc.py, which gives that toolset.
+    """
+    sys.path.insert(0, HERE + "/windows")
+    import msvc
+    toolset = msvc.enter(work)
+    vcvars = msvc.wrapper_dir(work)
+    msvc.report()
+    # b2 looks for Visual Studio 2019 by itself. This tells it to take the compiler
+    # of the environment, and to call our vcvarsall.bat where it wants to set it up.
+    user_config = vcvars + "/user-config.jam"
+    with open(user_config, "w") as handle:
+        handle.write('using msvc : 14.2 : : <setup>"' + vcvars + '/vcvarsall.bat" ;\n')
+    os.environ["BOOST_BUILD_USER_CONFIG"] = user_config
+    # Every clone keeps the line endings of its repository.
+    os.environ["GIT_CONFIG_COUNT"] = "1"
+    os.environ["GIT_CONFIG_KEY_0"] = "core.autocrlf"
+    os.environ["GIT_CONFIG_VALUE_0"] = "false"
+    print("MSVC toolset: " + toolset, flush=True)
+    return ["--vs-version", "2019", "--vs-path", vcvars]
+
+
+def link_reproducibly():
+    """Windows: asks the linker for a file that does not hold the time of the link.
+
+    link.exe reads more options from the variable LINK. /Brepro changes the time
+    stamps of the headers into a hash of the contents and adds one entry to the
+    debug directory; the code and the data are the ones of a link without it.
+    """
+    if os.environ.get("X2T_BREPRO", "1") == "0":
+        os.environ.pop("LINK", None)
+        print("x2t.exe is linked without /Brepro", flush=True)
+        return
+    os.environ["LINK"] = "/Brepro"
+    print("x2t.exe is linked with /Brepro", flush=True)
+
+
 def build_projects(work, platform, projects):
     import qmake
     only = os.environ.get("X2T_PROJECTS", "").split()
@@ -139,6 +192,9 @@ def build_projects(work, platform, projects):
             # The makefile of x2t does not depend on the static libraries: without
             # this, x2t is not linked again when only one of them has changed.
             x2t = work + "/core/build/bin/" + platform + "/x2t"
+            if platform.startswith("win"):
+                x2t += ".exe"
+                link_reproducibly()
             if os.path.isfile(x2t):
                 os.remove(x2t)
         qmake.make(platform, work + "/" + project)
@@ -160,10 +216,15 @@ def main():
     full = [s for s in stages if s in FULL_STAGES]
     if full and platform != "linux_64":
         sys.exit("the full route (" + " ".join(full) + ") is only set up for linux_64")
-    build_tools = work + "/build_tools"
     is_mac = platform.startswith("mac")
-    # macOS has no sysroot: the compiler and the SDK are the ones of Xcode.
-    use_sysroot = not is_mac and os.environ.get("X2T_SYSROOT", "1") != "0"
+    is_win = platform.startswith("win")
+    if is_win:
+        # build_tools reads the Qt version from the folder of Qt, split at "/".
+        work = work.replace("\\", "/")
+    build_tools = work + "/build_tools"
+    # macOS and Windows have no sysroot: the compiler and the SDK are the ones of
+    # Xcode and of Visual Studio.
+    use_sysroot = not is_mac and not is_win and os.environ.get("X2T_SYSROOT", "1") != "0"
     qt_dir = build_tools + "/tools/linux/" + ("qt_build/Qt-5.9.9" if use_sysroot else "system_qt")
     options = []
     if is_mac:
@@ -171,6 +232,9 @@ def main():
         # build_tools sets bundle_dylibs itself only for the desktop module. It makes
         # the projects link frameworks (-framework NAME), which is what the zip holds.
         options = ["--config", "bundle_dylibs"]
+    if is_win:
+        qt_dir = work + "/" + WIN_QT
+        options = enter_msvc(work)
 
     # build_tools reads its options from the 'config' file that configure.py writes,
     # and resolves ./sln.json and ../core from its own folder.

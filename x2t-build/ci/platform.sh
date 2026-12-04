@@ -17,8 +17,11 @@ case "$1" in
     mac_arm64)
         OS="macos"; ARCH="arm64"
         SHA256="bd82aa08dec628e5f1b4aad8ff2be3d6938930355023056ad7a920420866e9e8" ;;
+    win_64)
+        OS="windows"; ARCH="x64"
+        SHA256="f7d0a6f1e467d04ffec3c1313acc53a80fca528c7667ad565362672d180cafe4" ;;
     *)
-        echo "ERROR: unknown platform $1 (linux_64, linux_arm64, mac_64 or mac_arm64)" >&2
+        echo "ERROR: unknown platform $1 (linux_64, linux_arm64, mac_64, mac_arm64 or win_64)" >&2
         exit 1 ;;
 esac
 {
