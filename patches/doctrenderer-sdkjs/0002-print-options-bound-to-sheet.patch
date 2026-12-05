@@ -1,0 +1,17 @@
+Origin: own
+
+diff --git a/cell/api.js b/cell/api.js
+index c4cf71d..e826315 100644
+--- a/cell/api.js
++++ b/cell/api.js
+@@ -7266,7 +7266,9 @@ var editor;
+ 			   newPrintOptions = new Asc.asc_CPageOptions();
+ 			   newPrintOptions.setJson(spreadsheetLayout["sheetsProps"][index]);
+ 		   } else {
+-			   newPrintOptions = ws.PagePrintOptions.clone();
++			   // Bound to the sheet like its own options: unbound, a sheet
++			   // without "fit to page" is fitted to one page.
++			   newPrintOptions = ws.PagePrintOptions.clone(ws);
+ 		   }
+            //regionalSettings ?
+ 
