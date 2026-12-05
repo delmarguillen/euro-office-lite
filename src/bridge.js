@@ -1335,18 +1335,29 @@ function _eoWithAllSheets(args, printType, ignorePrintArea) {
 // What the print panel picked. sdkjs leaves it in the editor window for the
 // native print of the desktop app to read (_printDesktop in cell/api.js). It
 // is taken out as it is read: Ctrl+P prints without the panel and must not
-// print what an earlier panel picked.
+// print what an earlier panel picked. The quick print leaves a choice there
+// too, but nobody picked it: it counts as no choice.
 function _eoTakePrintPanelChoice(ref) {
   if (!ref.ew) return null;
   var options = ref.ew.AscDesktopEditor_PrintOptions;
   ref.ew.AscDesktopEditor_PrintOptions = undefined;
   var picked = options && options.advancedOptions;
   if (!picked || typeof picked.asc_getPrintType !== 'function') return null;
+  if (_eoIsQuickPrint(picked)) return null;
   return picked;
 }
 
+// The quick print of the spreadsheet editor marks its options as such.
+function _eoIsQuickPrint(picked) {
+  if (typeof picked.asc_getNativeOptions !== 'function') return false;
+  var nativeOptions = picked.asc_getNativeOptions();
+  return !!nativeOptions && nativeOptions.quickPrint === true;
+}
+
+// A spreadsheet printed without the panel (Ctrl+P, the quick print) prints
+// every visible sheet, each within its print area.
 function _eoWithSheetsOfPrintPanel(args, picked) {
-  if (!picked) return args;
+  if (!picked) return _eoWithAllSheets(args, EO_PRINT_ENTIRE_WORKBOOK, false);
   var ignorePrintArea = typeof picked.asc_getIgnorePrintArea === 'function' && picked.asc_getIgnorePrintArea();
   return _eoWithAllSheets(args, picked.asc_getPrintType(), ignorePrintArea);
 }

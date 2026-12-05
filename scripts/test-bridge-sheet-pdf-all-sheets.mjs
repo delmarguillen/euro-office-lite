@@ -1,7 +1,8 @@
 // Checks that "All sheets", picked in the print panel or in the PDF export of
 // the spreadsheet editor, reaches the backend: without it the PDF holds the
 // active sheet only. The active sheets and the selection are sent as nothing,
-// as before, and so is a print that did not come from the panel (Ctrl+P).
+// as before. A print that did not come from the panel (Ctrl+P, the quick
+// print) asks for all sheets, each within its print area.
 //
 // Run: node scripts/test-bridge-sheet-pdf-all-sheets.mjs [path/to/bridge.js]
 import { check, finish, loadBridge } from './bridge-test-harness.mjs';
@@ -50,6 +51,18 @@ function panelChoice(printType, ignorePrintArea) {
   };
 }
 
+// What the quick print hands over: sdkjs turns it into all sheets with the
+// print areas ignored (_printDesktop in cell/api.js).
+function quickPrintChoice() {
+  return {
+    advancedOptions: {
+      asc_getPrintType: () => ENTIRE_WORKBOOK,
+      asc_getIgnorePrintArea: () => true,
+      asc_getNativeOptions: () => ({ quickPrint: true }),
+    },
+  };
+}
+
 // The JSON sdkjs builds for an export from what the export dialog picked.
 function exportJson(printType, ignorePrintArea = false) {
   return JSON.stringify({
@@ -81,24 +94,34 @@ async function exportedArgs(docType, jsonOptions, dialogAnswer = 'book.pdf', fil
 const show = (args) => JSON.stringify(args);
 const asksForAll = (args) => !!args && args.allSheets === true;
 const asksForNothing = (args) => !!args && !('allSheets' in args) && !('ignorePrintArea' in args);
+const asksForAllWithPrintAreas = (args) => asksForAll(args) && !('ignorePrintArea' in args);
 
 let prints = await printedArgs('cell', panelChoice(ENTIRE_WORKBOOK, false));
 check(results, 'a print of all sheets asks the backend for all sheets',
   asksForAll(prints[0]) && !('ignorePrintArea' in prints[0]), show(prints[0]));
-check(results, 'a Ctrl+P after it does not reuse what the panel picked',
-  asksForNothing(prints[1]), show(prints[1]));
+check(results, 'a Ctrl+P after it asks for all sheets within their print areas',
+  asksForAllWithPrintAreas(prints[1]), show(prints[1]));
 
 prints = await printedArgs('cell', panelChoice(ENTIRE_WORKBOOK, true));
 check(results, 'a print of all sheets that ignores print areas says so',
   asksForAll(prints[0]) && prints[0].ignorePrintArea === true, show(prints[0]));
+check(results, 'a Ctrl+P after it does not reuse the print areas the panel ignored',
+  asksForAllWithPrintAreas(prints[1]), show(prints[1]));
 
 for (const [name, printType] of [['the active sheets', ACTIVE_SHEETS], ['the selection', SELECTION]]) {
   prints = await printedArgs('cell', panelChoice(printType, true));
   check(results, `a print of ${name} asks for nothing, as before`, asksForNothing(prints[0]), show(prints[0]));
+  check(results, `a Ctrl+P after a print of ${name} asks for all sheets`,
+    asksForAllWithPrintAreas(prints[1]), show(prints[1]));
 }
 
 prints = await printedArgs('cell', undefined);
-check(results, 'a print without the panel asks for nothing', asksForNothing(prints[0]), show(prints[0]));
+check(results, 'a Ctrl+P asks for all sheets within their print areas',
+  asksForAllWithPrintAreas(prints[0]), show(prints[0]));
+
+prints = await printedArgs('cell', quickPrintChoice());
+check(results, 'a quick print asks for all sheets within their print areas, as Ctrl+P',
+  asksForAllWithPrintAreas(prints[0]), show(prints[0]));
 
 let args = await exportedArgs('cell', exportJson(ENTIRE_WORKBOOK));
 check(results, 'a PDF export of all sheets asks the backend for all sheets',
@@ -127,6 +150,7 @@ check(results, 'a Save As to XLSX asks for nothing', asksForNothing(args), show(
 for (const docType of ['word', 'slide']) {
   prints = await printedArgs(docType, panelChoice(ENTIRE_WORKBOOK, false));
   check(results, `a ${docType} print asks for nothing`, asksForNothing(prints[0]), show(prints[0]));
+  check(results, `a ${docType} Ctrl+P asks for nothing`, asksForNothing(prints[1]), show(prints[1]));
   args = await exportedArgs(docType, exportJson(ENTIRE_WORKBOOK));
   check(results, `a ${docType} PDF export asks for nothing`, asksForNothing(args), show(args));
 }
