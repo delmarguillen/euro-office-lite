@@ -1,0 +1,17 @@
+# Open a DOCX and ask the page what is behind the editor. With the editor
+# shown, the page background is the plain color: its radial gradients are
+# repainted on every keystroke when WebKitGTK paints without compositing.
+# The start screen keeps them, which docx-refused-start checks. A build
+# without the plain background answers background=gradient.
+description = "DOCX open: with the editor shown, the page background has no gradient"
+generate = "mkdocx.py 1"
+input = "paragraph.docx"
+platforms = "linux"
+action = "open-probe"
+probe = "start-screen.js"
+match_1 = '^start=hidden$'
+match_2 = '^editor=open$'
+match_3 = '^background=plain$'
+expect = "state-as-expected"
+control_expect = "state-mismatch"
+screenshot = "on-failure"
