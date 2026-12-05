@@ -26,6 +26,7 @@ set -euo pipefail
 WORK="$(mkdir -p "$1" && cd "$1" && pwd)"
 PLATFORM="${2:-linux_64}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/lib.sh"
 
 case "$PLATFORM" in
     linux_64 | linux_arm64) HOST="Linux x86_64" ;;
@@ -51,6 +52,8 @@ fi
 
 TAG="v10.0.0.169"
 CORE_COMMIT="76af764fcb777291098c73728044249b6893af6a"
+# The commit of build_tools at TAG; build_x2t.py has it too. Its scripts run in the build.
+BUILD_TOOLS_COMMIT="3d60b4cc5a9c776a35e7c28fb5ddb73b24960725"
 GITHUB_DATA_URL="https://github.com/ONLYOFFICE-data/build_tools_data/raw/refs/heads/master"
 DATA_URL="${X2T_DATA_URL:-$GITHUB_DATA_URL}"
 LFS_URL="${X2T_LFS_URL:-$GITHUB_DATA_URL}"
@@ -100,6 +103,8 @@ if [ ! -d "$WORK/build_tools/.git" ]; then
     log "Cloning build_tools $TAG"
     git clone -q --depth 1 --branch "$TAG" https://github.com/ONLYOFFICE/build_tools.git "$WORK/build_tools"
 fi
+# Also a checkout of an earlier run: a tag can be moved, and a file can have been edited.
+check_checkout "$WORK/build_tools" "$BUILD_TOOLS_COMMIT" build_tools
 log "build_tools: $(git -C "$WORK/build_tools" rev-parse HEAD)"
 
 if [ ! -d "$WORK/core/.git" ]; then

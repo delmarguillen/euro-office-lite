@@ -39,3 +39,20 @@ abs_dir() { # DIR
         (cd "$1" && pwd)
     fi
 }
+
+# Fails unless the git checkout DIR is at COMMIT and its files have no local changes.
+# Files git does not track (downloads, build output) are not looked at.
+check_checkout() { # DIR COMMIT NAME
+    local actual changed
+    actual="$(git -C "$1" rev-parse HEAD)"
+    if [ "$actual" != "$2" ]; then
+        echo "ERROR: $3 is at $actual, expected $2" >&2
+        return 1
+    fi
+    changed="$(git -C "$1" status --porcelain --untracked-files=no)"
+    if [ -n "$changed" ]; then
+        echo "ERROR: $3 has local changes:" >&2
+        echo "$changed" >&2
+        return 1
+    fi
+}
