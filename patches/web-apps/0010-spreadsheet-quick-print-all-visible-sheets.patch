@@ -1,0 +1,132 @@
+Origin: own (quick print warning: all visible sheets of the workbook will be printed, in the interface languages of src/bridge.js)
+
+diff --git a/apps/spreadsheeteditor/main/locale/de.json b/apps/spreadsheeteditor/main/locale/de.json
+index c9a991abad..5f39514dc2 100644
+--- a/apps/spreadsheeteditor/main/locale/de.json
++++ b/apps/spreadsheeteditor/main/locale/de.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "Form",
+   "SSE.Controllers.Main.textStrict": "Formaler Modus",
+   "SSE.Controllers.Main.textText": "Text",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Sie haben Schnelldruck gewählt: Das gesamte Dokument wird auf dem zuletzt gewählten oder dem Standarddrucker gedruckt.<br>Sollen Sie fortfahren?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Alle sichtbaren Arbeitsblätter der Arbeitsmappe werden gedruckt.<br>Sollen Sie fortfahren?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Undo/Redo Optionen sind  für den halbformalen Zusammenbearbeitungsmodus deaktiviert.<br>Klicken Sie auf den Button \"Formaler Modus\", um den formalen Zusammenbearbeitungsmodus zu aktivieren, um die Datei, ohne Störungen anderer Benutzer zu bearbeiten und die Änderungen erst nachdem Sie sie gespeichert haben, zu senden. Sie können zwischen den Zusammenbearbeitungsmodi mit der Hilfe der erweiterten Einstellungen von Editor umschalten.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Die Optionen Rückgängig/Wiederholen sind für den halbformalen Zusammenbearbeitungsmodus deaktiviert.",
+   "SSE.Controllers.Main.textUndo": "Rückgängig machen",
+diff --git a/apps/spreadsheeteditor/main/locale/en.json b/apps/spreadsheeteditor/main/locale/en.json
+index 16e04a045e..3a2c03d0e4 100644
+--- a/apps/spreadsheeteditor/main/locale/en.json
++++ b/apps/spreadsheeteditor/main/locale/en.json
+@@ -1692,7 +1692,7 @@
+   "SSE.Controllers.Main.textShape": "Shape",
+   "SSE.Controllers.Main.textStrict": "Strict mode",
+   "SSE.Controllers.Main.textText": "Text",
+-  "SSE.Controllers.Main.textTryQuickPrint": "You have selected Quick print: the entire document will be printed on the last selected or default printer.<br>Do you want to continue?",
++  "SSE.Controllers.Main.textTryQuickPrint": "All visible sheets of the workbook will be printed.<br>Do you want to continue?",
+   "SSE.Controllers.Main.textTryUndoRedo": "The Undo/Redo functions are disabled for the Fast co-editing mode.<br>Click the 'Strict mode' button to switch to the Strict co-editing mode to edit the file without other users interference and send your changes only after you save them. You can switch between the co-editing modes using the editor Advanced settings.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "The Undo/Redo functions are disabled for the Fast co-editing mode.",
+   "SSE.Controllers.Main.textUndo": "Undo",
+diff --git a/apps/spreadsheeteditor/main/locale/es.json b/apps/spreadsheeteditor/main/locale/es.json
+index b0cb01c660..719ee2208b 100644
+--- a/apps/spreadsheeteditor/main/locale/es.json
++++ b/apps/spreadsheeteditor/main/locale/es.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "Forma",
+   "SSE.Controllers.Main.textStrict": "Modo estricto",
+   "SSE.Controllers.Main.textText": "Texto",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Ha seleccionado «impresión rápida»: todo el documento se imprimirá en la última impresora seleccionada o predeterminada.<br>¿Desea continuar?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Se imprimirán todas las hojas visibles del libro.<br>¿Desea continuar?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Las funciones «Deshacer/Rehacer» se desactivan para el modo «coedición rápido».<br>Haga Clic en el botón \"modo estricto\" para cambiar al modo de «coedición estricta» para editar el archivo sin la interferencia de otros usuarios y enviar sus cambios solo después de guardarlos. Se puede cambiar entre los modos de coedición usando los ajustes avanzados de edición.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Las funciones «Deshacer/Rehacer» se desactivan en el modo «coedición rápido».",
+   "SSE.Controllers.Main.textUndo": "Deshacer",
+diff --git a/apps/spreadsheeteditor/main/locale/fr.json b/apps/spreadsheeteditor/main/locale/fr.json
+index ea96080313..7969c604ba 100644
+--- a/apps/spreadsheeteditor/main/locale/fr.json
++++ b/apps/spreadsheeteditor/main/locale/fr.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "Forme",
+   "SSE.Controllers.Main.textStrict": "Mode strict",
+   "SSE.Controllers.Main.textText": "Texte",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Vous avez sélectionné Impression rapide : l'ensemble du document sera imprimé sur la dernière imprimante sélectionnée ou celle par défaut.<br>Voulez-vous continuer ?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Toutes les feuilles visibles du classeur seront imprimées.<br>Voulez-vous continuer ?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Les fonctions annuler/rétablir sont désactivées pour en mode \"co-édition rapide\".<br>Cliquez sur le bouton \"Mode strict\" pour changer de mode et pouvoir modifier le fichier sans interférence avec d'autres utilisateurs puis envoyer vos modifications seulement après l'enregistrement. Vous pouvez basculer entre les différents modes de \"co-édition\" à l'aide via les paramètres avancés de l'éditeur.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Les fonctions Annuler/Rétablir sont désactivées pour le mode de co-édition rapide.",
+   "SSE.Controllers.Main.textUndo": "Annuler",
+diff --git a/apps/spreadsheeteditor/main/locale/it.json b/apps/spreadsheeteditor/main/locale/it.json
+index 15156dec9d..43e8621d87 100644
+--- a/apps/spreadsheeteditor/main/locale/it.json
++++ b/apps/spreadsheeteditor/main/locale/it.json
+@@ -1302,7 +1302,7 @@
+   "SSE.Controllers.Main.textShape": "Forma",
+   "SSE.Controllers.Main.textStrict": "Modalità Rigorosa",
+   "SSE.Controllers.Main.textText": "Testo",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Hai selezionato Stampa veloce: l'intero documento verrà stampato sull'ultima stampante selezionata o sulla stampante predefinita.<br>Vuoi continuare?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Verranno stampati tutti i fogli di lavoro visibili della cartella di lavoro.<br>Vuoi continuare?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Le funzioni Annulla/Ripeti sono disabilitate per la Modalità di Co-editing Veloce.<br>Clicca il pulsante 'Modalità Rigorosa' per passare alla Modalità di Co-editing Rigorosa per poter modificare il file senza l'interferenza di altri utenti e inviare le modifiche solamente dopo averle salvate. Puoi passare da una modalità all'altra di co-editing utilizzando le Impostazioni avanzate dell'editor.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Le funzioni Annulla/Ripeti sono disattivate nella modalità rapida di co-editing",
+   "SSE.Controllers.Main.textUndo": "Annulla",
+diff --git a/apps/spreadsheeteditor/main/locale/ja.json b/apps/spreadsheeteditor/main/locale/ja.json
+index b26a3da53d..a2c8abf94e 100644
+--- a/apps/spreadsheeteditor/main/locale/ja.json
++++ b/apps/spreadsheeteditor/main/locale/ja.json
+@@ -1307,7 +1307,7 @@
+   "SSE.Controllers.Main.textShape": "図形",
+   "SSE.Controllers.Main.textStrict": "厳密なモード",
+   "SSE.Controllers.Main.textText": "テキスト",
+-  "SSE.Controllers.Main.textTryQuickPrint": "クイックプリントが選択されています。ドキュメント全体が、最後に選択したプリンタまたはデフォルトのプリンタで印刷されます。<br>続行しますか?",
++  "SSE.Controllers.Main.textTryQuickPrint": "ブック内のすべての表示されているワークシートが印刷されます。<br>続行しますか?",
+   "SSE.Controllers.Main.textTryUndoRedo": "即時反映共同編集モードでは元に戻す/やり直しの機能は無効になります。<br>他のユーザーの干渉なし編集するために「厳密モード」をクリックして、厳密な共同編集モードに切り替えてください。保存した後にのみ、変更を送信してください。編集の詳細設定を使用して共同編集モードを切り替えることができます。",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "即時反映の共同編集モードでは、元に戻す/やり直し機能が無効になります。",
+   "SSE.Controllers.Main.textUndo": "元に戻す",
+diff --git a/apps/spreadsheeteditor/main/locale/pt.json b/apps/spreadsheeteditor/main/locale/pt.json
+index 4a42492a14..e69b8a0b98 100644
+--- a/apps/spreadsheeteditor/main/locale/pt.json
++++ b/apps/spreadsheeteditor/main/locale/pt.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "Forma",
+   "SSE.Controllers.Main.textStrict": "Strict mode",
+   "SSE.Controllers.Main.textText": "Тexto",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Você selecionou Impressão rápida: todo o documento será impresso na última impressora selecionada ou padrão.<br>Deseja continuar?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Todas as planilhas visíveis da pasta de trabalho serão impressas.<br>Deseja continuar?",
+   "SSE.Controllers.Main.textTryUndoRedo": "The Undo/Redo functions are disabled for the Fast co-editing mode.<br>Click the 'Strict mode' button to switch to the Strict co-editing mode to edit the file without other users interference and send your changes only after you save them. You can switch between the co-editing modes using the editor Advanced settings.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "As funções Desfazer/Refazer estão desabilitadas para o modo de coedição rápido",
+   "SSE.Controllers.Main.textUndo": "Desfazer",
+diff --git a/apps/spreadsheeteditor/main/locale/ru.json b/apps/spreadsheeteditor/main/locale/ru.json
+index a356d4c2a7..923a830d20 100644
+--- a/apps/spreadsheeteditor/main/locale/ru.json
++++ b/apps/spreadsheeteditor/main/locale/ru.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "Фигура",
+   "SSE.Controllers.Main.textStrict": "Строгий режим",
+   "SSE.Controllers.Main.textText": "Текст",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Вы выбрали быструю печать: весь документ будет напечатан на последнем выбранном принтере или на принтере по умолчанию.<br>Вы хотите продолжить?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Будут напечатаны все видимые рабочие листы рабочей книги.<br>Вы хотите продолжить?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Функции отмены и повтора действий отключены в Быстром режиме совместного редактирования.<br>Нажмите на кнопку 'Строгий режим' для переключения в Строгий режим совместного редактирования, чтобы редактировать файл без вмешательства других пользователей и отправлять изменения только после того, как вы их сохраните. Переключаться между режимами совместного редактирования можно с помощью Дополнительных параметров редактора.",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Функции отмены и повтора действий отключены в Быстром режиме совместного редактирования.",
+   "SSE.Controllers.Main.textUndo": "Отменить",
+diff --git a/apps/spreadsheeteditor/main/locale/uk.json b/apps/spreadsheeteditor/main/locale/uk.json
+index 47a5e8b1aa..eb87ba6e50 100644
+--- a/apps/spreadsheeteditor/main/locale/uk.json
++++ b/apps/spreadsheeteditor/main/locale/uk.json
+@@ -959,7 +959,7 @@
+   "SSE.Controllers.Main.textShape": "Форма",
+   "SSE.Controllers.Main.textStrict": "Суворий режим",
+   "SSE.Controllers.Main.textText": "Текст",
+-  "SSE.Controllers.Main.textTryQuickPrint": "Ви вибрали \"Швидкий друк\": весь документ буде надруковано на востаннє вибраному або типово налаштованому принтері.<br>Продовжити?",
++  "SSE.Controllers.Main.textTryQuickPrint": "Буде надруковано всі видимі аркуші робочої книги.<br>Продовжити?",
+   "SSE.Controllers.Main.textTryUndoRedo": "Функції Скасувати / Повторити відключено у режимі швидкого редагування. <br> Натисніть кнопку \"Суворий режим\", щоби активізувати режиму суворого редагування, це дозволить редагувати файл без втручання інших користувачів та надсилати зміни лише після збереження. Ви можете переключатися між режимами спільного редагування в розділі \"Додаткові параметри\".",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "Функції скасування і повтору дій відключені для режиму швидкого спільного редагування.",
+   "SSE.Controllers.Main.textUndo": "Повернути",
+diff --git a/apps/spreadsheeteditor/main/locale/zh.json b/apps/spreadsheeteditor/main/locale/zh.json
+index 26afb72003..617457bdd7 100644
+--- a/apps/spreadsheeteditor/main/locale/zh.json
++++ b/apps/spreadsheeteditor/main/locale/zh.json
+@@ -1690,7 +1690,7 @@
+   "SSE.Controllers.Main.textShape": "形状",
+   "SSE.Controllers.Main.textStrict": "严格模式",
+   "SSE.Controllers.Main.textText": "文字",
+-  "SSE.Controllers.Main.textTryQuickPrint": "您已选择“快速打印”：整个文档将被打印到最近选择的打印机或者默认打印机。<br>您想要继续吗？",
++  "SSE.Controllers.Main.textTryQuickPrint": "将打印工作簿中所有可见的工作表。<br>您想要继续吗？",
+   "SSE.Controllers.Main.textTryUndoRedo": "“撤消/恢复”功能对于“快速协同编辑”模式是禁用的<br>单击“严格模式”按钮切换到严格协同编辑模式，在不受其他用户干扰的情况下编辑文件，并仅在保存更改后发送更改。您可以使用编辑器的高级设置在协同编辑模式之间切换。",
+   "SSE.Controllers.Main.textTryUndoRedoWarn": "快速共同编辑模式下，撤销/重做功能被禁用。",
+   "SSE.Controllers.Main.textUndo": "撤消",
