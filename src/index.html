@@ -73,6 +73,14 @@
       color: var(--fg);
       font-size: 14px;
     }
+    /* With the editor shown, the radial gradients under it are repainted on
+       every keystroke and scroll step when WebKitGTK paints without
+       compositing. They stay while the start screen or the opening indicator
+       is shown, and while an editor loads behind the start screen:
+       body.editor-behind::before copies this background. */
+    body:not(.editor-behind):has(> #start-screen.hidden):has(iframe[name="frameEditor"]) {
+      background: var(--bg);
+    }
     button, select { font-family: inherit; }
 
     /* margin:auto on the inner block centers it and still scrolls from the top

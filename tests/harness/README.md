@@ -512,6 +512,7 @@ fonts.js U+263A family:X   fonts=44
 word-text.js               pages=3
                            text=1 Preface heading           one line per paragraph; a tab reads " | "
 start-screen.js            start=shown                      or hidden behind an editor
+                           background=gradient              or plain: the page background
                            start.inert=false                true while an open keeps it from clicks
                            opening=idle                     or active
                            editor=none                      or open
@@ -527,7 +528,7 @@ start-screen.js            start=shown                      or hidden behind an 
 | `sheet-cells.js REF...` | for each cell: text, cell style, font, number format, fill, the border of each side with style and colour; for its column: width in px and mm |
 | `fonts.js U+XXXX... family:NAME...` | the font families the editor has, the family it takes for each code point (`none`, `drawn=no`: the picker named no family) and whether each family asked for is listed |
 | `word-text.js` | pages of the document and its text, with the numbers of numbered paragraphs and the results of the fields |
-| `start-screen.js` | whether the start screen is shown and takes clicks, whether something is opening, whether the page holds an editor, and the documents offered for recovery |
+| `start-screen.js` | whether the start screen is shown and takes clicks, whether something is opening, whether the page holds an editor, whether the page background is plain or has its gradients, and the documents offered for recovery |
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
@@ -615,11 +616,12 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
 | `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-plain-background` (Linux) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
 | `docx-recover` | DOCX with two paragraphs | after typing and a kill, the next start gets the document to offer for recovery |
 | `docx-recover-text` (Linux) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
-| `docx-refused-start` (Linux) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown, takes clicks, holds no editor and offers nothing to recover |
+| `docx-refused-start` (Linux) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown with its gradients, takes clicks, holds no editor and offers nothing to recover |
 | `docx-symbols-export-pdf` (Linux) | DOCX in Liberation Sans with U+263A, U+2192, U+2713 and two emoji (`gen/mkdocxsymbols.py`) | the exported PDF embeds Liberation Sans as a subset that maps to Unicode, leaves no font out, has no glyph 0 and has U+263A and U+2192 in its text |
 | `docx-toc-fields` (Linux) | DOCX with a table of contents, two numbered headings in sections numbered in roman and arabic, and a caption `STYLEREF 1 \s`-`SEQ` (`gen/mkdocxtoc.py`) | after the fields are updated the headings are numbered 1 and 2, the second is on page 1 and the caption reads `Figure 2-1`. Today: the contents give the page of the first heading as `2`, not `ii` |
 | `docx-truncated-zip` | the first half of a DOCX: a ZIP without its central directory | refused with the open error dialog, file unchanged |
