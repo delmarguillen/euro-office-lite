@@ -9,8 +9,10 @@ This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own.zip` or
-`x2t-binaries-windows-x64-10.0.0.169-own.zip`, and its `.sha256`. The patches
+by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own2.zip` or
+`x2t-binaries-windows-x64-10.0.0.169-own2.zip`, and its `.sha256`. `-own2` is
+the build with patch 0014; the `-own` zips, with 13 patches, keep their name
+and their sha256. The patches
 touch `OdfFile/` only, which is linked statically into the `x2t` executable, so
 the 17 libraries of the official zip stay as they are.
 
@@ -43,8 +45,9 @@ Follow the steps in order. Nothing here publishes anything.
      or changing a patch: see "Add or change a patch".
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; the
      `PAGE field test: own` and `Header drawing test: own` sections end in
-     `all passed`; the last line is `Round trip: the same as
-     tests/roundtrip/expected.md`.
+     `all passed`; then `Round trip: the same as
+     tests/roundtrip/expected.md` and `Format swap: OK: the swap of two
+     currency formats changes the round trip table`.
    - `compare`: `The ODF round trip gives the same on x64 and arm64`.
 4. **Take the result.** Artifacts `x2t-own-linux-x64` and `x2t-own-linux-arm64`
    hold the zip and its `.sha256`. `sha256sum -c *.sha256` must say `OK`. The
@@ -56,13 +59,16 @@ Follow the steps in order. Nothing here publishes anything.
 |---|---|---|
 | `fetch-sources` fails with `sha256 of … is …, expected …` | ONLYOFFICE changed a file of `ONLYOFFICE-data/build_tools_data` | Stop. Do not change the sha256 in `fetch-sources.sh` without asking: the toolchain is no longer the one of the official build |
 | `fetch-sources` or `official` fails with `could not download` or a curl error | GitHub or the network | Run the failed jobs again |
+| `fetch-sources` or `deps` fails with `ERROR: build_tools is at …, expected …` or `ERROR: ICU is at …` | The tag `v10.0.0.169` of build_tools or `release-74-2` of ICU names another commit now | Stop and report. Do not change `BUILD_TOOLS_COMMIT` (`fetch-sources.sh`, `build_x2t.py`) or `ICU_COMMIT` (`build_x2t.py`) without asking |
+| `… has local changes:` or `… is not the one of ICU …` | A checkout or the ICU headers of an earlier run were edited (on a machine; a runner starts empty) | Remove the folder it names and run again |
 | `deps` fails while cloning boost or ICU | GitHub or the network | Run the failed jobs again |
 | `Fail when a comparison did not match`, identity `failure` | x2t built at the tag is not the official one: the toolchain or the sources changed | Stop and report. Read `identity.log` in the artifact `x2t-logs-build-<arch>`. Do not ship the zip |
 | `Fail when a comparison did not match`, first patches or all patches `failure` | The patched x2t is not the one of `known-results.txt` | If a patch changed, replace its line (see below). If nothing changed, stop and report |
 | `x2t-at-tag`, `x2t-checkpoint` or `x2t-patched` fails | A compile or link error; the end of the log is in the job output | With a new patch: the patch does not compile with GCC 5.4 (C++14). Otherwise stop and report |
 | `apply-patches.sh` fails | A patch does not apply on the ones before it | Fix the patch (see below) |
 | `verify` fails with `ERROR: … fails with our x2t` | A test of a patch fails | Read `report.md` in `x2t-logs-verify-<arch>`. Do not ship the zip |
-| `verify` fails with `ERROR: the round trip is not tests/roundtrip/expected.md` | Our x2t or the official one converts one of the 19 files differently | Read `roundtrip.diff` in `x2t-logs-verify-<arch>`. With a new patch that is expected: see "Add or change a patch". Otherwise stop and report |
+| `verify` fails with `ERROR: the round trip is not tests/roundtrip/expected.md` | Our x2t or the official one converts one of the 23 files differently | Read `roundtrip.diff` in `x2t-logs-verify-<arch>`. With a new patch that is expected: see "Add or change a patch". Otherwise stop and report |
+| `verify` fails with `ERROR: the format swap check fails` | Two cells that swap their currency formats no longer change the round trip table: the comparison of `check_fixes.py` misses a wrong format | Read `format-swap.md` in `x2t-logs-verify-<arch>`. Stop and report |
 | `compare` fails | x64 and arm64 convert differently | Read the diff in the job summary. Do not ship the zip |
 
 A run that failed for the network can be run again as it is. Any other failure
@@ -89,15 +95,21 @@ x2t-build/identity.sh WORK official $PLATFORM   # must end in IDENTICAL
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own.zip
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own2.zip
 
-mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
 x2t-build/verify.sh own official REPORT_DIR     # on a host of the platform
 ```
 
 `verify.sh` runs x2t, so it needs a host of the platform. On x64 an arm64 x2t
 runs with `qemu-user-static`:
 `X2T_EMULATOR="qemu-aarch64-static -L WORK/build_tools/tools/linux/sysroot/ubuntu16-arm64-sysroot"`.
+
+A host that cannot reach `github.com/…/raw` (403) can take the files of
+`build_tools_data` from the other GitHub hosts; the sha256 are checked all the
+same:
+`X2T_DATA_URL=https://raw.githubusercontent.com/ONLYOFFICE-data/build_tools_data/master`
+`X2T_LFS_URL=https://media.githubusercontent.com/media/ONLYOFFICE-data/build_tools_data/master`.
 
 ## Add or change a patch
 
@@ -138,6 +150,7 @@ can be left empty.
 | 0011 | Euro-Office/core#447 `11f9aa177` | ODS → XLSX: red and cyan number format colours |
 | 0012 | own | DOCX → ODT: a field result in the run of the field separator goes inside the field element |
 | 0013 | Euro-Office/core `5932875ce` | DOCX → ODT: a header drawing keeps its anchor when the section starts with a table |
+| 0014 | own | DOCX → ODT: a continuous section keeps the page (0003) only when nothing of the page changes and its first paragraph has no page break before it |
 
 The Euro-Office commits are taken without their tests and build files
 (`OdfFile/Test/`, `CMakeLists.txt`, `REUSE.toml`), which only exist there. Three
@@ -150,10 +163,18 @@ Tests, both `SCRIPT X2T_DIR`, both run by `verify.sh`:
 - `tests/test_header_drawing.py` (patch 0013), with the fixture of the fix:
   1 of 3 checks fails with the official x2t, none with ours.
 
-The round trip, also run by `verify.sh`: the 19 files of `tests/roundtrip/src`
+The round trip, also run by `verify.sh`: the 23 files of `tests/roundtrip/src`
 go through `tools/odf-fidelity/roundtrip.py` with the official x2t and with
 ours, and `check_fixes.py` writes what each kept (`roundtrip.md`). The result
-must be `tests/roundtrip/expected.md` on every platform. The 19 files are kept
+must be `tests/roundtrip/expected.md` on every platform. Four of them are
+the cases of patch 0014 (`continuous-*.docx`, from
+`tools/odf-fidelity/gen_sections.py`): a continuous section with the same page,
+with other paper, with other top and bottom margins, and with a page break
+before its first paragraph. For them `check_fixes.py` also lists where the ODT
+starts a page (`ODT: pages`). Number formats are compared by sheet, cell and
+format, and `tests/test_format_swap.py` checks that: it swaps the formats of
+the euro cell and the dollar cell of our round trip of `numfmt.xlsx` and must
+see the table change. The files are kept
 in the repository so that Linux and macOS convert the same bytes;
 `tests/roundtrip/make-fixtures.sh` wrote them, on Linux, with the generators of
 `tools/odf-fidelity` and LibreOffice.
@@ -163,7 +184,9 @@ in the repository so that Linux and macOS convert the same bytes;
 **The short route** is what the workflow runs. It builds what ends up inside the
 `x2t` executable and nothing else:
 
-- `fetch-sources.sh` gets `core` and `build_tools` at the tag and the toolchain
+- `fetch-sources.sh` gets `core` and `build_tools` at the tag, checks that they
+  are the commits of the tag (`CORE_COMMIT`, `BUILD_TOOLS_COMMIT`; build_tools
+  also in a checkout of an earlier run, and without local changes), and the toolchain
   of the official Linux builds: the Ubuntu 16.04 sysroots (gcc 5.4, glibc 2.23)
   and qmake of Qt 5.9.9, from the packages ONLYOFFICE publishes for
   `build_tools`, pinned by sha256. For arm64 the compiler is the
@@ -176,7 +199,10 @@ in the repository so that Linux and macOS convert the same bytes;
   link sees these copies; the zip keeps the official files. See "Why ICU is
   copied as built".
 - `build_x2t.py WORK deps` builds boost (headers and four static libraries) and
-  copies the ICU headers. That is all the third-party code x2t compiles with.
+  copies the ICU headers of `release-74-2`, checked by commit (`ICU_COMMIT`);
+  headers of an earlier run must be the ones of that checkout. That is all the
+  third-party code x2t compiles with. `build_x2t.py` checks the commit of
+  `build_tools` again before it runs its scripts.
 - `build_x2t.py WORK x2t` runs qmake and make, through `build_tools`, for the
   13 static libraries and x2t.
 
@@ -240,8 +266,8 @@ The same short route, on a Mac of each architecture. What differs from Linux:
      that is not about a version, is new: stop and report.
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; in
      `Libraries loaded at start` the row `own` says `17`, and `none` under
-     `anything else`; both tests end in `all passed`; the last line is
-     `Round trip: the same as tests/roundtrip/expected.md`.
+     `anything else`; both tests end in `all passed`; then `Round trip: the
+     same as tests/roundtrip/expected.md` and `Format swap: OK…`.
    - `compare`: `two runners gave the same zip` for each architecture.
 4. **Take the result.** Artifacts `x2t-own-macos-arm64` and `x2t-own-macos-x64`
    hold the zip and its `.sha256`. `shasum -a 256 -c *.sha256` must say `OK`.
@@ -283,10 +309,10 @@ python3 x2t-build/macos/compare_official.py WORK/core/build/bin/$PLATFORM/x2t of
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own.zip
-x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own2.zip
+x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own2.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 
@@ -350,10 +376,11 @@ official release has no zip for it. What differs from Linux and macOS:
      columns; under `DLLs loaded when x2t.exe runs` the two lines `OK: our
      x2t.exe loads the 22 DLLs of its folder from it, the same as the official
      one, and nothing from outside Windows`; both tests end in `all passed`;
-     the last line is `Round trip: the same as tests/roundtrip/expected.md`.
+     then `Round trip: the same as tests/roundtrip/expected.md` and `Format
+     swap: OK…`.
    - `compare`: `two runners gave the same zip`.
 4. **Take the result.** The artifact `x2t-own-windows-x64` holds
-   `x2t-binaries-windows-x64-10.0.0.169-own.zip` and its `.sha256`.
+   `x2t-binaries-windows-x64-10.0.0.169-own2.zip` and its `.sha256`.
    `sha256sum -c *.sha256` must say `OK`.
 
 ### When a Windows job fails
@@ -397,10 +424,10 @@ python x2t-build/windows/compare_official.py $WORK/core/build/bin/$PLATFORM/x2t.
 x2t-build/apply-patches.sh $WORK
 python x2t-build/build_x2t.py $WORK x2t                   # x2t.exe with the patches
 x2t-build/check-known.sh $WORK $PLATFORM                  # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own.zip
-x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own2.zip
+x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own2.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 
