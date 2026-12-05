@@ -21,13 +21,15 @@ from features import NS, W, features  # noqa: E402
 
 TEXT = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
 STYLE = "urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+FO = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
 OOXML = {"docx": "docx", "odt": "docx", "xlsx": "xlsx", "ods": "xlsx", "pptx": "pptx", "odp": "pptx"}
 ODF = {"docx": "odt", "xlsx": "ods", "pptx": "odp"}
 
 KEY = {
     "docx": ["sections", "landscape sections", "sections in detail", "_header texts", "_footer texts",
-             "PAGE fields in footers", "ODT: master pages with header/footer", "ODT: footer texts, [field]"],
-    "xlsx": ["_number formats", "values as in the OOXML cycle", "ODS: time values"],
+             "PAGE fields in footers", "ODT: master pages with header/footer", "ODT: footer texts, [field]",
+             "sections, type and paper", "ODT: pages"],
+    "xlsx": ["_number formats", "_number formats by cell", "values as in the OOXML cycle", "ODS: time values"],
     "pptx": [],
 }
 
@@ -43,6 +45,85 @@ def docx_sections(path):
         bottom = margin.get(W + "bottom") if margin is not None else "-"
         out.append(f"{orient} top={top} bottom={bottom} headers={len(sect.findall('w:headerReference', NS))} "
                    f"footers={len(sect.findall('w:footerReference', NS))}")
+    return out
+
+
+def has_continuous_break(path):
+    """Whether a source DOCX has a section that starts at a continuous break."""
+    if not path.endswith(".docx"):
+        return False
+    body = etree.fromstring(zipfile.ZipFile(path).read("word/document.xml")).find("w:body", NS)
+    return any(t.get(W + "val") == "continuous" for t in body.iterfind(".//w:sectPr/w:type", NS))
+
+
+def docx_section_types(path):
+    """One entry per section: how it starts and its paper size, in twips."""
+    body = etree.fromstring(zipfile.ZipFile(path).read("word/document.xml")).find("w:body", NS)
+    out = []
+    for sect in body.findall(".//w:sectPr", NS):
+        kind, size = sect.find("w:type", NS), sect.find("w:pgSz", NS)
+        start = kind.get(W + "val") if kind is not None else "nextPage"
+        paper = f"{size.get(W + 'w')}x{size.get(W + 'h')}" if size is not None else "-"
+        out.append(f"{start} {paper}")
+    return out
+
+
+def odt_style_map(*roots):
+    """Paragraph styles by name, from the automatic and the common styles."""
+    found = {}
+    for root in roots:
+        for s in root.iter("{%s}style" % STYLE):
+            if s.get("{%s}family" % STYLE) == "paragraph":
+                found[s.get("{%s}name" % STYLE)] = s
+    return found
+
+
+def page_start(paragraph, paragraph_styles):
+    """(master page it names, whether it has a page break before it), following the parent styles."""
+    name = paragraph.get("{%s}style-name" % TEXT)
+    master, page_break = None, False
+    while name in paragraph_styles:
+        s = paragraph_styles[name]
+        master = master or s.get("{%s}master-page-name" % STYLE) or None
+        props = s.find("{%s}paragraph-properties" % STYLE)
+        page_break = page_break or (props is not None and props.get("{%s}break-before" % FO) == "page")
+        name = s.get("{%s}parent-style-name" % STYLE)
+    return master, page_break
+
+
+def page_layouts(styles):
+    """The page of each master page: paper size, top and bottom margin."""
+    layouts = {}
+    for layout in styles.iter("{%s}page-layout" % STYLE):
+        p = layout.find("{%s}page-layout-properties" % STYLE)
+        layouts[layout.get("{%s}name" % STYLE)] = (
+            f"{p.get('{%s}page-width' % FO)}x{p.get('{%s}page-height' % FO)}, "
+            f"top {p.get('{%s}margin-top' % FO)}, bottom {p.get('{%s}margin-bottom' % FO)}")
+    return {m.get("{%s}name" % STYLE): layouts.get(m.get("{%s}page-layout-name" % STYLE), "-")
+            for m in styles.iter("{%s}master-page" % STYLE)}
+
+
+def odt_pages(path):
+    """Each paragraph that starts a page in the ODT: the first one, one that names a master page and one
+    with a page break before it; with the page it is on."""
+    z = zipfile.ZipFile(path)
+    content = etree.fromstring(z.read("content.xml"))
+    styles = etree.fromstring(z.read("styles.xml"))
+    paragraph_styles = odt_style_map(styles, content)
+    masters = page_layouts(styles)
+    out, current = [], None
+    for p in content.iter("{%s}p" % TEXT, "{%s}h" % TEXT):
+        master, page_break = page_start(p, paragraph_styles)
+        text = "".join(p.itertext()).strip() or "(empty)"
+        if current is None:
+            current = master or "Standard"
+            out.append(f"{text}: first page, {masters.get(current, '-')}")
+        elif master:
+            current = master
+            how = "page break and master page" if page_break else "master page"
+            out.append(f"{text}: {how}, {masters.get(current, '-')}")
+        elif page_break:
+            out.append(f"{text}: page break, {masters.get(current, '-')}")
     return out
 
 
@@ -83,6 +164,10 @@ def collect(rt, name):
         odf["sections in detail"] = docx_sections(os.path.join(base, "odf", "o2", "final.docx"))
         plain["sections in detail"] = docx_sections(os.path.join(base, "ooxml", "o2", "final.docx"))
         odf.update(odt_extra(first_odf))
+        if has_continuous_break(os.path.join(base, name)):
+            odf["sections, type and paper"] = docx_section_types(os.path.join(base, "odf", "o2", "final.docx"))
+            plain["sections, type and paper"] = docx_section_types(os.path.join(base, "ooxml", "o2", "final.docx"))
+            odf["ODT: pages"] = odt_pages(first_odf)
     if ooxml == "xlsx":
         odf["values as in the OOXML cycle"] = "yes" if odf["_values"] == plain["_values"] else "no"
         odf.update(ods_extra(first_odf))
