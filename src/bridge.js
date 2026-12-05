@@ -774,9 +774,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Could not save the file.\n\nIt may be open in another program.',
     saveNoSpaceMsg: 'Could not save the file.\n\nThere is not enough free space on the disk.',
     saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
-    odtWarningTitle: 'Save as ODT?',
-    odtWarningMsg: 'Saving as ODT may lose part of this document\'s page layout: headers and footers of separate sections, the orientation of each section, and page numbers. DOCX keeps them.',
-    odtWarningDocx: 'Save as DOCX', odtWarningAnyway: 'Save as ODT anyway', cancel: 'Cancel',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
@@ -842,9 +839,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'No se pudo guardar el archivo.\n\nNo tiene permiso para escribir en esa ubicación, o el archivo es de solo lectura.',
     saveElsewhereMsg: 'No se pudo guardar el archivo.\n\nEl archivo está abierto en otra ventana. No se ha guardado nada.',
     saveMissingImageMsg: 'No se pudo guardar el archivo.\n\nFalta una imagen del documento en la carpeta temporal de la aplicación. No se ha guardado nada.',
-    odtWarningTitle: '¿Guardar como ODT?',
-    odtWarningMsg: 'Al guardar como ODT se puede perder parte del diseño de página de este documento: los encabezados y pies de las distintas secciones, la orientación de cada sección y los números de página. DOCX los conserva.',
-    odtWarningDocx: 'Guardar como DOCX', odtWarningAnyway: 'Guardar como ODT de todos modos', cancel: 'Cancelar',
+    saveLockedMsg: 'No se pudo guardar el archivo.\n\nPuede que esté abierto en otro programa.',
+    saveNoSpaceMsg: 'No se pudo guardar el archivo.\n\nNo hay espacio libre suficiente en el disco.',
+    saveConverterMsg: 'No se pudo guardar el archivo.\n\nEl conversor se detuvo antes de terminar. Inténtelo de nuevo.',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
@@ -858,6 +855,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Todavía no hay archivos recientes', openFailed: 'No se pudo abrir el archivo',
     openFailedMsg: 'No se pudo abrir el archivo. Puede que se haya movido, renombrado o eliminado.',
     openErrorMsg: 'No se pudo abrir el archivo. No es un documento válido o está dañado.',
+    openEmptyMsg: 'No se pudo abrir el archivo. Está vacío.',
+    openTextMsg: 'No se pudo abrir el archivo. Su texto no se puede leer con seguridad: no es válido en su codificación, o tiene caracteres NUL, como los datos binarios y algunos archivos UTF-16. Si lo guarda como UTF-8 en un editor de texto, se podrá leer.',
+    openTextOutsideBmpMsg: 'No se pudo abrir el archivo. Tiene caracteres, como emojis, que esta versión no puede leer de un archivo de texto en este sistema sin perderlos.',
+    openConverterMsg: 'No se pudo abrir el archivo. El conversor se detuvo antes de terminar. Puede que el archivo esté bien: inténtelo de nuevo.',
+    insertFailedMsg: 'No se pudo comparar ni combinar el archivo con este documento: no se pudo convertir.',
     openingFile: 'Abriendo {name}…', preparingFonts: 'Preparando fuentes…', creatingDocument: 'Creando documento…',
     removeNoteSeparator: 'Líneas de notas',
     noteSeparator: 'Líneas de notas',
@@ -871,13 +873,21 @@ var _UI_STRINGS = {
     noteSeparatorAlreadyPresent: 'Este documento ya tiene sus líneas separadoras de notas.',
     noteSeparatorFailed: 'No se pudieron cambiar las líneas separadoras de notas.',
     addLanguageTitle: 'Añadir idioma',
+    languageAdded: 'Instalado como {lang}. Abra un documento para comprobar su ortografía.',
+    languageAddedRestart: 'Instalado como {lang}. Reinicie Euro-Office Lite para comprobar su ortografía: el corrector cargó sus idiomas al abrirse el primer documento.',
     languageExists: 'Ya hay un diccionario {lang} instalado. ¿Reemplazarlo por los archivos elegidos?',
     languageReplace: 'Reemplazar', languageKeep: 'Cancelar',
     languageBusy: 'Otra ventana de Euro-Office Lite está instalando el diccionario {detail}. Espere a que termine y vuelva a intentarlo.',
+    languageNotAPair: 'Elija dos archivos: uno que termine en .aff y otro que termine en .dic.',
+    languageNamesDiffer: 'Los dos archivos son de idiomas distintos ({detail}). Elija un .aff y un .dic con el mismo nombre, por ejemplo es_ES.aff y es_ES.dic.',
+    languageBadName: 'El nombre de archivo "{detail}" no es un código de idioma. Cambie el nombre de los archivos a un código como fr_FR e inténtelo de nuevo.',
+    languageUnknown: 'El corrector no conoce el código de idioma {detail}. Cambie el nombre de ambos archivos a un código que conozca, como fr_FR, e inténtelo de nuevo.',
+    languageNotADictionary: '{detail} no es un archivo de diccionario de hunspell. Está vacío, es una página web o no es un archivo de texto.',
+    languageFailed: 'No se pudo instalar el diccionario: {detail}',
     locateLinkedFile: 'Localiza el archivo vinculado'
   },
   fr: {
-    document: 'Document', spreadsheet: 'Feuille de calcul', presentation: 'Présentation',
+    document: 'Document', spreadsheet: 'Feuille de calcul', presentation: 'Présentation', markdown: 'Markdown',
     export: 'Exporter',
     openFile: 'Ouvrir un fichier', editPdf: 'Modifier un PDF', newDocument: 'Nouveau document', newSpreadsheet: 'Nouvelle feuille de calcul',
     newPresentation: 'Nouvelle présentation', unsavedChanges: 'Modifications non enregistrées',
@@ -896,6 +906,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Impossible d\'enregistrer le fichier.\n\nVous n\'avez pas l\'autorisation d\'écrire à cet emplacement, ou le fichier est en lecture seule.',
     saveElsewhereMsg: 'Impossible d\'enregistrer le fichier.\n\nLe fichier est ouvert dans une autre fenêtre. Rien n\'a été enregistré.',
     saveMissingImageMsg: 'Impossible d\'enregistrer le fichier.\n\nUne image du document manque dans le dossier temporaire de l\'application. Rien n\'a été enregistré.',
+    saveLockedMsg: 'Impossible d\'enregistrer le fichier.\n\nIl est peut-être ouvert dans un autre programme.',
+    saveNoSpaceMsg: 'Impossible d\'enregistrer le fichier.\n\nIl n\'y a pas assez d\'espace libre sur le disque.',
+    saveConverterMsg: 'Impossible d\'enregistrer le fichier.\n\nLe convertisseur s\'est arrêté avant d\'avoir terminé. Réessayez.',
     pdfFontsErrorMsg: 'Impossible de créer le PDF, car l\'application n\'a pas pu préparer ses polices. Réessayez dans un instant. Si le problème persiste, redémarrez Euro-Office Lite.',
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
     printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
@@ -909,6 +922,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Aucun fichier récent pour le moment', openFailed: 'Impossible d\'ouvrir le fichier',
     openFailedMsg: 'Impossible d\'ouvrir le fichier. Il a peut-être été déplacé, renommé ou supprimé.',
     openErrorMsg: 'Impossible d\'ouvrir le fichier. Ce n\'est pas un document valide ou il est endommagé.',
+    openEmptyMsg: 'Impossible d\'ouvrir le fichier. Il est vide.',
+    openTextMsg: 'Impossible d\'ouvrir le fichier. Son texte ne peut pas être lu en toute sécurité : il n\'est pas valide dans son encodage, ou il contient des caractères NUL, comme les données binaires et certains fichiers UTF-16. L\'enregistrer en UTF-8 dans un éditeur de texte le rend lisible.',
+    openTextOutsideBmpMsg: 'Impossible d\'ouvrir le fichier. Il contient des caractères, comme des émojis, que cette version ne peut pas lire depuis un fichier texte sur ce système sans les perdre.',
+    openConverterMsg: 'Impossible d\'ouvrir le fichier. Le convertisseur s\'est arrêté avant d\'avoir terminé. Le fichier est peut-être intact : réessayez.',
+    insertFailedMsg: 'Impossible de comparer ou de fusionner le fichier avec ce document : il n\'a pas pu être converti.',
     openingFile: 'Ouverture de {name}…', preparingFonts: 'Préparation des polices…', creatingDocument: 'Création du document…',
     removeNoteSeparator: 'Lignes de notes',
     noteSeparator: 'Lignes de notes',
@@ -920,10 +938,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'Le document ne contient pas encore de notes de bas de page ni de notes de fin. Insérez d\'abord une note : jusque-là, le séparateur n\'est pas conservé dans le fichier.',
     noteSeparatorAlready: 'Le séparateur de notes a déjà été supprimé de ce document.',
     noteSeparatorAlreadyPresent: 'Ce document possède déjà ses lignes de séparation des notes.',
-    noteSeparatorFailed: 'Impossible de modifier les lignes de séparation des notes.'
+    noteSeparatorFailed: 'Impossible de modifier les lignes de séparation des notes.',
+    addLanguageTitle: 'Ajouter une langue',
+    languageAdded: 'Installé en tant que {lang}. Ouvrez un document pour vérifier son orthographe.',
+    languageAddedRestart: 'Installé en tant que {lang}. Redémarrez Euro-Office Lite pour vérifier son orthographe : le correcteur orthographique a chargé ses langues à l\'ouverture du premier document.',
+    languageExists: 'Un dictionnaire {lang} est déjà installé. Le remplacer par les fichiers choisis ?',
+    languageReplace: 'Remplacer', languageKeep: 'Annuler',
+    languageBusy: 'Une autre fenêtre d\'Euro-Office Lite est en train d\'installer le dictionnaire {detail}. Attendez qu\'elle ait terminé, puis réessayez.',
+    languageNotAPair: 'Choisissez deux fichiers : un se terminant par .aff et un se terminant par .dic.',
+    languageNamesDiffer: 'Les deux fichiers correspondent à des langues différentes ({detail}). Choisissez un fichier .aff et un fichier .dic portant le même nom, par exemple es_ES.aff et es_ES.dic.',
+    languageBadName: 'Le nom de fichier « {detail} » n\'est pas un code de langue. Renommez les fichiers avec un code tel que fr_FR, puis réessayez.',
+    languageUnknown: 'Le correcteur orthographique ne connaît pas le code de langue {detail}. Renommez les deux fichiers avec un code qu\'il connaît, tel que fr_FR, puis réessayez.',
+    languageNotADictionary: '{detail} n\'est pas un fichier de dictionnaire hunspell. Il est vide, c\'est une page web ou ce n\'est pas un fichier texte.',
+    languageFailed: 'Le dictionnaire n\'a pas pu être installé : {detail}',
+    locateLinkedFile: 'Localiser le fichier lié'
   },
   de: {
-    document: 'Dokument', spreadsheet: 'Tabelle', presentation: 'Präsentation',
+    document: 'Dokument', spreadsheet: 'Tabelle', presentation: 'Präsentation', markdown: 'Markdown',
     export: 'Exportieren',
     openFile: 'Datei öffnen', editPdf: 'PDF bearbeiten', newDocument: 'Neues Dokument', newSpreadsheet: 'Neue Tabelle',
     newPresentation: 'Neue Präsentation', unsavedChanges: 'Ungespeicherte Änderungen',
@@ -942,6 +973,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie haben keine Schreibberechtigung für diesen Ort, oder die Datei ist schreibgeschützt.',
     saveElsewhereMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDie Datei ist in einem anderen Fenster geöffnet. Es wurde nichts gespeichert.',
     saveMissingImageMsg: 'Die Datei konnte nicht gespeichert werden.\n\nEin Bild des Dokuments fehlt im temporären Ordner der Anwendung. Es wurde nichts gespeichert.',
+    saveLockedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie ist möglicherweise in einem anderen Programm geöffnet.',
+    saveNoSpaceMsg: 'Die Datei konnte nicht gespeichert werden.\n\nAuf dem Datenträger ist nicht genügend freier Speicherplatz vorhanden.',
+    saveConverterMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDer Konverter wurde beendet, bevor er fertig war. Versuchen Sie es erneut.',
     pdfFontsErrorMsg: 'Das PDF konnte nicht erstellt werden, weil die App ihre Schriftarten nicht vorbereiten konnte. Versuchen Sie es gleich noch einmal. Wenn der Fehler weiterhin auftritt, starten Sie Euro-Office Lite neu.',
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
     printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
@@ -955,6 +989,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Noch keine zuletzt verwendeten Dateien', openFailed: 'Datei konnte nicht geöffnet werden',
     openFailedMsg: 'Die Datei konnte nicht geöffnet werden. Möglicherweise wurde sie verschoben, umbenannt oder gelöscht.',
     openErrorMsg: 'Die Datei konnte nicht geöffnet werden. Sie ist kein gültiges Dokument oder sie ist beschädigt.',
+    openEmptyMsg: 'Die Datei konnte nicht geöffnet werden. Sie ist leer.',
+    openTextMsg: 'Die Datei konnte nicht geöffnet werden. Ihr Text kann nicht sicher gelesen werden: Er ist in seiner Kodierung nicht gültig oder enthält NUL-Zeichen, wie Binärdaten und manche UTF-16-Dateien. Wenn Sie die Datei in einem Texteditor als UTF-8 speichern, wird sie lesbar.',
+    openTextOutsideBmpMsg: 'Die Datei konnte nicht geöffnet werden. Sie enthält Zeichen, etwa Emojis, die diese Version auf diesem System nicht aus einer Textdatei lesen kann, ohne sie zu verlieren.',
+    openConverterMsg: 'Die Datei konnte nicht geöffnet werden. Der Konverter wurde beendet, bevor er fertig war. Die Datei ist möglicherweise in Ordnung: Versuchen Sie es erneut.',
+    insertFailedMsg: 'Die Datei konnte nicht mit diesem Dokument verglichen oder zusammengeführt werden: Sie konnte nicht konvertiert werden.',
     openingFile: '{name} wird geöffnet…', preparingFonts: 'Schriftarten werden vorbereitet…', creatingDocument: 'Dokument wird erstellt…',
     removeNoteSeparator: 'Trennlinien',
     noteSeparator: 'Trennlinien',
@@ -966,10 +1005,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'Das Dokument enthält noch keine Fuß- oder Endnoten. Fügen Sie zuerst eine Fußnote oder Endnote ein: bis dahin wird die Trennlinie nicht in der Datei gespeichert.',
     noteSeparatorAlready: 'Die Fuß-/Endnotentrennlinie wurde aus diesem Dokument bereits entfernt.',
     noteSeparatorAlreadyPresent: 'Dieses Dokument enthält die Trennlinien der Fuß- und Endnoten bereits.',
-    noteSeparatorFailed: 'Die Trennlinien der Fuß- und Endnoten konnten nicht geändert werden.'
+    noteSeparatorFailed: 'Die Trennlinien der Fuß- und Endnoten konnten nicht geändert werden.',
+    addLanguageTitle: 'Sprache hinzufügen',
+    languageAdded: 'Als {lang} installiert. Öffnen Sie ein Dokument, um die Rechtschreibung zu prüfen.',
+    languageAddedRestart: 'Als {lang} installiert. Starten Sie Euro-Office Lite neu, um die Rechtschreibung zu prüfen: Die Rechtschreibprüfung hat ihre Sprachen beim Öffnen des ersten Dokuments geladen.',
+    languageExists: 'Ein {lang}-Wörterbuch ist bereits installiert. Durch die gewählten Dateien ersetzen?',
+    languageReplace: 'Ersetzen', languageKeep: 'Abbrechen',
+    languageBusy: 'Ein anderes Euro-Office-Lite-Fenster installiert gerade das Wörterbuch {detail}. Warten Sie, bis es fertig ist, und versuchen Sie es erneut.',
+    languageNotAPair: 'Wählen Sie zwei Dateien: eine mit der Endung .aff und eine mit der Endung .dic.',
+    languageNamesDiffer: 'Die beiden Dateien gehören zu verschiedenen Sprachen ({detail}). Wählen Sie eine .aff- und eine .dic-Datei mit demselben Namen, zum Beispiel es_ES.aff und es_ES.dic.',
+    languageBadName: 'Der Dateiname „{detail}“ ist kein Sprachcode. Benennen Sie die Dateien in einen Code wie fr_FR um und versuchen Sie es erneut.',
+    languageUnknown: 'Die Rechtschreibprüfung kennt den Sprachcode {detail} nicht. Benennen Sie beide Dateien in einen ihr bekannten Code um, zum Beispiel fr_FR, und versuchen Sie es erneut.',
+    languageNotADictionary: '{detail} ist keine Hunspell-Wörterbuchdatei. Sie ist leer, eine Webseite oder keine Textdatei.',
+    languageFailed: 'Das Wörterbuch konnte nicht installiert werden: {detail}',
+    locateLinkedFile: 'Verknüpfte Datei suchen'
   },
   it: {
-    document: 'Documento', spreadsheet: 'Foglio di calcolo', presentation: 'Presentazione',
+    document: 'Documento', spreadsheet: 'Foglio di calcolo', presentation: 'Presentazione', markdown: 'Markdown',
     export: 'Esporta',
     openFile: 'Apri file', editPdf: 'Modifica PDF', newDocument: 'Nuovo documento', newSpreadsheet: 'Nuovo foglio di calcolo',
     newPresentation: 'Nuova presentazione', unsavedChanges: 'Modifiche non salvate',
@@ -988,6 +1040,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Impossibile salvare il file.\n\nNon si dispone dell\'autorizzazione a scrivere in questa posizione, oppure il file è di sola lettura.',
     saveElsewhereMsg: 'Impossibile salvare il file.\n\nIl file è aperto in un\'altra finestra. Non è stato salvato nulla.',
     saveMissingImageMsg: 'Impossibile salvare il file.\n\nManca un\'immagine del documento nella cartella temporanea dell\'applicazione. Non è stato salvato nulla.',
+    saveLockedMsg: 'Impossibile salvare il file.\n\nPotrebbe essere aperto in un altro programma.',
+    saveNoSpaceMsg: 'Impossibile salvare il file.\n\nLo spazio libero sul disco non è sufficiente.',
+    saveConverterMsg: 'Impossibile salvare il file.\n\nIl convertitore si è interrotto prima di terminare. Riprova.',
     pdfFontsErrorMsg: 'Impossibile creare il PDF perché l\'app non è riuscita a preparare i suoi caratteri. Riprova tra un momento. Se il problema persiste, riavvia Euro-Office Lite.',
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
     printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
@@ -1001,6 +1056,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Nessun file recente', openFailed: 'Impossibile aprire il file',
     openFailedMsg: 'Impossibile aprire il file. Potrebbe essere stato spostato, rinominato o eliminato.',
     openErrorMsg: 'Impossibile aprire il file. Non è un documento valido oppure è danneggiato.',
+    openEmptyMsg: 'Impossibile aprire il file. È vuoto.',
+    openTextMsg: 'Impossibile aprire il file. Il suo testo non può essere letto in modo sicuro: non è valido nella sua codifica, oppure contiene caratteri NUL, come i dati binari e alcuni file UTF-16. Salvandolo come UTF-8 in un editor di testo diventa leggibile.',
+    openTextOutsideBmpMsg: 'Impossibile aprire il file. Contiene caratteri, come le emoji, che questa versione non può leggere da un file di testo su questo sistema senza perderli.',
+    openConverterMsg: 'Impossibile aprire il file. Il convertitore si è interrotto prima di terminare. Il file potrebbe essere integro: riprova.',
+    insertFailedMsg: 'Impossibile confrontare o unire il file con questo documento: non è stato possibile convertirlo.',
     openingFile: 'Apertura di {name}…', preparingFonts: 'Preparazione dei caratteri…', creatingDocument: 'Creazione del documento…',
     removeNoteSeparator: 'Linee delle note',
     noteSeparator: 'Linee delle note',
@@ -1012,10 +1072,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'Il documento non ha ancora note a piè di pagina né note di chiusura. Inserire prima una nota: fino ad allora il separatore non viene conservato nel file.',
     noteSeparatorAlready: 'Il separatore delle note è già stato rimosso da questo documento.',
     noteSeparatorAlreadyPresent: 'Questo documento ha già le linee di separazione delle note.',
-    noteSeparatorFailed: 'Impossibile modificare le linee di separazione delle note.'
+    noteSeparatorFailed: 'Impossibile modificare le linee di separazione delle note.',
+    addLanguageTitle: 'Aggiungi lingua',
+    languageAdded: 'Installato come {lang}. Apri un documento per controllarne l\'ortografia.',
+    languageAddedRestart: 'Installato come {lang}. Riavvia Euro-Office Lite per controllarne l\'ortografia: il correttore ha caricato le sue lingue all\'apertura del primo documento.',
+    languageExists: 'Un dizionario {lang} è già installato. Sostituirlo con i file scelti?',
+    languageReplace: 'Sostituisci', languageKeep: 'Annulla',
+    languageBusy: 'Un\'altra finestra di Euro-Office Lite sta installando il dizionario {detail}. Attendi che finisca e riprova.',
+    languageNotAPair: 'Scegli due file: uno che termina con .aff e uno che termina con .dic.',
+    languageNamesDiffer: 'I due file sono per lingue diverse ({detail}). Scegli un file .aff e un file .dic con lo stesso nome, per esempio es_ES.aff ed es_ES.dic.',
+    languageBadName: 'Il nome file "{detail}" non è un codice lingua. Rinomina i file con un codice come fr_FR e riprova.',
+    languageUnknown: 'Il correttore ortografico non conosce il codice lingua {detail}. Rinomina entrambi i file con un codice che conosce, come fr_FR, e riprova.',
+    languageNotADictionary: '{detail} non è un file di dizionario hunspell. È vuoto, è una pagina web oppure non è un file di testo.',
+    languageFailed: 'Impossibile installare il dizionario: {detail}',
+    locateLinkedFile: 'Individua il file collegato'
   },
   pt: {
-    document: 'Documento', spreadsheet: 'Planilha', presentation: 'Apresentação',
+    document: 'Documento', spreadsheet: 'Planilha', presentation: 'Apresentação', markdown: 'Markdown',
     export: 'Exportar',
     openFile: 'Abrir arquivo', editPdf: 'Editar PDF', newDocument: 'Novo documento', newSpreadsheet: 'Nova planilha',
     newPresentation: 'Nova apresentação', unsavedChanges: 'Alterações não salvas',
@@ -1034,6 +1107,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Não foi possível salvar o arquivo.\n\nVocê não tem permissão para gravar nesse local, ou o arquivo é somente leitura.',
     saveElsewhereMsg: 'Não foi possível salvar o arquivo.\n\nO arquivo está aberto em outra janela. Nada foi salvo.',
     saveMissingImageMsg: 'Não foi possível salvar o arquivo.\n\nFalta uma imagem do documento na pasta temporária do aplicativo. Nada foi salvo.',
+    saveLockedMsg: 'Não foi possível salvar o arquivo.\n\nEle pode estar aberto em outro programa.',
+    saveNoSpaceMsg: 'Não foi possível salvar o arquivo.\n\nNão há espaço livre suficiente no disco.',
+    saveConverterMsg: 'Não foi possível salvar o arquivo.\n\nO conversor parou antes de terminar. Tente novamente.',
     pdfFontsErrorMsg: 'Não foi possível criar o PDF porque o aplicativo não conseguiu preparar suas fontes. Tente novamente em instantes. Se o problema continuar, reinicie o Euro-Office Lite.',
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
     printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
@@ -1047,6 +1123,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Ainda não há arquivos recentes', openFailed: 'Não foi possível abrir o arquivo',
     openFailedMsg: 'Não foi possível abrir o arquivo. Ele pode ter sido movido, renomeado ou excluído.',
     openErrorMsg: 'Não foi possível abrir o arquivo. Não é um documento válido ou está danificado.',
+    openEmptyMsg: 'Não foi possível abrir o arquivo. Ele está vazio.',
+    openTextMsg: 'Não foi possível abrir o arquivo. Seu texto não pode ser lido com segurança: não é válido na codificação dele ou tem caracteres NUL, como dados binários e alguns arquivos UTF-16. Salvá-lo como UTF-8 em um editor de texto o torna legível.',
+    openTextOutsideBmpMsg: 'Não foi possível abrir o arquivo. Ele tem caracteres, como emojis, que esta versão não consegue ler de um arquivo de texto neste sistema sem perdê-los.',
+    openConverterMsg: 'Não foi possível abrir o arquivo. O conversor parou antes de terminar. O arquivo pode estar bom: tente novamente.',
+    insertFailedMsg: 'Não foi possível comparar ou mesclar o arquivo com este documento: não foi possível convertê-lo.',
     openingFile: 'Abrindo {name}…', preparingFonts: 'Preparando fontes…', creatingDocument: 'Criando documento…',
     removeNoteSeparator: 'Linhas de notas',
     noteSeparator: 'Linhas de notas',
@@ -1058,10 +1139,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'O documento ainda não tem notas de rodapé nem notas de fim. Insira uma nota primeiro: até lá o separador não é mantido no arquivo.',
     noteSeparatorAlready: 'O separador de notas já foi removido deste documento.',
     noteSeparatorAlreadyPresent: 'Este documento já tem as linhas separadoras de notas.',
-    noteSeparatorFailed: 'Não foi possível alterar as linhas separadoras de notas.'
+    noteSeparatorFailed: 'Não foi possível alterar as linhas separadoras de notas.',
+    addLanguageTitle: 'Adicionar idioma',
+    languageAdded: 'Instalado como {lang}. Abra um documento para verificar a ortografia.',
+    languageAddedRestart: 'Instalado como {lang}. Reinicie o Euro-Office Lite para verificar a ortografia: o verificador carregou seus idiomas quando o primeiro documento foi aberto.',
+    languageExists: 'Já há um dicionário {lang} instalado. Substituí-lo pelos arquivos escolhidos?',
+    languageReplace: 'Substituir', languageKeep: 'Cancelar',
+    languageBusy: 'Outra janela do Euro-Office Lite está instalando o dicionário {detail}. Aguarde até que termine e tente novamente.',
+    languageNotAPair: 'Escolha dois arquivos: um terminado em .aff e outro terminado em .dic.',
+    languageNamesDiffer: 'Os dois arquivos são de idiomas diferentes ({detail}). Escolha um .aff e um .dic com o mesmo nome, por exemplo es_ES.aff e es_ES.dic.',
+    languageBadName: 'O nome de arquivo "{detail}" não é um código de idioma. Renomeie os arquivos para um código como fr_FR e tente novamente.',
+    languageUnknown: 'O verificador ortográfico não conhece o código de idioma {detail}. Renomeie os dois arquivos para um código que ele conheça, como fr_FR, e tente novamente.',
+    languageNotADictionary: '{detail} não é um arquivo de dicionário hunspell. Está vazio, é uma página da web ou não é um arquivo de texto.',
+    languageFailed: 'Não foi possível instalar o dicionário: {detail}',
+    locateLinkedFile: 'Localizar o arquivo vinculado'
   },
   ru: {
-    document: 'Документ', spreadsheet: 'Таблица', presentation: 'Презентация',
+    document: 'Документ', spreadsheet: 'Таблица', presentation: 'Презентация', markdown: 'Markdown',
     export: 'Экспорт',
     openFile: 'Открыть файл', editPdf: 'Редактировать PDF', newDocument: 'Новый документ', newSpreadsheet: 'Новая таблица',
     newPresentation: 'Новая презентация', unsavedChanges: 'Несохранённые изменения',
@@ -1080,6 +1174,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Не удалось сохранить файл.\n\nНет прав на запись в это место, или файл доступен только для чтения.',
     saveElsewhereMsg: 'Не удалось сохранить файл.\n\nФайл открыт в другом окне. Ничего не сохранено.',
     saveMissingImageMsg: 'Не удалось сохранить файл.\n\nВо временной папке приложения отсутствует изображение документа. Ничего не сохранено.',
+    saveLockedMsg: 'Не удалось сохранить файл.\n\nВозможно, он открыт в другой программе.',
+    saveNoSpaceMsg: 'Не удалось сохранить файл.\n\nНа диске недостаточно свободного места.',
+    saveConverterMsg: 'Не удалось сохранить файл.\n\nКонвертер остановился, не завершив работу. Повторите попытку.',
     pdfFontsErrorMsg: 'Не удалось создать PDF, так как приложению не удалось подготовить шрифты. Повторите попытку через несколько секунд. Если ошибка повторится, перезапустите Euro-Office Lite.',
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
     printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
@@ -1093,6 +1190,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Недавних файлов пока нет', openFailed: 'Не удалось открыть файл',
     openFailedMsg: 'Не удалось открыть файл. Возможно, он был перемещён, переименован или удалён.',
     openErrorMsg: 'Не удалось открыть файл. Это не действительный документ или он повреждён.',
+    openEmptyMsg: 'Не удалось открыть файл. Он пуст.',
+    openTextMsg: 'Не удалось открыть файл. Его текст невозможно безопасно прочитать: он недопустим в своей кодировке или содержит символы NUL, как двоичные данные и некоторые файлы UTF-16. Если сохранить его в текстовом редакторе в кодировке UTF-8, его можно будет прочитать.',
+    openTextOutsideBmpMsg: 'Не удалось открыть файл. В нём есть символы, например эмодзи, которые эта версия не может прочитать из текстового файла в этой системе без потерь.',
+    openConverterMsg: 'Не удалось открыть файл. Конвертер остановился, не завершив работу. Возможно, с файлом всё в порядке: повторите попытку.',
+    insertFailedMsg: 'Не удалось сравнить файл с этим документом или объединить с ним: его не удалось преобразовать.',
     openingFile: 'Открытие {name}…', preparingFonts: 'Подготовка шрифтов…', creatingDocument: 'Создание документа…',
     removeNoteSeparator: 'Линии сносок',
     noteSeparator: 'Линии сносок',
@@ -1104,10 +1206,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'В документе пока нет ни обычных, ни концевых сносок. Сначала вставьте сноску: до этого разделитель не сохраняется в файле.',
     noteSeparatorAlready: 'Разделитель сносок уже убран из этого документа.',
     noteSeparatorAlreadyPresent: 'В этом документе линии, отделяющие сноски, уже есть.',
-    noteSeparatorFailed: 'Не удалось изменить линии сносок.'
+    noteSeparatorFailed: 'Не удалось изменить линии сносок.',
+    addLanguageTitle: 'Добавить язык',
+    languageAdded: 'Установлено как {lang}. Откройте документ, чтобы проверить его орфографию.',
+    languageAddedRestart: 'Установлено как {lang}. Перезапустите Euro-Office Lite, чтобы проверить орфографию: средство проверки загрузило свои языки при открытии первого документа.',
+    languageExists: 'Словарь {lang} уже установлен. Заменить его выбранными файлами?',
+    languageReplace: 'Заменить', languageKeep: 'Отмена',
+    languageBusy: 'Другое окно Euro-Office Lite устанавливает словарь {detail}. Дождитесь завершения и повторите попытку.',
+    languageNotAPair: 'Выберите два файла: один с расширением .aff и один с расширением .dic.',
+    languageNamesDiffer: 'Эти два файла относятся к разным языкам ({detail}). Выберите файлы .aff и .dic с одинаковым именем, например es_ES.aff и es_ES.dic.',
+    languageBadName: 'Имя файла «{detail}» не является кодом языка. Переименуйте файлы, указав код, например fr_FR, и повторите попытку.',
+    languageUnknown: 'Средство проверки орфографии не знает код языка {detail}. Переименуйте оба файла, указав известный ему код, например fr_FR, и повторите попытку.',
+    languageNotADictionary: '{detail} не является файлом словаря hunspell. Он пуст, это веб-страница или не текстовый файл.',
+    languageFailed: 'Не удалось установить словарь: {detail}',
+    locateLinkedFile: 'Указать связанный файл'
   },
   uk: {
-    document: 'Документ', spreadsheet: 'Таблиця', presentation: 'Презентація',
+    document: 'Документ', spreadsheet: 'Таблиця', presentation: 'Презентація', markdown: 'Markdown',
     export: 'Експорт',
     openFile: 'Відкрити файл', editPdf: 'Редагувати PDF', newDocument: 'Новий документ', newSpreadsheet: 'Нова таблиця',
     newPresentation: 'Нова презентація', unsavedChanges: 'Незбережені зміни',
@@ -1126,6 +1241,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'Не вдалося зберегти файл.\n\nНемає дозволу на запис у це місце, або файл доступний лише для читання.',
     saveElsewhereMsg: 'Не вдалося зберегти файл.\n\nФайл відкрито в іншому вікні. Нічого не збережено.',
     saveMissingImageMsg: 'Не вдалося зберегти файл.\n\nУ тимчасовій папці застосунку бракує зображення документа. Нічого не збережено.',
+    saveLockedMsg: 'Не вдалося зберегти файл.\n\nМожливо, він відкритий в іншій програмі.',
+    saveNoSpaceMsg: 'Не вдалося зберегти файл.\n\nНа диску недостатньо вільного місця.',
+    saveConverterMsg: 'Не вдалося зберегти файл.\n\nКонвертер зупинився, не завершивши роботу. Спробуйте ще раз.',
     pdfFontsErrorMsg: 'Не вдалося створити PDF, оскільки застосунку не вдалося підготувати шрифти. Спробуйте ще раз за мить. Якщо помилка повториться, перезапустіть Euro-Office Lite.',
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
     printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
@@ -1139,6 +1257,11 @@ var _UI_STRINGS = {
     noRecentFiles: 'Нещодавніх файлів поки немає', openFailed: 'Не вдалося відкрити файл',
     openFailedMsg: 'Не вдалося відкрити файл. Можливо, його переміщено, перейменовано або видалено.',
     openErrorMsg: 'Не вдалося відкрити файл. Це не дійсний документ або його пошкоджено.',
+    openEmptyMsg: 'Не вдалося відкрити файл. Він порожній.',
+    openTextMsg: 'Не вдалося відкрити файл. Його текст неможливо безпечно прочитати: він недійсний у своєму кодуванні або містить символи NUL, як двійкові дані та деякі файли UTF-16. Якщо зберегти його в текстовому редакторі в кодуванні UTF-8, його можна буде прочитати.',
+    openTextOutsideBmpMsg: 'Не вдалося відкрити файл. У ньому є символи, наприклад емодзі, які ця версія не може прочитати з текстового файлу в цій системі без втрат.',
+    openConverterMsg: 'Не вдалося відкрити файл. Конвертер зупинився, не завершивши роботу. Можливо, з файлом усе гаразд: спробуйте ще раз.',
+    insertFailedMsg: 'Не вдалося порівняти файл із цим документом або об\'єднати з ним: його не вдалося перетворити.',
     openingFile: 'Відкриття {name}…', preparingFonts: 'Підготовка шрифтів…', creatingDocument: 'Створення документа…',
     removeNoteSeparator: 'Лінії виносок',
     noteSeparator: 'Лінії виносок',
@@ -1150,10 +1273,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'У документі поки немає ні звичайних, ні кінцевих виносок. Спочатку вставте виноску: до цього роздільник не зберігається у файлі.',
     noteSeparatorAlready: 'Роздільник виносок уже прибрано з цього документа.',
     noteSeparatorAlreadyPresent: 'У цьому документі лінії, що відокремлюють виноски, уже є.',
-    noteSeparatorFailed: 'Не вдалося змінити лінії виносок.'
+    noteSeparatorFailed: 'Не вдалося змінити лінії виносок.',
+    addLanguageTitle: 'Додати мову',
+    languageAdded: 'Встановлено як {lang}. Відкрийте документ, щоб перевірити його правопис.',
+    languageAddedRestart: 'Встановлено як {lang}. Перезапустіть Euro-Office Lite, щоб перевірити правопис: засіб перевірки завантажив свої мови під час відкриття першого документа.',
+    languageExists: 'Словник {lang} уже встановлено. Замінити його вибраними файлами?',
+    languageReplace: 'Замінити', languageKeep: 'Скасувати',
+    languageBusy: 'Інше вікно Euro-Office Lite встановлює словник {detail}. Дочекайтеся завершення й спробуйте ще раз.',
+    languageNotAPair: 'Виберіть два файли: один із розширенням .aff і один із розширенням .dic.',
+    languageNamesDiffer: 'Ці два файли стосуються різних мов ({detail}). Виберіть файли .aff і .dic з однаковою назвою, наприклад es_ES.aff і es_ES.dic.',
+    languageBadName: 'Назва файлу «{detail}» не є кодом мови. Перейменуйте файли, указавши код, наприклад fr_FR, і спробуйте ще раз.',
+    languageUnknown: 'Засіб перевірки правопису не знає коду мови {detail}. Перейменуйте обидва файли, указавши відомий йому код, наприклад fr_FR, і спробуйте ще раз.',
+    languageNotADictionary: '{detail} не є файлом словника hunspell. Він порожній, це вебсторінка або не текстовий файл.',
+    languageFailed: 'Не вдалося встановити словник: {detail}',
+    locateLinkedFile: 'Указати пов\'язаний файл'
   },
   zh: {
-    document: '文档', spreadsheet: '电子表格', presentation: '演示文稿',
+    document: '文档', spreadsheet: '电子表格', presentation: '演示文稿', markdown: 'Markdown',
     export: '导出',
     openFile: '打开文件', editPdf: '编辑 PDF', newDocument: '新建文档', newSpreadsheet: '新建电子表格',
     newPresentation: '新建演示文稿', unsavedChanges: '未保存的更改',
@@ -1172,6 +1308,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: '无法保存文件。\n\n您没有写入该位置的权限，或该文件为只读。',
     saveElsewhereMsg: '无法保存文件。\n\n该文件已在另一个窗口中打开。未保存任何内容。',
     saveMissingImageMsg: '无法保存文件。\n\n应用程序的临时文件夹中缺少文档的一张图片。未保存任何内容。',
+    saveLockedMsg: '无法保存文件。\n\n该文件可能已在其他程序中打开。',
+    saveNoSpaceMsg: '无法保存文件。\n\n磁盘可用空间不足。',
+    saveConverterMsg: '无法保存文件。\n\n转换器在完成之前已停止。请重试。',
     pdfFontsErrorMsg: '无法创建 PDF，因为应用无法准备字体。请稍后重试。如果问题仍然存在，请重新启动 Euro-Office Lite。',
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
     printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
@@ -1185,6 +1324,11 @@ var _UI_STRINGS = {
     noRecentFiles: '暂无最近的文件', openFailed: '无法打开文件',
     openFailedMsg: '无法打开文件。它可能已被移动、重命名或删除。',
     openErrorMsg: '无法打开文件。它不是有效的文档，或者已损坏。',
+    openEmptyMsg: '无法打开文件。文件为空。',
+    openTextMsg: '无法打开文件。无法安全读取其文本：其内容在所用编码中无效，或包含 NUL 字符（二进制数据和某些 UTF-16 文件就是如此）。在文本编辑器中将其另存为 UTF-8 即可读取。',
+    openTextOutsideBmpMsg: '无法打开文件。文件包含表情符号等字符，此版本在此系统上无法在不丢失这些字符的情况下从文本文件中读取它们。',
+    openConverterMsg: '无法打开文件。转换器在完成之前已停止。文件可能没有问题：请重试。',
+    insertFailedMsg: '无法将该文件与此文档进行比较或合并：无法转换该文件。',
     openingFile: '正在打开 {name}…', preparingFonts: '正在准备字体…', creatingDocument: '正在创建文档…',
     removeNoteSeparator: '脚注/尾注线',
     noteSeparator: '脚注/尾注线',
@@ -1196,10 +1340,23 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: '该文档尚无脚注或尾注。请先插入一条脚注或尾注：在此之前，分隔线不会保存到文件中。',
     noteSeparatorAlready: '该文档的脚注/尾注分隔线已经移除。',
     noteSeparatorAlreadyPresent: '此文档已有脚注/尾注分隔线。',
-    noteSeparatorFailed: '无法更改脚注/尾注分隔线。'
+    noteSeparatorFailed: '无法更改脚注/尾注分隔线。',
+    addLanguageTitle: '添加语言',
+    languageAdded: '已安装为 {lang}。请打开文档以检查其拼写。',
+    languageAddedRestart: '已安装为 {lang}。请重新启动 Euro-Office Lite 以检查其拼写：拼写检查器在打开第一个文档时已加载其语言。',
+    languageExists: '已安装 {lang} 词典。是否用所选文件替换它？',
+    languageReplace: '替换', languageKeep: '取消',
+    languageBusy: '另一个 Euro-Office Lite 窗口正在安装 {detail} 词典。请等待其完成后重试。',
+    languageNotAPair: '请选择两个文件：一个以 .aff 结尾，一个以 .dic 结尾。',
+    languageNamesDiffer: '这两个文件对应不同的语言（{detail}）。请选择名称相同的 .aff 和 .dic 文件，例如 es_ES.aff 和 es_ES.dic。',
+    languageBadName: '文件名“{detail}”不是语言代码。请将文件重命名为 fr_FR 这样的代码，然后重试。',
+    languageUnknown: '拼写检查器不识别语言代码 {detail}。请将两个文件重命名为它能识别的代码（如 fr_FR），然后重试。',
+    languageNotADictionary: '{detail} 不是 hunspell 词典文件。它为空、是网页或不是文本文件。',
+    languageFailed: '无法安装词典：{detail}',
+    locateLinkedFile: '定位链接的文件'
   },
   ja: {
-    document: 'ドキュメント', spreadsheet: 'スプレッドシート', presentation: 'プレゼンテーション',
+    document: 'ドキュメント', spreadsheet: 'スプレッドシート', presentation: 'プレゼンテーション', markdown: 'Markdown',
     export: 'エクスポート',
     openFile: 'ファイルを開く', editPdf: 'PDF を編集', newDocument: '新規ドキュメント', newSpreadsheet: '新規スプレッドシート',
     newPresentation: '新規プレゼンテーション', unsavedChanges: '未保存の変更',
@@ -1218,6 +1375,9 @@ var _UI_STRINGS = {
     saveDeniedMsg: 'ファイルを保存できませんでした。\n\nその場所への書き込み権限がないか、ファイルが読み取り専用です。',
     saveElsewhereMsg: 'ファイルを保存できませんでした。\n\nこのファイルは別のウィンドウで開かれています。何も保存されていません。',
     saveMissingImageMsg: 'ファイルを保存できませんでした。\n\nアプリの一時フォルダーにドキュメントの画像がありません。何も保存されていません。',
+    saveLockedMsg: 'ファイルを保存できませんでした。\n\n別のプログラムで開かれている可能性があります。',
+    saveNoSpaceMsg: 'ファイルを保存できませんでした。\n\nディスクの空き容量が足りません。',
+    saveConverterMsg: 'ファイルを保存できませんでした。\n\nコンバーターが完了前に停止しました。もう一度お試しください。',
     pdfFontsErrorMsg: 'アプリがフォントを準備できなかったため、PDF を作成できませんでした。しばらくしてからもう一度お試しください。問題が解決しない場合は、Euro-Office Lite を再起動してください。',
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
     printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
@@ -1231,6 +1391,11 @@ var _UI_STRINGS = {
     noRecentFiles: '最近使用したファイルはありません', openFailed: 'ファイルを開けませんでした',
     openFailedMsg: 'ファイルを開けませんでした。移動、名前の変更、または削除された可能性があります。',
     openErrorMsg: 'ファイルを開けませんでした。有効なドキュメントではないか、破損しています。',
+    openEmptyMsg: 'ファイルを開けませんでした。ファイルが空です。',
+    openTextMsg: 'ファイルを開けませんでした。テキストを安全に読み取れません。エンコードとして無効か、バイナリデータや一部の UTF-16 ファイルのように NUL 文字が含まれています。テキストエディターで UTF-8 として保存すると読み取れるようになります。',
+    openTextOutsideBmpMsg: 'ファイルを開けませんでした。絵文字などの文字が含まれており、このバージョンではこのシステム上でテキストファイルから文字を失わずに読み取ることができません。',
+    openConverterMsg: 'ファイルを開けませんでした。コンバーターが完了前に停止しました。ファイルに問題がない可能性があります。もう一度お試しください。',
+    insertFailedMsg: 'ファイルをこのドキュメントと比較または統合できませんでした。変換できませんでした。',
     openingFile: '{name} を開いています…', preparingFonts: 'フォントを準備しています…', creatingDocument: 'ドキュメントを作成しています…',
     removeNoteSeparator: '注の区切り線',
     noteSeparator: '注の区切り線',
@@ -1242,7 +1407,20 @@ var _UI_STRINGS = {
     noteSeparatorNoNotes: 'このドキュメントにはまだ脚注も文末脚注もありません。先に注を挿入してください。それまで区切り線はファイルに保存されません。',
     noteSeparatorAlready: 'このドキュメントの注の区切り線はすでに削除されています。',
     noteSeparatorAlreadyPresent: 'この文書にはすでに注の区切り線があります。',
-    noteSeparatorFailed: '注の区切り線を変更できませんでした。'
+    noteSeparatorFailed: '注の区切り線を変更できませんでした。',
+    addLanguageTitle: '言語を追加',
+    languageAdded: '{lang} としてインストールしました。ドキュメントを開くとスペルをチェックできます。',
+    languageAddedRestart: '{lang} としてインストールしました。スペルをチェックするには Euro-Office Lite を再起動してください。スペルチェックは最初のドキュメントを開いたときに言語を読み込みました。',
+    languageExists: '{lang} の辞書はすでにインストールされています。選択したファイルで置き換えますか？',
+    languageReplace: '置き換える', languageKeep: 'キャンセル',
+    languageBusy: '別の Euro-Office Lite のウィンドウが {detail} の辞書をインストールしています。完了するまで待ってから、もう一度お試しください。',
+    languageNotAPair: '2 つのファイルを選択してください。拡張子が .aff のものと .dic のものを 1 つずつ選びます。',
+    languageNamesDiffer: '2 つのファイルの言語が異なります（{detail}）。同じ名前の .aff と .dic を選択してください。例: es_ES.aff と es_ES.dic。',
+    languageBadName: 'ファイル名「{detail}」は言語コードではありません。fr_FR のようなコードにファイル名を変更して、もう一度お試しください。',
+    languageUnknown: 'スペルチェックは言語コード {detail} を認識できません。両方のファイル名を fr_FR など認識できるコードに変更して、もう一度お試しください。',
+    languageNotADictionary: '{detail} は hunspell の辞書ファイルではありません。空であるか、Web ページであるか、テキストファイルではありません。',
+    languageFailed: '辞書をインストールできませんでした：{detail}',
+    locateLinkedFile: 'リンクされたファイルを探す'
   }
 };
 
@@ -1335,18 +1513,29 @@ function _eoWithAllSheets(args, printType, ignorePrintArea) {
 // What the print panel picked. sdkjs leaves it in the editor window for the
 // native print of the desktop app to read (_printDesktop in cell/api.js). It
 // is taken out as it is read: Ctrl+P prints without the panel and must not
-// print what an earlier panel picked.
+// print what an earlier panel picked. The quick print leaves a choice there
+// too, but nobody picked it: it counts as no choice.
 function _eoTakePrintPanelChoice(ref) {
   if (!ref.ew) return null;
   var options = ref.ew.AscDesktopEditor_PrintOptions;
   ref.ew.AscDesktopEditor_PrintOptions = undefined;
   var picked = options && options.advancedOptions;
   if (!picked || typeof picked.asc_getPrintType !== 'function') return null;
+  if (_eoIsQuickPrint(picked)) return null;
   return picked;
 }
 
+// The quick print of the spreadsheet editor marks its options as such.
+function _eoIsQuickPrint(picked) {
+  if (typeof picked.asc_getNativeOptions !== 'function') return false;
+  var nativeOptions = picked.asc_getNativeOptions();
+  return !!nativeOptions && nativeOptions.quickPrint === true;
+}
+
+// A spreadsheet printed without the panel (Ctrl+P, the quick print) prints
+// every visible sheet, each within its print area.
 function _eoWithSheetsOfPrintPanel(args, picked) {
-  if (!picked) return args;
+  if (!picked) return _eoWithAllSheets(args, EO_PRINT_ENTIRE_WORKBOOK, false);
   var ignorePrintArea = typeof picked.asc_getIgnorePrintArea === 'function' && picked.asc_getIgnorePrintArea();
   return _eoWithAllSheets(args, picked.asc_getPrintType(), ignorePrintArea);
 }
@@ -1718,91 +1907,6 @@ function _eoProposedFormat(docType, name) {
   var ext = String(name || '').split('.').pop().toLowerCase();
   if (_EO_TEMPLATES.indexOf(ext) !== -1) return ext;
   return _eoFamilyFormat(docType);
-}
-
-// The formats x2t 10.0.0.169 writes without each section's page setup: a
-// document with several sections is written as one, in the orientation of the
-// last, and can lose its headers and footers; a page number field of a footer
-// is written with its last value as text in front of it. Writing one asks
-// first and offers DOCX, which keeps them.
-var ODF_FORMATS_THAT_LOSE_LAYOUT = ['odt'];
-
-function _eoLosesLayout(name) {
-  var ext = String(name || '').split('.').pop().toLowerCase();
-  return ODF_FORMATS_THAT_LOSE_LAYOUT.indexOf(ext) !== -1;
-}
-
-// The answers of the warning.
-var _EO_LAYOUT_DOCX = 'docx';
-var _EO_LAYOUT_KEEP = 'keep';
-var _EO_LAYOUT_CANCEL = 'cancel';
-
-// The open document whose Ctrl+S the user already let write in its own format,
-// by the address of its images: a later Ctrl+S of it does not ask again.
-var _eoLayoutLossAccepted = null;
-// One warning at a time: a save asked for while it is open saves nothing.
-var _eoLayoutWarningOpen = false;
-
-function _eoLayoutLossAcceptedFor(ref) {
-  if (!_eoLayoutLossAccepted) return false;
-  return _eoLayoutLossAccepted.document === _eoOpenDocumentUrl(ref);
-}
-
-function _eoAcceptLayoutLoss(ref) {
-  _eoLayoutLossAccepted = { document: _eoOpenDocumentUrl(ref) };
-}
-
-// The dialog answers with the label of the button pressed. Anything else (the
-// window closed, Esc, the plain "Cancel" Windows answers for those) cancels.
-function _eoLayoutAnswer(label) {
-  if (label === _t('odtWarningDocx')) return _EO_LAYOUT_DOCX;
-  if (label === _t('odtWarningAnyway')) return _EO_LAYOUT_KEEP;
-  return _EO_LAYOUT_CANCEL;
-}
-
-// DOCX, the choice that loses nothing, is the first button and the one Return
-// presses.
-async function _eoAskLayoutLoss() {
-  if (_eoLayoutWarningOpen) return _EO_LAYOUT_CANCEL;
-  _eoLayoutWarningOpen = true;
-  try {
-    var label = await window.__TAURI__.dialog.message(_t('odtWarningMsg'), {
-      title: _t('odtWarningTitle'),
-      kind: 'warning',
-      buttons: { yes: _t('odtWarningDocx'), no: _t('odtWarningAnyway'), cancel: _t('cancel') }
-    });
-    return _eoLayoutAnswer(label);
-  } catch(e) {
-    window._eoLog('[SAVE] layout warning failed: ' + e);
-    return _EO_LAYOUT_CANCEL;
-  } finally {
-    _eoLayoutWarningOpen = false;
-  }
-}
-
-// The same Save As again with DOCX asked for, starting on the file just chosen.
-function _eoPickDocxInstead(target, docType) {
-  return invoke('pick_save_target', {
-    filters: _eoSaveAsFilters(docType, 'docx', null, _isLinux),
-    requestedExt: 'docx',
-    startToken: target.token
-  });
-}
-
-// The file a Save As writes once the warning is answered: the one chosen, one
-// chosen again after DOCX, or null for none. An .odt chosen again after DOCX
-// is a new choice the user has not agreed to yet, so it asks again.
-async function _eoTargetAfterLayoutWarning(ref, target, docType) {
-  while (target && _eoLosesLayout(target.name)) {
-    var answer = await _eoAskLayoutLoss();
-    if (answer === _EO_LAYOUT_KEEP) {
-      _eoAcceptLayoutLoss(ref);
-      return target;
-    }
-    if (answer !== _EO_LAYOUT_DOCX) return null;
-    target = await _eoPickDocxInstead(target, docType);
-  }
-  return target;
 }
 
 // Files reach the backend only as the tokens it handed out (path_grants.rs).
@@ -4128,20 +4232,6 @@ window.AscDesktopEditor = {
         isSaveAs = true;
         proposedExt = _eoProposedFormat(docType, currentName);
       }
-      // Ctrl+S of a format that loses layout asks once per document. DOCX
-      // turns it into a Save As, which asks again if an .odt is chosen there.
-      if (!isSaveAs && _eoLosesLayout(currentName) && !_eoLayoutLossAcceptedFor(ref)) {
-        var layoutAnswer = await _eoAskLayoutLoss();
-        if (layoutAnswer === _EO_LAYOUT_CANCEL) {
-          _eoEndSaveKeepingModified(ref, wasModified);
-          return;
-        }
-        if (layoutAnswer === _EO_LAYOUT_KEEP) _eoAcceptLayoutLoss(ref);
-        if (layoutAnswer === _EO_LAYOUT_DOCX) {
-          isSaveAs = true;
-          proposedExt = 'docx';
-        }
-      }
       // A cancelled Save As or a PDF export leaves the open document where it
       // was, so it must not end as a save.
       var keepsDocument = false;
@@ -4164,7 +4254,6 @@ window.AscDesktopEditor = {
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
-        target = await _eoTargetAfterLayoutWarning(ref, target, docType);
         keepsDocument = !target;
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();
