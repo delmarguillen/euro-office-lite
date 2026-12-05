@@ -161,6 +161,7 @@ def xlsx(path):
     f["_sheets"] = wb.sheetnames
     f["sheets"] = len(wb.sheetnames)
     values, formulas, formats, bold, fills, borders, aligned, wrapped = [], [], Counter(), 0, 0, 0, 0, 0
+    cell_formats = []
     for ws in wb.worksheets:
         for row in ws.iter_rows():
             for c in row:
@@ -173,6 +174,7 @@ def xlsx(path):
                     values.append(f"{ws.title}!{c.coordinate} {v!r}")
                 if c.number_format != "General":
                     formats[c.number_format] += 1
+                    cell_formats.append(f"{ws.title}!{c.coordinate} {c.number_format}")
                 bold += bool(c.font and c.font.b)
                 fills += bool(c.fill and c.fill.fill_type == "solid")
                 borders += bool(c.border and c.border.top and c.border.top.style)
@@ -183,6 +185,8 @@ def xlsx(path):
     f["formulas"] = len(formulas)
     f["_formulas"] = formulas
     f["_number formats"] = sorted(f"{k}×{v}" for k, v in formats.items())
+    # Sheet, cell and format together: two cells that swap their formats leave the counts above the same.
+    f["_number formats by cell"] = sorted(cell_formats)
     f["cells with a number format"] = sum(formats.values())
     f["bold cells"] = bold
     f["filled cells"] = fills

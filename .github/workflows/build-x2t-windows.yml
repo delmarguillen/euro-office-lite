@@ -353,7 +353,7 @@ jobs:
         run: |
           touch "$LOGS/monitor.csv.stop"
           x2t-build/ci/summary.sh "Job verify, ${{ matrix.image }}" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          for name in report.md roundtrip.md roundtrip.diff check_fixes.log dumpbin-own.txt dependents-official.txt dependents-own.txt; do
+          for name in report.md roundtrip.md roundtrip.diff format-swap.md check_fixes.log dumpbin-own.txt dependents-official.txt dependents-own.txt; do
             [ ! -f "$WORK/verify/$name" ] || cp "$WORK/verify/$name" "$LOGS/$name"
           done
           cp "$WORK"/verify/loaded-*.txt "$WORK"/verify/loaded-*.log "$WORK"/verify/roundtrip-*.log "$LOGS/" 2> /dev/null || true
