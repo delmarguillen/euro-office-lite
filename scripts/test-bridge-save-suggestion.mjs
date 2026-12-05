@@ -23,9 +23,7 @@ async function saveAs({ current, fileType, answer }) {
       set_window_title: () => null,
     },
   });
-  // Writing an .odt asks first: these checks answer "Save as ODT anyway".
-  const keepOdt = bridge.run("_t('odtWarningAnyway')");
-  bridge.sandbox.__TAURI__.dialog = { message: () => Promise.resolve(keepOdt) };
+  bridge.sandbox.__TAURI__.dialog = { message: () => Promise.resolve() };
   bridge.sandbox.AscDesktopEditor._editorWindow = {
     Asc: { editor: { asc_nativeGetFile: () => 'bin' } },
     DesktopOfflineAppDocumentEndSave: () => {},

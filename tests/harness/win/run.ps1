@@ -213,11 +213,6 @@ function New-Run([string]$name) {
         Source = ''
         Doc = ''
         ShaBefore = ''
-        # The file the save of the case writes, and its sha256 before the save.
-        Saved = ''
-        SavedShaBefore = ''
-        # The Save As dialog the case typed a name in, told apart from the warning after it.
-        SaveAsDialog = [IntPtr]::Zero
         ProcessId = 0
         # The second app of an open-twice case, while it runs.
         SecondProcessId = 0
@@ -398,83 +393,10 @@ function Get-NewSaveLines([string]$path, [int]$count) {
 }
 
 function Test-SaveWritten($run) {
-    if ((Get-Sha256 $run.Saved) -ne $run.SavedShaBefore) { return $true }
+    if ((Get-Sha256 $run.Doc) -ne $run.ShaBefore) { return $true }
     if (@(Get-NewSaveLines $run.Log $run.LogLinesBefore).Count -gt 0) { return $true }
     Answer-SaveDialogs $run
     return $false
-}
-
-# The file the save of the case writes: the name typed in Save As (save_as),
-# the file a save answered with DOCX writes (saved_file), both next to the
-# document, or the document itself.
-function Get-SavedTarget($run) {
-    $name = Get-CaseValue $run.Case 'save_as'
-    if (-not $name) { $name = Get-CaseValue $run.Case 'saved_file' }
-    if (-not $name) { return $run.Doc }
-    return (Join-Path (Split-Path -Parent $run.Doc) $name)
-}
-
-# The ids rfd gives the buttons of the warning the app shows before it writes
-# an ODT: Save as DOCX and Save as ODT anyway.
-$WarningButtonIds = @{ docx = 1004; anyway = 1008 }
-
-# The dialogs of the app other than the Save As the case typed a name in,
-# which may still be closing when the warning opens.
-function Get-WarningDialogs($run) {
-    return @(Get-Dialogs $run.ProcessId | Where-Object { $_.Handle -ne $run.SaveAsDialog })
-}
-
-# The app asks before it writes an ODT. save_answer is the button the case
-# presses: anyway, or docx, whose Save As then gets Return from
-# Answer-SaveDialogs and saves under the name it offers. Without the warning
-# (a build that does not ask) the save goes on, with a note.
-function Answer-SaveWarning($run) {
-    $answer = Get-CaseValue $run.Case 'save_answer'
-    if (-not $answer) { return }
-    $shown = Wait-Until 20 { @(Get-WarningDialogs $run).Count -gt 0 }
-    if (-not $shown) {
-        Add-Note $run ('no warning to answer ' + $answer)
-        return
-    }
-    $warning = @(Get-WarningDialogs $run)[0]
-    Add-Note $run ("warning: '" + $warning.Title + "'")
-    Click-TaskDialogButton $warning.Handle $WarningButtonIds[$answer]
-    # Answer-SaveDialogs presses Return on any dialog: not on this one.
-    [void](Wait-Until 10 { @(Get-Dialogs $run.ProcessId | Where-Object { $_.Handle -eq $warning.Handle }).Count -eq 0 })
-}
-
-# Ctrl+Shift+S opens the native Save As dialog, and the path is typed there.
-# Returns '' or the outcome of a case whose dialog did not open.
-function Open-SaveAs($run, [string]$path, [string]$noDialog) {
-    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
-    Send-Keys 'ctrl+shift+s'
-    $dialogShown = Wait-Until 20 { Test-Dialog $run.ProcessId }
-    if (-not $dialogShown) { return $noDialog }
-    $dialog = @(Get-Dialogs $run.ProcessId)[0]
-    $run.SaveAsDialog = $dialog.Handle
-    Add-Note $run ("dialog: '" + $dialog.Title + "'")
-    if (-not (Set-Foreground $dialog.Handle)) { return 'not-in-foreground' }
-    Start-Sleep -Seconds 1
-    # The dialog offers the name of the document, selected or not: replace it.
-    Send-Keys 'ctrl+a'
-    Send-Text $path
-    Send-Keys 'Return'
-    return ''
-}
-
-# Ctrl+S, or Save As to the target when the case names one, then the answer
-# of the case to the warning before an ODT is written. Returns '' or the
-# outcome of a case that could not start its save.
-function Start-Save($run) {
-    if (Get-CaseValue $run.Case 'save_as') {
-        $opened = Open-SaveAs $run $run.Saved 'save-as-no-dialog'
-        if ($opened) { return $opened }
-    } else {
-        if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
-        Send-Keys 'ctrl+s'
-    }
-    Answer-SaveWarning $run
-    return ''
 }
 
 # Let the writer finish: the hash must hold for two seconds.
@@ -486,16 +408,13 @@ function Wait-StableFile([string]$path) {
     }
 }
 
-# Ctrl+S or Save As, then waits for the file the case judges (Get-SavedTarget)
-# to change or for a logged Markdown save. Returns saved, save-as-no-dialog,
-# save-not-written, save-failed, saved-unchanged, not-in-foreground, or
-# original-changed when a save to another file also wrote over the document.
+# Ctrl+S, then waits for the file to change or for a logged Markdown save.
+# Returns saved, save-not-written, save-failed, saved-unchanged or
+# not-in-foreground.
 function Save-Document($options, $run) {
-    $run.Saved = Get-SavedTarget $run
-    $run.SavedShaBefore = Get-Sha256 $run.Saved
+    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
     $run.LogLinesBefore = Get-LogLineCount $run.Log
-    $started = Start-Save $run
-    if ($started) { return $started }
+    Send-Keys 'ctrl+s'
     $written = Wait-Until $options.SaveWait { Test-SaveWritten $run }
     if (-not $written) { return 'save-not-written' }
     $logged = @(Get-NewSaveLines $run.Log $run.LogLinesBefore)
@@ -504,14 +423,12 @@ function Save-Document($options, $run) {
         Add-Note $run ('log: ' + $failed[0])
         return 'save-failed'
     }
-    if ((Get-Sha256 $run.Saved) -eq $run.SavedShaBefore) {
+    if ((Get-Sha256 $run.Doc) -eq $run.ShaBefore) {
         Add-Note $run ('log: ' + $logged[0])
         return 'saved-unchanged'
     }
-    Wait-StableFile $run.Saved
-    if ($run.Saved -eq $run.Doc) { return 'saved' }
-    if ((Get-Sha256 $run.Doc) -eq $run.ShaBefore) { return 'saved' }
-    return 'original-changed'
+    Wait-StableFile $run.Doc
+    return 'saved'
 }
 
 # Bytes of a text file that are not its BOM, line breaks or NUL.
@@ -549,10 +466,10 @@ function Get-FirstDifference([string]$saved, [string]$expected) {
 }
 
 function Check-SameText($run) {
-    Add-Note $run ('saved {0} bytes, original {1} bytes' -f (Get-FileLength $run.Saved), (Get-FileLength $run.Source))
-    if (Test-SameBytes $run.Saved $run.Source) {
+    Add-Note $run ('saved {0} bytes, original {1} bytes' -f (Get-FileLength $run.Doc), (Get-FileLength $run.Source))
+    if (Test-SameBytes $run.Doc $run.Source) {
         $run.Observed = 'opens-whole'
-    } elseif ((Get-TextPayloadCount $run.Saved) -eq 0) {
+    } elseif ((Get-TextPayloadCount $run.Doc) -eq 0) {
         $run.Observed = 'opens-empty'
     } else {
         $run.Observed = 'saved-changed'
@@ -561,13 +478,13 @@ function Check-SameText($run) {
 
 function Check-ExpectedBytes($run) {
     $expected = Get-ExpectedFile $run.Source
-    Add-Note $run ('saved {0} bytes, expected {1} bytes' -f (Get-FileLength $run.Saved), (Get-FileLength $expected))
-    if (Test-SameBytes $run.Saved $expected) {
+    Add-Note $run ('saved {0} bytes, expected {1} bytes' -f (Get-FileLength $run.Doc), (Get-FileLength $expected))
+    if (Test-SameBytes $run.Doc $expected) {
         $run.Observed = 'saved-as-expected'
         return
     }
     $run.Observed = 'saved-changed'
-    Add-Note $run ('first difference: ' + (Get-FirstDifference $run.Saved $expected))
+    Add-Note $run ('first difference: ' + (Get-FirstDifference $run.Doc $expected))
 }
 
 # The case patterns are POSIX extended regexes, for grep -E. Their bracket
@@ -625,7 +542,7 @@ function Check-ZipMatch($run) {
     $missing = @()
     foreach ($match in (Get-CaseMatches $run.Case)) {
         $part, $pattern = $match -split ' ', 2
-        if (Test-ZipPartMatch $run.Saved $part $pattern) { continue }
+        if (Test-ZipPartMatch $run.Doc $part $pattern) { continue }
         $missing += ($part + ': ' + $pattern)
     }
     if ($missing.Count -eq 0) {
@@ -661,8 +578,18 @@ function Test-ExportEnded($run, [string]$pdf) {
 # of a case whose PDF was not written.
 function Save-AsPdf($run, [string]$pdf) {
     if (Test-Path -LiteralPath $pdf) { Remove-Item -LiteralPath $pdf -Force }
-    $opened = Open-SaveAs $run $pdf 'export-no-dialog'
-    if ($opened) { return $opened }
+    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    Send-Keys 'ctrl+shift+s'
+    $dialogShown = Wait-Until 20 { Test-Dialog $run.ProcessId }
+    if (-not $dialogShown) { return 'export-no-dialog' }
+    $dialog = @(Get-Dialogs $run.ProcessId)[0]
+    Add-Note $run ("dialog: '" + $dialog.Title + "'")
+    if (-not (Set-Foreground $dialog.Handle)) { return 'not-in-foreground' }
+    Start-Sleep -Seconds 1
+    # The dialog offers the name of the document, selected or not: replace it.
+    Send-Keys 'ctrl+a'
+    Send-Text $pdf
+    Send-Keys 'Return'
     [void](Wait-Until $ExportWaitSeconds { Test-ExportEnded $run $pdf })
     if (-not (Test-HasContent $pdf)) {
         Add-Note $run ('log: ' + (Get-LogLine $run.Log 'SaveAs failed'))
