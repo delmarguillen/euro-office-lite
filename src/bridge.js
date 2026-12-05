@@ -774,9 +774,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Could not save the file.\n\nIt may be open in another program.',
     saveNoSpaceMsg: 'Could not save the file.\n\nThere is not enough free space on the disk.',
     saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
-    odtWarningTitle: 'Save as ODT?',
-    odtWarningMsg: 'Saving as ODT may lose part of this document\'s page layout: headers and footers of separate sections, the orientation of each section, and page numbers. DOCX keeps them.',
-    odtWarningDocx: 'Save as DOCX', odtWarningAnyway: 'Save as ODT anyway', cancel: 'Cancel',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
@@ -845,9 +842,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'No se pudo guardar el archivo.\n\nPuede que esté abierto en otro programa.',
     saveNoSpaceMsg: 'No se pudo guardar el archivo.\n\nNo hay espacio libre suficiente en el disco.',
     saveConverterMsg: 'No se pudo guardar el archivo.\n\nEl conversor se detuvo antes de terminar. Inténtelo de nuevo.',
-    odtWarningTitle: '¿Guardar como ODT?',
-    odtWarningMsg: 'Al guardar como ODT se puede perder parte del diseño de página de este documento: los encabezados y pies de las distintas secciones, la orientación de cada sección y los números de página. DOCX los conserva.',
-    odtWarningDocx: 'Guardar como DOCX', odtWarningAnyway: 'Guardar como ODT de todos modos', cancel: 'Cancelar',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
@@ -915,9 +909,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Impossible d\'enregistrer le fichier.\n\nIl est peut-être ouvert dans un autre programme.',
     saveNoSpaceMsg: 'Impossible d\'enregistrer le fichier.\n\nIl n\'y a pas assez d\'espace libre sur le disque.',
     saveConverterMsg: 'Impossible d\'enregistrer le fichier.\n\nLe convertisseur s\'est arrêté avant d\'avoir terminé. Réessayez.',
-    odtWarningTitle: 'Enregistrer au format ODT ?',
-    odtWarningMsg: 'L\'enregistrement au format ODT peut faire perdre une partie de la mise en page de ce document : les en-têtes et pieds de page des sections distinctes, l\'orientation de chaque section et les numéros de page. Le format DOCX les conserve.',
-    odtWarningDocx: 'Enregistrer en DOCX', odtWarningAnyway: 'Enregistrer quand même en ODT', cancel: 'Annuler',
     pdfFontsErrorMsg: 'Impossible de créer le PDF, car l\'application n\'a pas pu préparer ses polices. Réessayez dans un instant. Si le problème persiste, redémarrez Euro-Office Lite.',
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
     printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
@@ -985,9 +976,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie ist möglicherweise in einem anderen Programm geöffnet.',
     saveNoSpaceMsg: 'Die Datei konnte nicht gespeichert werden.\n\nAuf dem Datenträger ist nicht genügend freier Speicherplatz vorhanden.',
     saveConverterMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDer Konverter wurde beendet, bevor er fertig war. Versuchen Sie es erneut.',
-    odtWarningTitle: 'Als ODT speichern?',
-    odtWarningMsg: 'Beim Speichern als ODT kann ein Teil des Seitenlayouts dieses Dokuments verloren gehen: Kopf- und Fußzeilen getrennter Abschnitte, die Ausrichtung der einzelnen Abschnitte und die Seitenzahlen. DOCX behält sie bei.',
-    odtWarningDocx: 'Als DOCX speichern', odtWarningAnyway: 'Trotzdem als ODT speichern', cancel: 'Abbrechen',
     pdfFontsErrorMsg: 'Das PDF konnte nicht erstellt werden, weil die App ihre Schriftarten nicht vorbereiten konnte. Versuchen Sie es gleich noch einmal. Wenn der Fehler weiterhin auftritt, starten Sie Euro-Office Lite neu.',
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
     printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
@@ -1055,9 +1043,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Impossibile salvare il file.\n\nPotrebbe essere aperto in un altro programma.',
     saveNoSpaceMsg: 'Impossibile salvare il file.\n\nLo spazio libero sul disco non è sufficiente.',
     saveConverterMsg: 'Impossibile salvare il file.\n\nIl convertitore si è interrotto prima di terminare. Riprova.',
-    odtWarningTitle: 'Salvare come ODT?',
-    odtWarningMsg: 'Salvando come ODT potresti perdere parte dell\'impaginazione di questo documento: intestazioni e piè di pagina di sezioni distinte, orientamento di ogni sezione e numeri di pagina. DOCX li conserva.',
-    odtWarningDocx: 'Salva come DOCX', odtWarningAnyway: 'Salva comunque come ODT', cancel: 'Annulla',
     pdfFontsErrorMsg: 'Impossibile creare il PDF perché l\'app non è riuscita a preparare i suoi caratteri. Riprova tra un momento. Se il problema persiste, riavvia Euro-Office Lite.',
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
     printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
@@ -1125,9 +1110,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Não foi possível salvar o arquivo.\n\nEle pode estar aberto em outro programa.',
     saveNoSpaceMsg: 'Não foi possível salvar o arquivo.\n\nNão há espaço livre suficiente no disco.',
     saveConverterMsg: 'Não foi possível salvar o arquivo.\n\nO conversor parou antes de terminar. Tente novamente.',
-    odtWarningTitle: 'Salvar como ODT?',
-    odtWarningMsg: 'Salvar como ODT pode fazer com que parte do layout de página deste documento seja perdida: os cabeçalhos e rodapés de seções separadas, a orientação de cada seção e os números de página. O DOCX os mantém.',
-    odtWarningDocx: 'Salvar como DOCX', odtWarningAnyway: 'Salvar como ODT mesmo assim', cancel: 'Cancelar',
     pdfFontsErrorMsg: 'Não foi possível criar o PDF porque o aplicativo não conseguiu preparar suas fontes. Tente novamente em instantes. Se o problema continuar, reinicie o Euro-Office Lite.',
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
     printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
@@ -1195,9 +1177,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Не удалось сохранить файл.\n\nВозможно, он открыт в другой программе.',
     saveNoSpaceMsg: 'Не удалось сохранить файл.\n\nНа диске недостаточно свободного места.',
     saveConverterMsg: 'Не удалось сохранить файл.\n\nКонвертер остановился, не завершив работу. Повторите попытку.',
-    odtWarningTitle: 'Сохранить как ODT?',
-    odtWarningMsg: 'При сохранении в формате ODT часть разметки страниц этого документа может быть потеряна: колонтитулы отдельных разделов, ориентация каждого раздела и номера страниц. В DOCX они сохраняются.',
-    odtWarningDocx: 'Сохранить как DOCX', odtWarningAnyway: 'Всё равно сохранить как ODT', cancel: 'Отмена',
     pdfFontsErrorMsg: 'Не удалось создать PDF, так как приложению не удалось подготовить шрифты. Повторите попытку через несколько секунд. Если ошибка повторится, перезапустите Euro-Office Lite.',
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
     printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
@@ -1265,9 +1244,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'Не вдалося зберегти файл.\n\nМожливо, він відкритий в іншій програмі.',
     saveNoSpaceMsg: 'Не вдалося зберегти файл.\n\nНа диску недостатньо вільного місця.',
     saveConverterMsg: 'Не вдалося зберегти файл.\n\nКонвертер зупинився, не завершивши роботу. Спробуйте ще раз.',
-    odtWarningTitle: 'Зберегти як ODT?',
-    odtWarningMsg: 'Під час збереження у форматі ODT частину розмітки сторінок цього документа може бути втрачено: колонтитули окремих розділів, орієнтацію кожного розділу та номери сторінок. У DOCX вони зберігаються.',
-    odtWarningDocx: 'Зберегти як DOCX', odtWarningAnyway: 'Усе одно зберегти як ODT', cancel: 'Скасувати',
     pdfFontsErrorMsg: 'Не вдалося створити PDF, оскільки застосунку не вдалося підготувати шрифти. Спробуйте ще раз за мить. Якщо помилка повториться, перезапустіть Euro-Office Lite.',
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
     printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
@@ -1335,9 +1311,6 @@ var _UI_STRINGS = {
     saveLockedMsg: '无法保存文件。\n\n该文件可能已在其他程序中打开。',
     saveNoSpaceMsg: '无法保存文件。\n\n磁盘可用空间不足。',
     saveConverterMsg: '无法保存文件。\n\n转换器在完成之前已停止。请重试。',
-    odtWarningTitle: '保存为 ODT？',
-    odtWarningMsg: '保存为 ODT 可能会丢失此文档的部分页面布局：不同节的页眉和页脚、每个节的方向以及页码。DOCX 格式会保留这些内容。',
-    odtWarningDocx: '保存为 DOCX', odtWarningAnyway: '仍然保存为 ODT', cancel: '取消',
     pdfFontsErrorMsg: '无法创建 PDF，因为应用无法准备字体。请稍后重试。如果问题仍然存在，请重新启动 Euro-Office Lite。',
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
     printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
@@ -1405,9 +1378,6 @@ var _UI_STRINGS = {
     saveLockedMsg: 'ファイルを保存できませんでした。\n\n別のプログラムで開かれている可能性があります。',
     saveNoSpaceMsg: 'ファイルを保存できませんでした。\n\nディスクの空き容量が足りません。',
     saveConverterMsg: 'ファイルを保存できませんでした。\n\nコンバーターが完了前に停止しました。もう一度お試しください。',
-    odtWarningTitle: 'ODT として保存しますか？',
-    odtWarningMsg: 'ODT として保存すると、このドキュメントのページレイアウトの一部が失われる可能性があります。別々のセクションのヘッダーとフッター、各セクションの向き、ページ番号などです。DOCX ならこれらが保持されます。',
-    odtWarningDocx: 'DOCX として保存', odtWarningAnyway: 'このまま ODT として保存', cancel: 'キャンセル',
     pdfFontsErrorMsg: 'アプリがフォントを準備できなかったため、PDF を作成できませんでした。しばらくしてからもう一度お試しください。問題が解決しない場合は、Euro-Office Lite を再起動してください。',
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
     printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
@@ -1937,91 +1907,6 @@ function _eoProposedFormat(docType, name) {
   var ext = String(name || '').split('.').pop().toLowerCase();
   if (_EO_TEMPLATES.indexOf(ext) !== -1) return ext;
   return _eoFamilyFormat(docType);
-}
-
-// The formats x2t 10.0.0.169 writes without each section's page setup: a
-// document with several sections is written as one, in the orientation of the
-// last, and can lose its headers and footers; a page number field of a footer
-// is written with its last value as text in front of it. Writing one asks
-// first and offers DOCX, which keeps them.
-var ODF_FORMATS_THAT_LOSE_LAYOUT = ['odt'];
-
-function _eoLosesLayout(name) {
-  var ext = String(name || '').split('.').pop().toLowerCase();
-  return ODF_FORMATS_THAT_LOSE_LAYOUT.indexOf(ext) !== -1;
-}
-
-// The answers of the warning.
-var _EO_LAYOUT_DOCX = 'docx';
-var _EO_LAYOUT_KEEP = 'keep';
-var _EO_LAYOUT_CANCEL = 'cancel';
-
-// The open document whose Ctrl+S the user already let write in its own format,
-// by the address of its images: a later Ctrl+S of it does not ask again.
-var _eoLayoutLossAccepted = null;
-// One warning at a time: a save asked for while it is open saves nothing.
-var _eoLayoutWarningOpen = false;
-
-function _eoLayoutLossAcceptedFor(ref) {
-  if (!_eoLayoutLossAccepted) return false;
-  return _eoLayoutLossAccepted.document === _eoOpenDocumentUrl(ref);
-}
-
-function _eoAcceptLayoutLoss(ref) {
-  _eoLayoutLossAccepted = { document: _eoOpenDocumentUrl(ref) };
-}
-
-// The dialog answers with the label of the button pressed. Anything else (the
-// window closed, Esc, the plain "Cancel" Windows answers for those) cancels.
-function _eoLayoutAnswer(label) {
-  if (label === _t('odtWarningDocx')) return _EO_LAYOUT_DOCX;
-  if (label === _t('odtWarningAnyway')) return _EO_LAYOUT_KEEP;
-  return _EO_LAYOUT_CANCEL;
-}
-
-// DOCX, the choice that loses nothing, is the first button and the one Return
-// presses.
-async function _eoAskLayoutLoss() {
-  if (_eoLayoutWarningOpen) return _EO_LAYOUT_CANCEL;
-  _eoLayoutWarningOpen = true;
-  try {
-    var label = await window.__TAURI__.dialog.message(_t('odtWarningMsg'), {
-      title: _t('odtWarningTitle'),
-      kind: 'warning',
-      buttons: { yes: _t('odtWarningDocx'), no: _t('odtWarningAnyway'), cancel: _t('cancel') }
-    });
-    return _eoLayoutAnswer(label);
-  } catch(e) {
-    window._eoLog('[SAVE] layout warning failed: ' + e);
-    return _EO_LAYOUT_CANCEL;
-  } finally {
-    _eoLayoutWarningOpen = false;
-  }
-}
-
-// The same Save As again with DOCX asked for, starting on the file just chosen.
-function _eoPickDocxInstead(target, docType) {
-  return invoke('pick_save_target', {
-    filters: _eoSaveAsFilters(docType, 'docx', null, _isLinux),
-    requestedExt: 'docx',
-    startToken: target.token
-  });
-}
-
-// The file a Save As writes once the warning is answered: the one chosen, one
-// chosen again after DOCX, or null for none. An .odt chosen again after DOCX
-// is a new choice the user has not agreed to yet, so it asks again.
-async function _eoTargetAfterLayoutWarning(ref, target, docType) {
-  while (target && _eoLosesLayout(target.name)) {
-    var answer = await _eoAskLayoutLoss();
-    if (answer === _EO_LAYOUT_KEEP) {
-      _eoAcceptLayoutLoss(ref);
-      return target;
-    }
-    if (answer !== _EO_LAYOUT_DOCX) return null;
-    target = await _eoPickDocxInstead(target, docType);
-  }
-  return target;
 }
 
 // Files reach the backend only as the tokens it handed out (path_grants.rs).
@@ -4347,20 +4232,6 @@ window.AscDesktopEditor = {
         isSaveAs = true;
         proposedExt = _eoProposedFormat(docType, currentName);
       }
-      // Ctrl+S of a format that loses layout asks once per document. DOCX
-      // turns it into a Save As, which asks again if an .odt is chosen there.
-      if (!isSaveAs && _eoLosesLayout(currentName) && !_eoLayoutLossAcceptedFor(ref)) {
-        var layoutAnswer = await _eoAskLayoutLoss();
-        if (layoutAnswer === _EO_LAYOUT_CANCEL) {
-          _eoEndSaveKeepingModified(ref, wasModified);
-          return;
-        }
-        if (layoutAnswer === _EO_LAYOUT_KEEP) _eoAcceptLayoutLoss(ref);
-        if (layoutAnswer === _EO_LAYOUT_DOCX) {
-          isSaveAs = true;
-          proposedExt = 'docx';
-        }
-      }
       // A cancelled Save As or a PDF export leaves the open document where it
       // was, so it must not end as a save.
       var keepsDocument = false;
@@ -4383,7 +4254,6 @@ window.AscDesktopEditor = {
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
-        target = await _eoTargetAfterLayoutWarning(ref, target, docType);
         keepsDocument = !target;
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();

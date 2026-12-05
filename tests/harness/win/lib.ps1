@@ -663,12 +663,6 @@ function Click-YesButton([IntPtr]$dialog) {
     return $true
 }
 
-# Clicks a button of a task dialog by its id, whatever its label is.
-function Click-TaskDialogButton([IntPtr]$dialog, [int]$id) {
-    # TDM_CLICK_BUTTON
-    [void][EolNative]::PostMessage($dialog, 0x466, [IntPtr]$id, [IntPtr]::Zero)
-}
-
 # The keys that press a button of the page from where the click in the middle
 # of the window leaves the focus, or nothing for a label without them. UI
 # Automation does not find the buttons of the page in WebView2.
