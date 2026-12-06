@@ -154,6 +154,10 @@ done
 node "$PROJECT_ROOT/scripts/spell-languages.mjs" "$DIST"
 log "GEN:  spell-languages.json"
 
+# --- Dictionaries: the served files only, as the release build stages them ---
+node "$PROJECT_ROOT/scripts/stage-dictionaries.mjs" "$DIST/dictionaries"
+log "COPY: dictionaries (served files only)"
+
 for d in tests build visio .docker .github; do
     log "$(printf 'EXCL: %-55s (not needed at runtime)' "sdkjs/$d")"
 done

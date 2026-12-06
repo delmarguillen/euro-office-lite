@@ -21,6 +21,8 @@ on:
       - 'scripts/dictionary-files.mjs'
       - 'scripts/dictionary-notices.mjs'
       - 'scripts/test-dictionary-notices.mjs'
+      - 'scripts/stage-dictionaries.mjs'
+      - 'scripts/test-stage-dictionaries.mjs'
       - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
@@ -49,6 +51,8 @@ on:
       - 'scripts/dictionary-files.mjs'
       - 'scripts/dictionary-notices.mjs'
       - 'scripts/test-dictionary-notices.mjs'
+      - 'scripts/stage-dictionaries.mjs'
+      - 'scripts/test-stage-dictionaries.mjs'
       - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
@@ -325,6 +329,9 @@ jobs:
 
       - name: Dictionary notices tests
         run: node scripts/test-dictionary-notices.mjs
+
+      - name: Dictionary staging tests
+        run: node scripts/test-stage-dictionaries.mjs
 
       - name: CI budget tests
         run: node scripts/test-check-budget.mjs
