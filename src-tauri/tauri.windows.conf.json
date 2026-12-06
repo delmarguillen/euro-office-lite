@@ -30,6 +30,7 @@
       "binaries/AllFonts.js": "binaries/AllFonts.js",
       "binaries/fonts/*": "binaries/fonts/",
       "templates/*": "templates/",
+      "licenses/dictionaries.txt": "licenses/dictionaries.txt",
       "editors/sdkjs/word/*": "editors/sdkjs/word/",
       "editors/sdkjs/cell/*": "editors/sdkjs/cell/",
       "editors/sdkjs/slide/*": "editors/sdkjs/slide/",
