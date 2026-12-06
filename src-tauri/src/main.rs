@@ -863,15 +863,17 @@ fn main() {
             // is not there falls back to the asset baked into the binary, which
             // keeps es_ES and en_US coming out of the bundle without a second
             // code path in the bridge. split_request is the whitelist that makes
-            // reading from a user-writable directory safe.
+            // reading from a user-writable directory safe. Hyphenation aliases
+            // (de_CH -> de_DE) apply to the bundle only, after the user's folder.
             if decoded_path.starts_with("dictionaries/") {
                 let served = dictionaries::split_request(&decoded_path).and_then(|(folder, file)| {
                     dictionaries::read_user_file(ctx.app_handle(), &folder, &file)
                         .map(|bytes| (bytes, "application/octet-stream".to_string()))
                         .or_else(|| {
+                            let asset_path = dictionaries::bundled_asset_path(&folder, &file)?;
                             ctx.app_handle()
                                 .asset_resolver()
-                                .get(format!("/{}/{}/{}", dictionaries::DIR_NAME, folder, file))
+                                .get(asset_path)
                                 .filter(|asset| {
                                     dictionaries::is_dictionary_asset(&asset.bytes)
                                 })
