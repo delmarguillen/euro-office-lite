@@ -240,6 +240,24 @@ mod tests {
         );
     }
 
+    // The URL sdkjs builds for a hyphenation dictionary: <base><name>/hyph_<name>.dic.
+    #[test]
+    fn splits_a_hyphenation_request() {
+        assert_eq!(
+            split_request("dictionaries/de_CH/hyph_de_CH.dic"),
+            Some(("de_CH".to_string(), "hyph_de_CH.dic".to_string()))
+        );
+    }
+
+    #[test]
+    fn refuses_traversal_around_a_hyphenation_file() {
+        assert_eq!(split_request("dictionaries/../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/../../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/..hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/hyph_de_CH.dic/.."), None);
+    }
+
     #[test]
     fn refuses_everything_that_is_not_folder_slash_file() {
         assert_eq!(split_request("dictionaries/uk_UA"), None);
