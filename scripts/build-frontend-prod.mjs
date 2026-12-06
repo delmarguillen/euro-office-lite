@@ -70,57 +70,90 @@ async function copyRequired(source, destination) {
   await copyFile(source, destination);
 }
 
-// The spellcheck dictionaries are committed, not fetched: the build only has to
-// copy them to the root of the served frontend, where the worker looks for
-// dictionaries/<lang>/<lang>.aff. manifest.json is the single list the shell
-// reads at runtime, so a manifest that disagrees with what is on disk would ship
-// either a language the editor offers and cannot check, or one nobody can reach.
-// Both directions fail the build here instead.
+// The dictionaries are committed, not fetched: the build only has to copy them
+// to the root of the served frontend, where the spellcheck worker looks for
+// dictionaries/<lang>/<lang>.aff and sdkjs for dictionaries/<lang>/hyph_<lang>.dic.
+// Two lists name the folders, because the two features need different files and
+// only one of them is offered by the shell:
+//   manifest.json     spellcheck; the bridge offers exactly these to the editor.
+//   hyphenation.json  hyphenation; read only here, sdkjs asks for it by name.
+// A folder may be in both. A list that disagrees with what is on disk would ship
+// either a language that cannot be served or a folder nobody can reach, so both
+// directions fail the build here instead.
+async function readFolderList(sourceDir, fileName, purpose) {
+  const listPath = path.join(sourceDir, fileName);
+  requirePath(listPath, `the ${purpose} dictionary list is required`);
+
+  let list;
+  try {
+    list = JSON.parse(await readFile(listPath, 'utf8'));
+  } catch (error) {
+    fail(`src/dictionaries/${fileName} is not valid JSON: ${error.message}`);
+  }
+  if (!Array.isArray(list) || list.some((entry) => typeof entry !== 'string')) {
+    fail(`src/dictionaries/${fileName} must be an array of language folder names`);
+  }
+  return list;
+}
+
+function requireListedFoldersExist(list, fileName, onDisk) {
+  const missing = list.filter((language) => !onDisk.includes(language));
+  if (missing.length === 0) return;
+  fail(
+    `src/dictionaries/${fileName} lists ${missing.join(', ')}, but ` +
+      `src/dictionaries/ has no such folder (present: ${onDisk.join(', ') || 'none'})`,
+  );
+}
+
+function requireEveryFolderListed(onDisk, spellcheck, hyphenation) {
+  const unlisted = onDisk.filter(
+    (language) => !spellcheck.includes(language) && !hyphenation.includes(language),
+  );
+  if (unlisted.length === 0) return;
+  fail(
+    `src/dictionaries/ contains ${unlisted.join(', ')}, which neither manifest.json ` +
+      'nor hyphenation.json lists; add the folder name to a list or remove the folder',
+  );
+}
+
+function requireFolderFiles(sourceDir, languages, fileNamesFor, purpose) {
+  for (const language of languages) {
+    for (const fileName of fileNamesFor(language)) {
+      requirePath(
+        path.join(sourceDir, language, fileName),
+        `the ${language} ${purpose} folder must contain ${fileName}`,
+      );
+    }
+  }
+}
+
 async function copyDictionaries() {
   const sourceDir = path.join(projectRoot, 'src', 'dictionaries');
-  const manifestPath = path.join(sourceDir, 'manifest.json');
-  requirePath(manifestPath, 'the spellcheck dictionary manifest is required');
-
-  let manifest;
-  try {
-    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  } catch (error) {
-    fail(`src/dictionaries/manifest.json is not valid JSON: ${error.message}`);
-  }
-  if (!Array.isArray(manifest) || manifest.some((entry) => typeof entry !== 'string')) {
-    fail('src/dictionaries/manifest.json must be an array of language folder names');
-  }
+  const spellcheck = await readFolderList(sourceDir, 'manifest.json', 'spellcheck');
+  const hyphenation = await readFolderList(sourceDir, 'hyphenation.json', 'hyphenation');
 
   const entries = await readdir(sourceDir, { withFileTypes: true });
   const onDisk = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 
-  const missing = manifest.filter((language) => !onDisk.includes(language));
-  if (missing.length > 0) {
-    fail(
-      `src/dictionaries/manifest.json lists ${missing.join(', ')}, but ` +
-        `src/dictionaries/ has no such folder (present: ${onDisk.join(', ') || 'none'})`,
-    );
-  }
-
-  const unlisted = onDisk.filter((language) => !manifest.includes(language));
-  if (unlisted.length > 0) {
-    fail(
-      `src/dictionaries/ contains ${unlisted.join(', ')}, which manifest.json does ` +
-        'not list; add the folder name to the manifest or remove the folder',
-    );
-  }
-
-  for (const language of manifest) {
-    for (const extension of ['aff', 'dic']) {
-      requirePath(
-        path.join(sourceDir, language, `${language}.${extension}`),
-        `the ${language} dictionary folder must contain ${language}.${extension}`,
-      );
-    }
-  }
+  requireListedFoldersExist(spellcheck, 'manifest.json', onDisk);
+  requireListedFoldersExist(hyphenation, 'hyphenation.json', onDisk);
+  requireEveryFolderListed(onDisk, spellcheck, hyphenation);
+  requireFolderFiles(
+    sourceDir,
+    spellcheck,
+    (language) => [`${language}.aff`, `${language}.dic`],
+    'spellcheck',
+  );
+  requireFolderFiles(
+    sourceDir,
+    hyphenation,
+    (language) => [`hyph_${language}.dic`],
+    'hyphenation',
+  );
 
   await cp(sourceDir, path.join(outputRoot, 'dictionaries'), { recursive: true });
-  console.log(`[frontend-prod] dictionaries staged: ${manifest.join(', ')}`);
+  console.log(`[frontend-prod] spellcheck dictionaries staged: ${spellcheck.join(', ')}`);
+  console.log(`[frontend-prod] hyphenation dictionaries staged: ${hyphenation.join(', ')}`);
 }
 
 async function injectSdkScripts(editor, moduleName) {

@@ -46,6 +46,7 @@ const required = [
   'sdkjs/common/spell/spell/spell.js',
   'sdkjs/common/spell/spell/spell.wasm',
   'dictionaries/manifest.json',
+  'dictionaries/hyphenation.json',
   'spell-languages.json',
 ];
 
@@ -86,6 +87,26 @@ if (existsSync(manifestPath)) {
         `dictionaries/${language}/${language}.aff`,
         `dictionaries/${language}/${language}.dic`,
       );
+    }
+  }
+}
+
+// Every language hyphenation.json names must have its patterns staged: sdkjs
+// asks for dictionaries/<lang>/hyph_<lang>.dic and treats a 404 as "no
+// hyphenation", so a missing file would not fail anywhere else.
+const hyphenationPath = path.join(distRoot, 'dictionaries', 'hyphenation.json');
+if (existsSync(hyphenationPath)) {
+  let languages = [];
+  try {
+    languages = JSON.parse(await readFile(hyphenationPath, 'utf8'));
+  } catch (error) {
+    fail(`staged dictionaries/hyphenation.json is not valid JSON: ${error.message}`);
+  }
+  if (!Array.isArray(languages) || languages.length === 0) {
+    fail('staged dictionaries/hyphenation.json must be a non-empty array');
+  } else {
+    for (const language of languages) {
+      required.push(`dictionaries/${language}/hyph_${language}.dic`);
     }
   }
 }
