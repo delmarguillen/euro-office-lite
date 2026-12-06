@@ -65,8 +65,14 @@ of `de_DE` and `nb_NO`, which ship.
 ## Licences
 
 Each folder carries its own licence and README files, copied along with the
-dictionary; they must stay with it. The licence of the hyphenation patterns, as
-the folder states it:
+dictionary; they must stay with it. They are not served to the editor: the
+production build copies only the two lists and the dictionary files, so these
+texts are not embedded in the executable. Instead
+`scripts/dictionary-notices.mjs` gathers them into one notices file,
+`src-tauri/licenses/dictionaries.txt`, which the installers place next to the
+program. The file is committed; `node scripts/test-dictionary-notices.mjs`
+fails when it differs from what the script writes. The licence of the
+hyphenation patterns, as the folder states it:
 
 | Folder | Hyphenation licence | Files |
 |---|---|---|
@@ -113,6 +119,9 @@ the files listed.
    `<lang>.dic`, to `hyphenation.json` if it carries `hyph_<lang>.dic`, or to
    both.
 3. Note the new provenance SHA above if it differs.
+4. Give the language its English name in `LANGUAGE_NAMES`
+   (`scripts/dictionary-notices.mjs`) and run
+   `node scripts/dictionary-notices.mjs` to rewrite the notices file.
 
 No code change is needed. At runtime the bridge offers the spellchecker the
 languages the manifest names, intersected with the LCID table sdkjs itself

@@ -12,6 +12,11 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyPatches, revertPatches } from './apply-patches.mjs';
+import {
+  DICTIONARY_LISTS,
+  listedLanguages,
+  servedDictionaryFiles,
+} from './dictionary-files.mjs';
 import { removeUnusedFrontendFiles } from './frontend-unused-files.mjs';
 import { writeSpellLanguages } from './spell-languages.mjs';
 
@@ -127,6 +132,20 @@ function requireFolderFiles(sourceDir, languages, fileNamesFor, purpose) {
   }
 }
 
+// Only what the app serves goes to the frontend, which Tauri embeds in the
+// executable. The licence and README texts beside each dictionary reach the user
+// through the installed notices file (scripts/dictionary-notices.mjs) instead.
+async function copyServedDictionaryFiles(sourceDir, targetDir, spellcheck, hyphenation) {
+  for (const fileName of DICTIONARY_LISTS) {
+    await copyRequired(path.join(sourceDir, fileName), path.join(targetDir, fileName));
+  }
+  for (const language of listedLanguages(spellcheck, hyphenation)) {
+    for (const fileName of servedDictionaryFiles(language, spellcheck, hyphenation)) {
+      await copyRequired(path.join(sourceDir, language, fileName), path.join(targetDir, language, fileName));
+    }
+  }
+}
+
 async function copyDictionaries() {
   const sourceDir = path.join(projectRoot, 'src', 'dictionaries');
   const spellcheck = await readFolderList(sourceDir, 'manifest.json', 'spellcheck');
@@ -151,7 +170,7 @@ async function copyDictionaries() {
     'hyphenation',
   );
 
-  await cp(sourceDir, path.join(outputRoot, 'dictionaries'), { recursive: true });
+  await copyServedDictionaryFiles(sourceDir, path.join(outputRoot, 'dictionaries'), spellcheck, hyphenation);
   console.log(`[frontend-prod] spellcheck dictionaries staged: ${spellcheck.join(', ')}`);
   console.log(`[frontend-prod] hyphenation dictionaries staged: ${hyphenation.join(', ')}`);
 }
