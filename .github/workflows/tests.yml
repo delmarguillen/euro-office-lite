@@ -18,6 +18,10 @@ on:
       - 'scripts/frontend-unused-files.mjs'
       - 'scripts/build-frontend-prod.mjs'
       - 'scripts/validate-frontend-prod.mjs'
+      - 'scripts/dictionary-files.mjs'
+      - 'scripts/dictionary-notices.mjs'
+      - 'scripts/test-dictionary-notices.mjs'
+      - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
@@ -42,6 +46,10 @@ on:
       - 'scripts/frontend-unused-files.mjs'
       - 'scripts/build-frontend-prod.mjs'
       - 'scripts/validate-frontend-prod.mjs'
+      - 'scripts/dictionary-files.mjs'
+      - 'scripts/dictionary-notices.mjs'
+      - 'scripts/test-dictionary-notices.mjs'
+      - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
@@ -314,6 +322,9 @@ jobs:
 
       - name: Production frontend tests
         run: node scripts/test-frontend-unused-files.mjs
+
+      - name: Dictionary notices tests
+        run: node scripts/test-dictionary-notices.mjs
 
       - name: CI budget tests
         run: node scripts/test-check-budget.mjs
