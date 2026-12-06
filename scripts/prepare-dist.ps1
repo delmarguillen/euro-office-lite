@@ -16,6 +16,7 @@ $logDir  = Join-Path $env:TEMP 'euro-office-lite'
 $logFile = Join-Path $logDir 'prepare-dist.log'
 $applyPatches = Join-Path $ProjectRoot 'scripts\apply-patches.mjs'
 $spellLanguages = Join-Path $ProjectRoot 'scripts\spell-languages.mjs'
+$stageDictionaries = Join-Path $ProjectRoot 'scripts\stage-dictionaries.mjs'
 $patchRecord  = Join-Path $logDir 'applied-patches.json'
 
 if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
@@ -163,6 +164,11 @@ foreach ($mod in $developModules) {
 & node $spellLanguages $dist
 if ($LASTEXITCODE -ne 0) { throw 'spell-languages.mjs failed' }
 Log "GEN:  spell-languages.json"
+
+# --- Dictionaries: the served files only, as the release build stages them ---
+& node $stageDictionaries (Join-Path $dist 'dictionaries')
+if ($LASTEXITCODE -ne 0) { throw 'stage-dictionaries.mjs failed' }
+Log "COPY: dictionaries (served files only)"
 
 $excludedSdk = @('tests', 'build', 'visio', '.docker', '.github')
 foreach ($d in $excludedSdk) {

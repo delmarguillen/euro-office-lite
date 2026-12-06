@@ -62,6 +62,43 @@ pub fn split_request(path: &str) -> Option<(String, String)> {
     Some((folder.to_string(), file.to_string()))
 }
 
+// Bundled hyphenation patterns that are served under another language's name.
+// de_AT and de_CH ship the same hyphenation patterns as de_DE upstream; only the
+// two header comment lines naming the file and the language differ. nn_NO's
+// hyph_nn_NO.dic is byte-for-byte nb_NO's hyph_nb_NO.dic.
+const HYPHENATION_ALIASES: &[(&str, &str)] = &[
+    ("de_AT", "de_DE"),
+    ("de_CH", "de_DE"),
+    ("nn_NO", "nb_NO"),
+];
+
+// The folder whose patterns answer <folder>/hyph_<folder>.dic, when that is an
+// aliased language. Spellcheck files never match: their names do not start
+// with hyph_, and a de_CH.aff cannot be answered with de_DE's word list.
+fn hyphenation_alias(folder: &str, file: &str) -> Option<&'static str> {
+    if file != format!("hyph_{}.dic", folder) {
+        return None;
+    }
+    HYPHENATION_ALIASES
+        .iter()
+        .find(|(from, _)| *from == folder)
+        .map(|(_, to)| *to)
+}
+
+// The path of the bundled asset that answers <folder>/<file>. Only the lookup
+// in the bundle goes through the alias: the user's own folder is read under the
+// requested name before this is reached. The resolved name goes back through
+// split_request, so an alias can never name what the whitelist refuses.
+pub fn bundled_asset_path(folder: &str, file: &str) -> Option<String> {
+    let (folder, file) = match hyphenation_alias(folder, file) {
+        Some(target) => (target.to_string(), format!("hyph_{}.dic", target)),
+        None => (folder.to_string(), file.to_string()),
+    };
+    let request = format!("{}/{}/{}", DIR_NAME, folder, file);
+    split_request(&request)?;
+    Some(format!("/{}", request))
+}
+
 // A folder counts only when it carries the pair hunspell needs. Half a
 // dictionary is worse than none: the worker's loader waits for both files
 // before it reports a language ready, so an incomplete folder would leave its
@@ -124,12 +161,56 @@ pub fn is_dictionary_asset(bytes: &[u8]) -> bool {
     !(head.starts_with(b"<!doctype") || head.starts_with(b"<html"))
 }
 
+// libhyphen reads the first line of a pattern file as the name of its
+// encoding (UTF-8, ISO8859-1, microsoft-cp1251...). When that line is not one,
+// loading returns no dictionary, and sdkjs then hyphenates with a null result
+// and can loop forever. So a file that cannot open with an encoding name is
+// never served as hyphenation patterns.
+pub fn is_hyphenation_dictionary(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let first_line = bytes.split(|b| *b == b'\n').next().unwrap_or(&[]);
+    let first_line = first_line.strip_suffix(b"\r").unwrap_or(first_line);
+    if first_line.is_empty() || first_line.len() > 32 {
+        return false;
+    }
+    first_line
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+fn is_hyphenation_file(file: &str) -> bool {
+    file.starts_with("hyph_")
+}
+
+// Whether these bytes may answer a request for <file>. The name is the one
+// requested, not the one read: an aliased hyph_de_CH.dic is judged as
+// hyphenation patterns even though its bytes come from de_DE.
+pub fn is_servable(file: &str, bytes: &[u8]) -> bool {
+    if !is_dictionary_asset(bytes) {
+        return false;
+    }
+    if is_hyphenation_file(file) {
+        return is_hyphenation_dictionary(bytes);
+    }
+    true
+}
+
+// A broken file in the user's folder is treated as absent, so the request
+// falls through to the bundled dictionary (or a 404) instead of hiding it.
+fn accept_user_bytes(file: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if !is_servable(file, &bytes) {
+        return None;
+    }
+    Some(bytes)
+}
+
 pub fn user_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join(DIR_NAME))
 }
 
 pub fn read_user_file(app: &AppHandle, folder: &str, file: &str) -> Option<Vec<u8>> {
-    std::fs::read(user_dir(app)?.join(folder).join(file)).ok()
+    let bytes = std::fs::read(user_dir(app)?.join(folder).join(file)).ok()?;
+    accept_user_bytes(file, bytes)
 }
 
 // A missing directory is the normal case, not an error: almost nobody has one.
@@ -240,6 +321,24 @@ mod tests {
         );
     }
 
+    // The URL sdkjs builds for a hyphenation dictionary: <base><name>/hyph_<name>.dic.
+    #[test]
+    fn splits_a_hyphenation_request() {
+        assert_eq!(
+            split_request("dictionaries/de_CH/hyph_de_CH.dic"),
+            Some(("de_CH".to_string(), "hyph_de_CH.dic".to_string()))
+        );
+    }
+
+    #[test]
+    fn refuses_traversal_around_a_hyphenation_file() {
+        assert_eq!(split_request("dictionaries/../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/../../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/..hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/hyph_de_CH.dic/.."), None);
+    }
+
     #[test]
     fn refuses_everything_that_is_not_folder_slash_file() {
         assert_eq!(split_request("dictionaries/uk_UA"), None);
@@ -316,6 +415,152 @@ mod tests {
         assert!(is_dictionary_asset(b"SET UTF-8\nTRY esiaonrtlc"));
         assert!(is_dictionary_asset(b"336673\n+cs=word/j"));
         assert!(is_dictionary_asset(b"49435\nabandon"));
+    }
+
+    #[test]
+    fn an_aliased_hyphenation_request_is_served_from_its_target() {
+        assert_eq!(
+            bundled_asset_path("de_CH", "hyph_de_CH.dic"),
+            Some("/dictionaries/de_DE/hyph_de_DE.dic".to_string())
+        );
+        assert_eq!(
+            bundled_asset_path("de_AT", "hyph_de_AT.dic"),
+            Some("/dictionaries/de_DE/hyph_de_DE.dic".to_string())
+        );
+        assert_eq!(
+            bundled_asset_path("nn_NO", "hyph_nn_NO.dic"),
+            Some("/dictionaries/nb_NO/hyph_nb_NO.dic".to_string())
+        );
+    }
+
+    #[test]
+    fn a_language_without_alias_keeps_its_own_path() {
+        assert_eq!(
+            bundled_asset_path("de_DE", "hyph_de_DE.dic"),
+            Some("/dictionaries/de_DE/hyph_de_DE.dic".to_string())
+        );
+        assert_eq!(
+            bundled_asset_path("lt_LT", "hyph_lt_LT.dic"),
+            Some("/dictionaries/lt_LT/hyph_lt_LT.dic".to_string())
+        );
+    }
+
+    #[test]
+    fn a_spellcheck_file_is_never_aliased() {
+        assert_eq!(
+            bundled_asset_path("de_CH", "de_CH.aff"),
+            Some("/dictionaries/de_CH/de_CH.aff".to_string())
+        );
+        assert_eq!(
+            bundled_asset_path("de_CH", "de_CH.dic"),
+            Some("/dictionaries/de_CH/de_CH.dic".to_string())
+        );
+        assert_eq!(
+            bundled_asset_path("nn_NO", "nn_NO.dic"),
+            Some("/dictionaries/nn_NO/nn_NO.dic".to_string())
+        );
+    }
+
+    // Only <lang>/hyph_<lang>.dic is aliased: another language's file under an
+    // aliased folder is looked up where it was asked for.
+    #[test]
+    fn a_mismatched_hyphenation_name_is_not_aliased() {
+        assert_eq!(
+            bundled_asset_path("de_CH", "hyph_de_AT.dic"),
+            Some("/dictionaries/de_CH/hyph_de_AT.dic".to_string())
+        );
+    }
+
+    #[test]
+    fn a_traversal_is_refused_before_and_after_the_alias() {
+        assert_eq!(bundled_asset_path("..", "hyph_...dic"), None);
+        assert_eq!(bundled_asset_path("..", "hyph_de_CH.dic"), None);
+        assert_eq!(bundled_asset_path("de_CH", "../hyph_de_CH.dic"), None);
+        assert_eq!(split_request("dictionaries/de_CH/../hyph_de_CH.dic"), None);
+    }
+
+    // Every alias must point at a folder that ships, and must not shadow one:
+    // a bundled de_CH folder would never be read.
+    #[test]
+    fn every_alias_target_ships_and_no_alias_source_does() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/dictionaries");
+        let listed = std::fs::read_to_string(root.join("hyphenation.json")).unwrap();
+        for (from, to) in HYPHENATION_ALIASES {
+            assert!(split_request(&format!("dictionaries/{}/hyph_{}.dic", from, from)).is_some());
+            assert!(split_request(&format!("dictionaries/{}/hyph_{}.dic", to, to)).is_some());
+            let target = root.join(to).join(format!("hyph_{}.dic", to));
+            assert!(target.is_file(), "{}", to);
+            assert!(listed.contains(&format!("\"{}\"", to)), "{}", to);
+            assert!(!root.join(from).exists(), "{}", from);
+            assert!(!listed.contains(&format!("\"{}\"", from)), "{}", from);
+        }
+    }
+
+    #[test]
+    fn every_bundled_hyphenation_dictionary_names_its_encoding() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/dictionaries");
+        let mut found = 0;
+        for entry in std::fs::read_dir(&root).unwrap().flatten() {
+            let name = entry.file_name().into_string().unwrap();
+            let path = entry.path().join(format!("hyph_{}.dic", name));
+            if !path.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            assert!(is_hyphenation_dictionary(&bytes), "{}", name);
+            found += 1;
+        }
+        assert_eq!(found, 31);
+    }
+
+    #[test]
+    fn a_file_without_an_encoding_line_is_not_hyphenation_patterns() {
+        assert!(!is_hyphenation_dictionary(b""));
+        assert!(!is_hyphenation_dictionary(b"<!DOCTYPE html><html lang=\"es\">"));
+        assert!(!is_hyphenation_dictionary(b"\x00\x01\x02UTF-8\n"));
+        assert!(!is_hyphenation_dictionary(b"\xff\xfeU\x00T\x00F\x00"));
+        assert!(!is_hyphenation_dictionary(b"Hello world, this is not a dictionary"));
+    }
+
+    #[test]
+    fn an_encoding_line_opens_hyphenation_patterns() {
+        assert!(is_hyphenation_dictionary(b"UTF-8\n.a1b"));
+        assert!(is_hyphenation_dictionary(b"ISO8859-1\r\nLEFTHYPHENMIN 2"));
+        assert!(is_hyphenation_dictionary(b"\xef\xbb\xbfmicrosoft-cp1251\n"));
+    }
+
+    #[test]
+    fn a_broken_user_hyphenation_file_counts_as_absent() {
+        assert_eq!(accept_user_bytes("hyph_de_CH.dic", Vec::new()), None);
+        assert_eq!(accept_user_bytes("hyph_de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
+        assert_eq!(
+            accept_user_bytes("hyph_de_CH.dic", b"Hello world, this is not a dictionary".to_vec()),
+            None
+        );
+    }
+
+    #[test]
+    fn a_valid_user_file_is_served() {
+        let patterns = b"UTF-8\nLEFTHYPHENMIN 2\n.ab1".to_vec();
+        assert_eq!(accept_user_bytes("hyph_de_CH.dic", patterns.clone()), Some(patterns));
+        let aff = b"SET UTF-8\nTRY esiaonrtlc".to_vec();
+        assert_eq!(accept_user_bytes("de_CH.aff", aff.clone()), Some(aff));
+        let dic = b"49435\nabandon".to_vec();
+        assert_eq!(accept_user_bytes("de_CH.dic", dic.clone()), Some(dic));
+    }
+
+    #[test]
+    fn a_user_spellcheck_file_with_html_counts_as_absent() {
+        assert_eq!(accept_user_bytes("de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
+    }
+
+    // The bundle is judged by the requested name: de_DE's patterns answer
+    // hyph_de_CH.dic, and an .aff never passes as patterns.
+    #[test]
+    fn the_requested_name_decides_the_rule() {
+        assert!(is_servable("hyph_de_CH.dic", b"UTF-8\n.ab1"));
+        assert!(!is_servable("hyph_de_CH.dic", b"SET UTF-8\nTRY esiaonrtlc"));
+        assert!(is_servable("de_CH.aff", b"SET UTF-8\nTRY esiaonrtlc"));
     }
 
     #[test]

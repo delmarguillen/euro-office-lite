@@ -2,6 +2,11 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DICTIONARY_LISTS,
+  listedLanguages,
+  servedDictionaryFiles,
+} from './dictionary-files.mjs';
 import { sourceMapsIn, unusedFrontendFiles } from './frontend-unused-files.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -46,6 +51,7 @@ const required = [
   'sdkjs/common/spell/spell/spell.js',
   'sdkjs/common/spell/spell/spell.wasm',
   'dictionaries/manifest.json',
+  'dictionaries/hyphenation.json',
   'spell-languages.json',
 ];
 
@@ -71,6 +77,7 @@ if (existsSync(spellLanguagesPath)) {
 // exactly this list to the editor, and a language advertised without its two
 // Hunspell files would report every word of it as a mistake.
 const manifestPath = path.join(distRoot, 'dictionaries', 'manifest.json');
+let spellcheckLanguages = [];
 if (existsSync(manifestPath)) {
   let languages = [];
   try {
@@ -81,6 +88,7 @@ if (existsSync(manifestPath)) {
   if (!Array.isArray(languages) || languages.length === 0) {
     fail('staged dictionaries/manifest.json must be a non-empty array');
   } else {
+    spellcheckLanguages = languages;
     for (const language of languages) {
       required.push(
         `dictionaries/${language}/${language}.aff`,
@@ -88,6 +96,54 @@ if (existsSync(manifestPath)) {
       );
     }
   }
+}
+
+// Every language hyphenation.json names must have its patterns staged: sdkjs
+// asks for dictionaries/<lang>/hyph_<lang>.dic and treats a 404 as "no
+// hyphenation", so a missing file would not fail anywhere else.
+const hyphenationPath = path.join(distRoot, 'dictionaries', 'hyphenation.json');
+let hyphenationLanguages = [];
+if (existsSync(hyphenationPath)) {
+  let languages = [];
+  try {
+    languages = JSON.parse(await readFile(hyphenationPath, 'utf8'));
+  } catch (error) {
+    fail(`staged dictionaries/hyphenation.json is not valid JSON: ${error.message}`);
+  }
+  if (!Array.isArray(languages) || languages.length === 0) {
+    fail('staged dictionaries/hyphenation.json must be a non-empty array');
+  } else {
+    hyphenationLanguages = languages;
+    for (const language of languages) {
+      required.push(`dictionaries/${language}/hyph_${language}.dic`);
+    }
+  }
+}
+
+// The frontend is embedded in the executable, so anything else staged under
+// dictionaries/ (a licence, a README, upstream metadata) only adds to its size:
+// those texts ship in the installed notices file.
+async function unservedDictionaryFiles() {
+  const dictionariesRoot = path.join(distRoot, 'dictionaries');
+  if (!existsSync(dictionariesRoot)) return [];
+  const served = new Set(DICTIONARY_LISTS);
+  for (const language of listedLanguages(spellcheckLanguages, hyphenationLanguages)) {
+    for (const fileName of servedDictionaryFiles(language, spellcheckLanguages, hyphenationLanguages)) {
+      served.add(`${language}/${fileName}`);
+    }
+  }
+  const unserved = [];
+  for (const entry of await readdir(dictionariesRoot, { recursive: true })) {
+    const relativePath = entry.split(path.sep).join('/');
+    if (served.has(relativePath)) continue;
+    if (!(await stat(path.join(dictionariesRoot, entry))).isFile()) continue;
+    unserved.push(relativePath);
+  }
+  return unserved;
+}
+
+for (const relativePath of await unservedDictionaryFiles()) {
+  fail(`dictionaries/${relativePath} is staged but the app does not serve it; licence and README texts belong in src-tauri/licenses/dictionaries.txt`);
 }
 
 for (const editor of [

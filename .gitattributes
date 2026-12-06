@@ -9,3 +9,6 @@ tests/corpus/** -text
 
 # PDF fixtures hold byte offsets: converting a line ending breaks their cross-reference tables
 tests/fixtures/*.pdf -text
+
+# Compared byte for byte with what scripts/dictionary-notices.mjs writes
+src-tauri/licenses/dictionaries.txt text eol=lf

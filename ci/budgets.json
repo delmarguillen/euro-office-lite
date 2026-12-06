@@ -1,11 +1,11 @@
 {
   "size_bytes": {
-    "deb-x86_64-unknown-linux-gnu": 108600000,
-    "deb-aarch64-unknown-linux-gnu": 103700000,
+    "deb-x86_64-unknown-linux-gnu": 110100000,
+    "deb-aarch64-unknown-linux-gnu": 105200000,
     "dmg-aarch64-apple-darwin": 145600000,
     "dmg-x86_64-apple-darwin": 152200000,
-    "installer-x86_64-pc-windows-msvc": 105500000,
-    "installer-aarch64-pc-windows-msvc": 105300000
+    "installer-x86_64-pc-windows-msvc": 107000000,
+    "installer-aarch64-pc-windows-msvc": 106800000
   },
   "open_ms": {
     "harness-linux-aarch64": 3500

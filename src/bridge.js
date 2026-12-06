@@ -3971,6 +3971,9 @@ var SpellCheckBridge = (function() {
     check: check,
     attach: attach,
     reloadUserFolders: reloadUserFolders,
+    // Hyphenation reads its dictionaries from the same base: one handler, one
+    // whitelist, one 404 for whatever is missing.
+    dictionariesPath: _dictionariesPath,
     // Exposed for the pure-function tests; not part of the editor contract.
     _splitTask: _splitTask,
     _mergeAnswer: _mergeAnswer
@@ -4040,6 +4043,15 @@ window.AscDesktopEditor = {
     return '../../../../sdkjs/common/Images/fonts_thumbnail' + suffix + '.png';
   },
   isSupportBinaryFontsSprite: false,
+
+  // sdkjs loads hyphenation dictionaries from "<this>" + "de_CH/hyph_de_CH.dic",
+  // so the base ends in a slash. Without this it asks the frontend origin,
+  // whose single page fallback answers a missing file with index.html and 200;
+  // sdkjs then marks the language loaded and hyphenates with no dictionary.
+  // The ascdesktop handler answers a missing dictionary with 404 instead.
+  getDictionariesPath: function getDictionariesPath() {
+    return SpellCheckBridge.dictionariesPath() + '/';
+  },
 
   _editorWindow: null,
   _currentDocType: null,
