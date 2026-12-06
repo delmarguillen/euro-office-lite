@@ -4,7 +4,7 @@ $targetDir = Join-Path $PSScriptRoot "..\src-tauri\binaries"
 # X2T_RELEASE_REPO names another repository whose release to take, for a copy
 # of this repository without one.
 $repo = if ($env:X2T_RELEASE_REPO) { $env:X2T_RELEASE_REPO } else { $env:GITHUB_REPOSITORY }
-$zipName = "x2t-binaries-windows-x64-10.0.0.169-own.zip"
+$zipName = "x2t-binaries-windows-x64-10.0.0.169-own2.zip"
 $tempZip = Join-Path $env:TEMP $zipName
 
 if (Test-Path (Join-Path $targetDir "x2t.exe")) {
@@ -14,7 +14,7 @@ if (Test-Path (Join-Path $targetDir "x2t.exe")) {
 
 # sha256 of the zip in the 'dependencies' release. A replaced asset must fail
 # the build until its new digest is pinned here.
-$expectedSha256 = 'e6a11daeff739770e5c09dedc1449afbcfe129769197957db3c7697e03b75140'
+$expectedSha256 = 'a390455b4f3f65ea2640f2a916912950e373dd38499f9a1b7dd5a280f745a2a3'
 
 # A PENDING_ placeholder marks a zip whose digest is not pinned yet.
 if ($expectedSha256.StartsWith('PENDING_')) {
