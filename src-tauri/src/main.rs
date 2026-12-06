@@ -874,9 +874,7 @@ fn main() {
                             ctx.app_handle()
                                 .asset_resolver()
                                 .get(asset_path)
-                                .filter(|asset| {
-                                    dictionaries::is_dictionary_asset(&asset.bytes)
-                                })
+                                .filter(|asset| dictionaries::is_servable(&file, &asset.bytes))
                                 .map(|asset| (asset.bytes, asset.mime_type))
                         })
                 });
