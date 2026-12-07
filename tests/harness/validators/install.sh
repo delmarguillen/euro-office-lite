@@ -21,11 +21,12 @@ ODF_URL=https://repo1.maven.org/maven2/org/odftoolkit/odfvalidator/$ODF_VERSION/
 say() { echo "[validators] $*" >&2; }
 die() { say "$*"; exit 1; }
 
-# The asset of OOXML_TAG for this machine and its sha256.
+# The asset of OOXML_TAG for this machine and its sha256. The release gives no
+# digest: these are of the first download, on the GitHub runners of 07/12/2026.
 ooxml_asset() {
   case $(uname -m) in
-    x86_64) echo 'linux-x64\.zip$ 0000000000000000000000000000000000000000000000000000000000000000' ;;
-    aarch64) echo 'linux-arm64\.zip$ 0000000000000000000000000000000000000000000000000000000000000000' ;;
+    x86_64) echo 'linux-x64\.zip$ e1dcebba46b937a68831ec194f5a67e7312a300902678254c3b463dcff5cf499' ;;
+    aarch64) echo 'linux-arm64\.zip$ 0fc57f2106281dff09839741c4748a5e86b964347ab861cdec29b120c9fc9c11' ;;
     *) die "no OOXML-Validator for $(uname -m)" ;;
   esac
 }
