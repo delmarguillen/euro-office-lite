@@ -559,6 +559,11 @@ Memory is what the whole machine used; it was 2.4 GB before the build started
 `core/build`), of which 2.8 GB is boost and the ICU headers; qmake and its
 `mkspecs` are 5 MB.
 
+Run 47368974714, the same day, built it all again with the line `win_64` in
+`known-results.txt` and the comparison at the tag as a check: `SAME` and
+`KNOWN` in the two builds, the same zip, every job green. Its build stages took
+23 min 03 s and 24 min 02 s; `verify`, 2 min 33 s and 3 min 46 s.
+
 | | win_64 |
 |---|---|
 | x2t.exe with the 13 patches | 39 933 952 bytes, sha256 `eaede99e…c3ae` |
