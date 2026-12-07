@@ -33,6 +33,7 @@ on:
       - 'ci/budgets.json'
       - 'ci/small-disk-*'
       - 'scripts/get-x2t-ci.*'
+      - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
@@ -63,6 +64,7 @@ on:
       - 'ci/budgets.json'
       - 'ci/small-disk-*'
       - 'scripts/get-x2t-ci.*'
+      - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
@@ -278,6 +280,19 @@ jobs:
           EO_X2T_BINARIES: ${{ github.workspace }}\src-tauri\binaries
           EO_SMALL_DISK: S:\small
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 real_x2t_save
+
+  # The parts of the MSIX scripts that run without Windows or the winapp CLI.
+  # PowerShell comes with the runner image.
+  msix-script-tests:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: MSIX script tests
+        shell: pwsh
+        run: ./scripts/test-msix-scripts.ps1
 
   sdkjs-patch-tests:
     runs-on: ubuntu-22.04
