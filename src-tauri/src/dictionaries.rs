@@ -181,9 +181,12 @@ pub fn is_hyphenation_dictionary(bytes: &[u8]) -> bool {
     if first_line.is_empty() || first_line.len() > 32 {
         return false;
     }
-    first_line
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+    // Every encoding name has a letter; the word count opening a .dic does not.
+    let has_letter = first_line.iter().any(|b| b.is_ascii_alphabetic());
+    has_letter
+        && first_line
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 fn is_hyphenation_file(file: &str) -> bool {
@@ -553,6 +556,8 @@ mod tests {
         assert!(!is_hyphenation_dictionary(
             b"<!DOCTYPE html><html lang=\"es\">"
         ));
+        assert!(!is_hyphenation_dictionary(b"49435\nabandon"));
+        assert!(!is_hyphenation_dictionary(b"1234-5_6\n"));
         assert!(!is_hyphenation_dictionary(b"\x00\x01\x02UTF-8\n"));
         assert!(!is_hyphenation_dictionary(b"\xff\xfeU\x00T\x00F\x00"));
         assert!(!is_hyphenation_dictionary(
@@ -565,6 +570,7 @@ mod tests {
         assert!(is_hyphenation_dictionary(b"UTF-8\n.a1b"));
         assert!(is_hyphenation_dictionary(b"ISO8859-1\r\nLEFTHYPHENMIN 2"));
         assert!(is_hyphenation_dictionary(b"\xef\xbb\xbfmicrosoft-cp1251\n"));
+        assert!(is_hyphenation_dictionary(b"KOI8-R\n"));
     }
 
     #[test]
