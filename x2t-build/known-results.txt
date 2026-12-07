@@ -5,5 +5,5 @@
 # check-known.sh fails when a build differs from its line, and asks for a new line
 # when the tree has none (after adding or changing a patch).
 linux_64  5cde7787d5006af8f135a2b1a7066208b3dfeb00  b62ad64ff3cf8d9c927dcdec8dd8bcce885841fb40a9ac23ab34c4e25887ce3d  # patches 0001-0012, full route, run 46926556717
-linux_64  0813542967a533fc763a89e9d25a87d1d5855d69  cad7d70ead64c50d93116bfe3c5ce66f8528851e2286b0404b349f50330f0477  # patches 0001-0013, short route
-linux_arm64  0813542967a533fc763a89e9d25a87d1d5855d69  42f19e06df58c5ead34d6aabd9e81ff04c2c4780b62e263e0067b325b600af3e  # patches 0001-0013, short route
+linux_64  0813542967a533fc763a89e9d25a87d1d5855d69  cad7d70ead64c50d93116bfe3c5ce66f8528851e2286b0404b349f50330f0477  # patches 0001-0013, short route, run 47122420569
+linux_arm64  0813542967a533fc763a89e9d25a87d1d5855d69  42f19e06df58c5ead34d6aabd9e81ff04c2c4780b62e263e0067b325b600af3e  # patches 0001-0013, short route, run 47122420569
