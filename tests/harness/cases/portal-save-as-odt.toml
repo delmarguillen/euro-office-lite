@@ -1,0 +1,18 @@
+# Save As to ODT through the portal: the portal answers saved.odt. Since
+# 0.18.7 the app asks nothing before it saves in ODT (#130): a dialog
+# instead of the file ends in save-as-asked. The saved file is an ODT with
+# the paragraph of the DOCX.
+description = "Portal: Save As, the portal picks a .odt; no question, an ODT with the paragraph"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "report.docx"
+action = "open-save-as"
+save_as = "saved.odt"
+dialog = "portal-mock"
+portal_response = "file"
+portal_delay_ms = "200"
+check = "zip-match"
+match_1 = 'mimetype ^application/vnd\.oasis\.opendocument\.text$'
+match_2 = 'content.xml Paragraph 0: the quick brown fox'
+expect = "saved-as-expected"
+screenshot = "on-failure"

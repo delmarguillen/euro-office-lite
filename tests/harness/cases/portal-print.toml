@@ -1,0 +1,15 @@
+# Printing through org.freedesktop.portal.Print: Ctrl+P writes the PDF, the
+# fake portal accepts the print dialog after 200 ms and keeps the PDF that
+# Print hands over. Its text has the paragraph.
+description = "Portal: Ctrl+P, the print dialog is accepted; the PDF handed to Print has the paragraph"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "print.docx"
+action = "open-print"
+dialog = "portal-mock"
+portal_response = "file"
+portal_delay_ms = "200"
+check = "pdf-text"
+match_1 = 'Paragraph 0: the quick brown fox'
+expect = "printed-as-expected"
+screenshot = "on-failure"

@@ -1,0 +1,14 @@
+# Export to PDF through the Save As of the portal: Ctrl+Shift+S, the portal
+# answers exported.pdf after 200 ms. The text of the PDF has the paragraph.
+description = "Portal: Save As, the portal picks a .pdf; the text of the PDF has the paragraph"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "paragraph.docx"
+action = "open-export-pdf"
+dialog = "portal-mock"
+portal_response = "file"
+portal_delay_ms = "200"
+check = "pdf-text"
+match_1 = 'Paragraph 0: the quick brown fox'
+expect = "exported-as-expected"
+screenshot = "on-failure"
