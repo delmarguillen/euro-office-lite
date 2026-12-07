@@ -6,7 +6,14 @@
 # Usage: package-x2t.sh OFFICIAL_ZIP X2T OUT_ZIP
 set -euo pipefail
 
-. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/lib.sh"
+
+# Git Bash has no zip: on Windows the zip is written by windows/package_x2t.py,
+# which does the same with x2t.exe.
+if is_windows; then
+    exec "$(python_cmd)" "$HERE/windows/package_x2t.py" "$1" "$2" "$3"
+fi
 
 OFFICIAL_ZIP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 X2T="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"

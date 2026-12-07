@@ -1,0 +1,4 @@
+# Nothing in this folder gets its line endings changed, on any system. The
+# patches, the scripts and the expected results are compared or applied byte for
+# byte, and Git for Windows would otherwise check them out with CR LF.
+* -text

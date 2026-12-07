@@ -15,6 +15,17 @@ if [ "${PLATFORM%%_*}" = "mac" ]; then
     exec "$(dirname "$0")/macos/use-official-frameworks.sh" "$WORK" "$OFFICIAL" "$PLATFORM"
 fi
 
+# On Windows x2t.exe links against import libraries, which the zip does not
+# have: they are made from its DLLs, with the librarian of the MSVC toolset.
+if [ "${PLATFORM%%_*}" = "win" ]; then
+    HERE="$(cd "$(dirname "$0")" && pwd)"
+    . "$HERE/lib.sh"
+    WORK="$(abs_dir "$WORK")"
+    OFFICIAL="$(abs_dir "$OFFICIAL")"
+    exec "$(python_cmd)" "$HERE/windows/msvc.py" "$WORK" "$(python_cmd)" "$HERE/windows/import_libs.py" \
+        "$OFFICIAL" "$WORK/core/build/lib/$PLATFORM" "$WORK/core/Common/3dParty/icu/$PLATFORM/build"
+fi
+
 # The libraries x2t loads (ADD_DEPENDENCY in X2tConverter.pri).
 LIBS="graphics kernel UnicodeConverter kernel_network Fb2File PdfFile HtmlFile2 EpubFile XpsFile OFDFile DjVuFile doctrenderer DocxRenderer IWorkFile HWPFile StarMathConverter ooxmlsignature"
 

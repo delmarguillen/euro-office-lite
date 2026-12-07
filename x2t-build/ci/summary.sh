@@ -6,8 +6,11 @@ echo "### $JOB"
 echo
 if [ "$(uname -s)" = "Darwin" ]; then
     echo "- Runner: $(sysctl -n hw.ncpu) CPU ($(sysctl -n machdep.cpu.brand_string)), $(sysctl -n hw.memsize | awk '{printf "%.1f GB RAM", $1/1073741824}'), macOS $(sw_vers -productVersion) $(uname -m), image ${ImageVersion:-?}"
-else
+elif [ "$(uname -s)" = "Linux" ]; then
     echo "- Runner: $(nproc) CPU, $(awk '/^MemTotal/{printf "%.1f GB RAM", $2/1048576} /^SwapTotal/{printf ", %.1f GB swap", $2/1048576}' /proc/meminfo), $(. /etc/os-release && echo "$PRETTY_NAME"), image ${ImageVersion:-?}"
+else
+    # Windows under Git Bash; what /proc/meminfo calls swap is the page file.
+    echo "- Runner: $(nproc) CPU ($(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)), $(awk '/^MemTotal/{printf "%.1f GB RAM", $2/1048576} /^SwapTotal/{printf ", %.1f GB page file", $2/1048576}' /proc/meminfo), $(cmd //c ver | tr -d '\r' | grep -m1 .), image ${ImageOS:-?} ${ImageVersion:-?}"
 fi
 if [ -f "$LOG_DIR/stages.csv" ]; then
     echo
