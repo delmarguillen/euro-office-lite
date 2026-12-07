@@ -227,6 +227,11 @@ case ok, 1 some case failed, 2 the harness could not run.
 - The log of an app is `js-debug-<start ms>-<pid>.log`. Windows gives the
   pid of an app that ended to a later process, so a log counts only when it
   began after run.ps1 started that pid (one second of margin).
+- In a presentation the editor of a fresh profile shows a "New: GIF
+  playback in slideshow mode" tip over the slide, which takes the Ctrl+S
+  that follows. Before the click in the middle of the window and before
+  Ctrl+S, run.ps1 presses its button through the page (`probes/close-tip.js`),
+  by its class and not by its label.
 
 ### The debugging channel (Windows)
 
@@ -557,6 +562,7 @@ start-screen.js            start=shown                      or hidden behind an 
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
+| `close-tip.js` | Windows, before typing: presses the button of every tip the editor shows over the document |
 
 ### The structure of a PDF (Linux)
 

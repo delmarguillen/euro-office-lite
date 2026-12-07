@@ -423,7 +423,7 @@ function Invoke-PageFunction($run, [string]$spec) {
     if ($name -eq 'start-click.js') {
         [System.IO.File]::AppendAllLines((Find-InstanceLog $run.ProcessId), [string[]]@('[RECOVER] load session=1', '[EO] Document ready: docType=word'))
     }
-    if ('start-click.js', 'word-update-fields.js', 'sheet-style-border.js' -contains $name) { return ('OK ' + $name) }
+    if ('close-tip.js', 'start-click.js', 'word-update-fields.js', 'sheet-style-border.js' -contains $name) { return ('OK ' + $name) }
     return (Get-FakeState $run.Case)
 }
 

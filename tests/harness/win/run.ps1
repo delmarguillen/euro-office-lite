@@ -360,6 +360,7 @@ function Edit-Document($run) {
     $window = Get-MainWindow $run.ProcessId
     if (-not (Set-Foreground $window)) { return $false }
     Start-Sleep -Milliseconds 500
+    Close-FeatureTip $run
     Click-WindowCenter $window
     Start-Sleep -Milliseconds 500
     Press-CaseButton $run
@@ -415,6 +416,7 @@ function Wait-StableFile([string]$path) {
 # not-in-foreground.
 function Save-Document($options, $run) {
     if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    Close-FeatureTip $run
     $run.LogLinesBefore = Get-LogLineCount $run.Log
     Send-Keys 'ctrl+s'
     $written = Wait-Until $options.SaveWait { Test-SaveWritten $run }

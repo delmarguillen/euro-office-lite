@@ -1,5 +1,6 @@
 # probe.ps1: what the Windows harness asks the page through the debugging
-# channel of cdp.ps1: the probes and the `do` of ..\probes.
+# channel of cdp.ps1: the probes and the `do` of ..\probes, and the tip of a
+# fresh profile.
 # Dot-sourced by run.ps1, never run on its own. Kept in ASCII, like lib.ps1.
 
 # --- probes and `do` --------------------------------------------------------------
@@ -192,4 +193,22 @@ function Recover-AndProbe($run) {
     Start-Sleep -Seconds 3
     Invoke-CaseProbe $run
     Copy-Item -LiteralPath $log -Destination (Join-Path $run.Dir 'app-restart.log') -Force
+}
+
+# --- the tip of a fresh profile -------------------------------------------------------
+
+# The presentation editor of a fresh profile shows "New: GIF playback in
+# slideshow mode" over the slide, and the tip takes the Ctrl+S that follows.
+# Its button is pressed through the page, whatever its label is in the
+# language of the editor. Nothing is done without the channel.
+function Close-FeatureTip($run) {
+    if (-not (Test-PageChannel)) { return }
+    try {
+        $answer = Invoke-PageFunction $run 'close-tip.js'
+    } catch {
+        Add-Note $run ('tip: ' + $_.Exception.Message)
+        return
+    }
+    if ($answer -ceq 'OK tips=0') { return }
+    Add-Note $run ('tip: ' + $answer)
 }
