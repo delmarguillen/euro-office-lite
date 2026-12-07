@@ -33,6 +33,13 @@ name: Harness (Windows)
 # there. Three more rounds remove a part of that state between the two
 # installs and must see it missing. upgrade.json of each round is uploaded on
 # every run; the output of upgrade.ps1 and the logs only when the job fails.
+#
+# A third job, msix-windows, installs the sideload test bundle of the build
+# (msix-sideload-test) and runs some cases against the installed package with
+# tests/harness/win/msix.ps1, which then checks the package identity in the
+# app log, that nothing was written in the install folder, and that the app's
+# data is in its folder of %LOCALAPPDATA%\Packages and nowhere else.
+# msix.json and the result.json of the cases are uploaded on every run.
 
 on:
   workflow_dispatch:
@@ -60,7 +67,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, harness, upgrade]
+        options: [all, harness, upgrade, msix]
 
   # After every Windows Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -87,7 +94,7 @@ jobs:
   harness-windows:
     if: >-
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'upgrade'
+      && inputs.jobs != 'upgrade' && inputs.jobs != 'msix'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -222,7 +229,7 @@ jobs:
   upgrade-windows:
     if: >-
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'harness'
+      && inputs.jobs != 'harness' && inputs.jobs != 'msix'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -346,5 +353,130 @@ jobs:
             ${{ runner.temp }}/upgrade.err.log
             ${{ runner.temp }}/upgrade/*/*.log
             ${{ runner.temp }}/upgrade/*/*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+  msix-windows:
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'harness' && inputs.jobs != 'upgrade'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      # A red architecture does not cancel the other.
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: windows-2025
+          - arch: aarch64
+            runner: windows-11-arm
+    env:
+      # Open, save and export to PDF with text: what a package changes.
+      MSIX_CASES: docx-export-pdf xlsx-export-pdf docx-edit-save xlsx-save pptx-edit-save odt-open docx-recover
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The job runs a package built from another branch: leave no
+          # token in .git/config.
+          persist-credentials: false
+
+      # One bundle for both architectures: Windows installs the package of
+      # the machine's.
+      - name: Download the sideload test bundle from the build run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: msix-sideload-test
+          path: msix/
+          repository: ${{ inputs.build_repository || github.repository }}
+          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate the inputs
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          python tests/harness/gen/mkinputs.py "$env:RUNNER_TEMP\harness-inputs"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Keep the privacy screen of a first sign-in from coming back
+        # As in harness-windows: the policy is for a second launch of the screen.
+        shell: pwsh
+        run: |
+          try {
+            $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+            if (-not (Test-Path -Path $key)) { New-Item -Path $key -Force | Out-Null }
+            Set-ItemProperty -Path $key -Name DisablePrivacyExperience -Type DWord -Value 1
+            Write-Output 'DisablePrivacyExperience = 1'
+          } catch {
+            Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
+          }
+
+      - name: Install the package and run the cases
+        # Below the job timeout, so the upload steps still run.
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          $bundle = @(Get-ChildItem -LiteralPath msix -Recurse -Filter '*.msixbundle')
+          $certificate = @(Get-ChildItem -LiteralPath msix -Recurse -Filter '*.cer')
+          if ($bundle.Count -ne 1 -or $certificate.Count -ne 1) {
+            Write-Output "ERROR: the artifact must hold one .msixbundle and one .cer, it holds $($bundle.Count) and $($certificate.Count)"
+            Get-ChildItem -LiteralPath msix -Recurse | Format-Table -AutoSize FullName, Length
+            exit 1
+          }
+          $inputs = Join-Path $env:RUNNER_TEMP 'harness-inputs'
+          $out = Join-Path $env:RUNNER_TEMP 'msix'
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\msix.ps1'
+          $stdout = Join-Path $env:RUNNER_TEMP 'msix.out.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'msix.err.log'
+          # As in harness-windows: a child process with both streams in files,
+          # whose exit status is the step's.
+          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Bundle "{1}" -Certificate "{2}" -Inputs "{3}" -Out "{4}" -Cases "{5}" -ClearDesktop' -f $script, $bundle[0].FullName, $certificate[0].FullName, $inputs, $out, $env:MSIX_CASES
+          $child = Start-Process powershell -ArgumentList $arguments -PassThru `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          # Reading the handle now keeps the exit code readable after the end.
+          $null = $child.Handle
+          # 30 minutes, below the step timeout.
+          $finished = $child.WaitForExit(1800000)
+          if (-not $finished) {
+            Write-Output "ERROR: msix.ps1 did not finish in 30 minutes; killing its process tree"
+            taskkill /T /F /PID $child.Id
+          }
+          Write-Output "::group::msix.ps1 standard error"
+          Get-Content -LiteralPath $stderr
+          Write-Output "::endgroup::"
+          Write-Output "::group::msix.ps1 standard output"
+          Get-Content -LiteralPath $stdout
+          Write-Output "::endgroup::"
+          if (-not $finished) { exit 2 }
+          Write-Output ('msix.ps1 exit status ' + $child.ExitCode)
+          exit $child.ExitCode
+
+      - name: Upload msix.json and result.json
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-windows-${{ matrix.arch }}-result-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/msix/msix.json
+            ${{ runner.temp }}/msix/cases/result.json
+          # There is none when the package could not be installed (exit 2).
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload logs and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-windows-${{ matrix.arch }}-diagnostics-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/msix.out.log
+            ${{ runner.temp }}/msix.err.log
+            ${{ runner.temp }}/msix/cases/*/app.log
+            ${{ runner.temp }}/msix/cases/*/app-restart.log
+            ${{ runner.temp }}/msix/cases/*/exported.txt
+            ${{ runner.temp }}/msix/cases/*/screen.png
           if-no-files-found: warn
           retention-days: 7

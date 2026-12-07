@@ -145,6 +145,21 @@ The jobs are red today because of known defects of the app, not of the
 harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
 opens instead of being refused. The cases stay as they are.
 
+The job `msix-windows` takes the artifact `msix-sideload-test` of the same
+build run instead: the sideload test bundle, with a fixed test identity, and
+the `.cer` of the certificate it was signed with. `win\msix.ps1` trusts that
+certificate for the machine, installs the bundle with `Add-AppxPackage` and
+runs some cases with `run.ps1` against the installed package: with
+`HARNESS_PACKAGE` set to its family name, the harness starts the app with
+the package identity (`IApplicationActivationManager`), and reads its
+settings and logs from `%LOCALAPPDATA%\Packages\<family>\`. It then checks
+that every log says `packaged=<family>`, that nothing under the install
+folder changed, that the V8 caches are in the package, that the app's data
+is in the package's folder, and that none of the app's folders exists in the
+real `%APPDATA%` or `%LOCALAPPDATA%`. It runs on `windows-2025` and
+`windows-11-arm`; `msix.json`, with each check, and the `result.json` of the
+cases are in the artifact `msix-windows-<arch>-result-<attempt>`.
+
 ## Windows
 
 `win/` is the same harness for the Windows app installed from the NSIS
