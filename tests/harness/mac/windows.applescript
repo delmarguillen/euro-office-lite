@@ -2,9 +2,9 @@
 -- process PID, and one "AXSheet<tab>TEXT" line per sheet of that window.
 -- TEXT is the name of the window. A dialog, a sheet, an alert or a file panel
 -- often has none: for a window that is not a standard one and for a sheet,
--- TEXT also has the values of its static texts and the names of its buttons,
--- joined by " / ". A value System Events does not have is left out, never
--- written as "missing value".
+-- TEXT also has the texts of the elements inside it (the values of its static
+-- texts, the names of its buttons), joined by " / ". A value System Events
+-- does not have is left out, never written as "missing value".
 --
 -- System Events gives back a process by its name, and two processes of the
 -- app share it: a reference it returned would reach the first one. So every
@@ -61,34 +61,62 @@ on describeSheet(targetPid, i, j)
 	return "AXSheet" & tab & my joined(found) & linefeed
 end describeSheet
 
--- The values of the static texts and the names of the buttons of the element
--- and of its groups, two levels down: the message of an alert, the labels and
--- buttons of a file panel. Each query starts from the specifier of the
--- element, so it still names the process by its pid.
+-- The values and the names of the elements inside the element, four levels
+-- down, whatever their class: the message of an alert, the labels and buttons
+-- of a file panel. An alert puts them under elements that are not groups.
+-- Each query starts from the specifier of the element, so it still names the
+-- process by its pid.
 on contentTexts(element)
 	set found to {}
 	tell application "System Events"
 		try
-			set found to found & my nonEmpty(value of every static text of element)
+			set found to found & my textsOf(value of every UI element of element)
 		end try
 		try
-			set found to found & my nonEmpty(name of every button of element)
+			set found to found & my textsOf(name of every UI element of element)
 		end try
 		try
-			set found to found & my nonEmpty(my flattened(value of every static text of every group of element))
+			set found to found & my textsOf(value of every UI element of every UI element of element)
 		end try
 		try
-			set found to found & my nonEmpty(my flattened(name of every button of every group of element))
+			set found to found & my textsOf(name of every UI element of every UI element of element)
 		end try
 		try
-			set found to found & my nonEmpty(my flattened(value of every static text of every group of every group of element))
+			set found to found & my textsOf(value of every UI element of every UI element of every UI element of element)
 		end try
 		try
-			set found to found & my nonEmpty(my flattened(name of every button of every group of every group of element))
+			set found to found & my textsOf(name of every UI element of every UI element of every UI element of element)
+		end try
+		try
+			set found to found & my textsOf(value of every UI element of every UI element of every UI element of every UI element of element)
+		end try
+		try
+			set found to found & my textsOf(name of every UI element of every UI element of every UI element of every UI element of element)
 		end try
 	end tell
-	return found
+	return my withoutRepeats(found)
 end contentTexts
+
+-- The texts of a list of lists, flat: a number or a flag (the value of a
+-- check box) is not text.
+on textsOf(values)
+	set kept to {}
+	repeat with v in my flattened(values)
+		set t to contents of v
+		if class of t is text and t is not "" then set end of kept to t
+	end repeat
+	return kept
+end textsOf
+
+-- The texts in their order, each once: a button gives the same text as its
+-- value and as its name.
+on withoutRepeats(pieces)
+	set kept to {}
+	repeat with t in pieces
+		if kept does not contain {contents of t} then set end of kept to contents of t
+	end repeat
+	return kept
+end withoutRepeats
 
 -- A list of lists, at any depth, as one list.
 on flattened(values)

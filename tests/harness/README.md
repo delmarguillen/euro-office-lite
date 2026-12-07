@@ -283,7 +283,8 @@ Exit status as in run.sh.
   their sheets (`mac/windows.applescript`). A sheet, an alert or a file panel
   often has no name: its text is then the values of its static texts and the
   names of its buttons, as "Could not open file / This file is already open
-  in another window. … / OK", down to three levels of groups.
+  in another window. … / OK", from the elements four levels down, whatever
+  their class.
 - Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and
   writes the name into the name field through System Events
   (`mac/save-name.applescript`): a `/` typed into the name field opens Go to
