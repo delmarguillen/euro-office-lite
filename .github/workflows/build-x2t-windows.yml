@@ -10,8 +10,9 @@ name: Build x2t for Windows from source
 #            SDKs, CPU, memory, disk and Python.
 #   build    boost, the ICU headers, the static libraries and x2t.exe, linked
 #            against import libraries made from the DLLs of the official zip.
-#            First at the tag, to compare the result with the official x2t.exe;
-#            then with the patches. Artifact: the official zip with our x2t.exe.
+#            First at the tag, which must give the official x2t.exe apart from
+#            its signature, checksum and time stamps; then with the patches.
+#            Artifact: the official zip with our x2t.exe.
 #   verify   version, DLLs asked for and DLLs loaded, the tests of the patches
 #            and the ODF round trip against the official x2t.exe.
 #   compare  a push builds on two runners (copies a and b); their zips must be
@@ -181,13 +182,21 @@ jobs:
           cp "$WORK/core/build/bin/$X2T_PLATFORM/x2t.exe" "$OUT/at-tag/x2t-at-tag-windows-$ARCH.exe"
           echo "- $(grep -m1 '^Year in the copyright line' "$LOGS/x2t-at-tag.log" | tr -d '\r')" >> "$LOGS/facts.md"
 
-      # A report, not a check: the signature and the link time alone make the two files different.
+      # The check that the toolchain is the official one: without patches the build
+      # gives the official x2t.exe, apart from its signature, checksum and time stamps.
       - name: Compare x2t at the tag with the official one
+        id: identity
+        continue-on-error: true
         run: |
           x2t-build/ci/stage.sh "$LOGS" compare-official python x2t-build/windows/compare_official.py "$OUT/at-tag/x2t-at-tag-windows-$ARCH.exe" "$WORK/official/x2t.exe" ||
             echo "::warning::the comparison with the official x2t.exe could not be made"
           cat "$LOGS/compare-official.log"
-          echo "- x2t.exe at the tag against the official one: $(tail -1 "$LOGS/compare-official.log" | tr -d '\r')" >> "$LOGS/facts.md"
+          RESULT="$(tail -1 "$LOGS/compare-official.log" | tr -d '\r')"
+          echo "- x2t.exe at the tag against the official one: $RESULT" >> "$LOGS/facts.md"
+          case "$RESULT" in
+            SAME:*) ;;
+            *) echo "::error::x2t.exe at the tag is not the official one: $RESULT"; exit 1 ;;
+          esac
 
       # The same objects linked again, now with /Brepro: what that option changes.
       - name: Link x2t at the tag again, with /Brepro
@@ -276,9 +285,9 @@ jobs:
           retention-days: 14
 
       - name: Fail when a check did not pass
-        if: steps.known.outcome == 'failure' || steps.zip.outcome == 'failure'
+        if: steps.identity.outcome == 'failure' || steps.known.outcome == 'failure' || steps.zip.outcome == 'failure'
         run: |
-          echo "::error::known result: ${{ steps.known.outcome }}, zip: ${{ steps.zip.outcome }}. See x2t-build/README.md."
+          echo "::error::x2t at the tag: ${{ steps.identity.outcome }}, known result: ${{ steps.known.outcome }}, zip: ${{ steps.zip.outcome }}. See x2t-build/README.md."
           exit 1
 
   verify:

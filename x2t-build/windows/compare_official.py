@@ -10,8 +10,8 @@ checksum and the time stamps left out.
 Where the code of the two has the same size, it also says how the bytes differ:
 when the linker only moved the data, every difference is an address that is
 higher or lower by the same amount, and the instructions are the same.
-The last line starts with SAME or DIFFERENT. The exit code is 0 either way: the
-comparison is a report, not a check.
+The last line starts with SAME or DIFFERENT. The exit code is 0 either way: who
+calls it decides. The workflow asks for SAME for the build at the tag.
 
 Usage: compare_official.py OUR_EXE OFFICIAL_EXE [OUR_NAME OFFICIAL_NAME]
        compare_official.py --rows OFFICIAL_EXE OUR_EXE     rows for the table of verify.sh
