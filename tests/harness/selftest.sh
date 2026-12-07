@@ -1,6 +1,7 @@
 #!/bin/bash
 # selftest.sh: checks, without the app, the parts of run.sh that ask the page
-# for its state and read the structure of a PDF, fetch_release.py, and the
+# for its state and read the structure of a PDF, the validators and the second
+# readers of a saved package (xlsx-model, zip-xpath), fetch_release.py, and the
 # checks of upgrade.sh with the app replaced by stubs. Needs bash 4 and python3;
 # a check that needs node, pdffonts, mutool or pdftotext is skipped without it.
 # Exit status: 0 every check passed, 1 otherwise.
@@ -364,6 +365,237 @@ EOF
   ! PATH=$T/bin:$PATH in_run_sh pdf_fonts any.pdf >/dev/null
 }
 
+# --- the validators and the second readers of a saved package -------------------------
+
+# Stand-ins for the validators: ooxml-validator prints FAKE_OOXML, odfvalidator
+# prints FAKE_ODF and exits FAKE_ODF_EXIT.
+make_fake_validators() {
+  mkdir -p "$T/validators/bin"
+  cat > "$T/validators/bin/ooxml-validator" <<'EOF2'
+#!/bin/sh
+cat "$FAKE_OOXML"
+EOF2
+  cat > "$T/validators/bin/odfvalidator" <<'EOF2'
+#!/bin/sh
+cat "$FAKE_ODF"
+exit "${FAKE_ODF_EXIT:-0}"
+EOF2
+  chmod +x "$T/validators/bin/"*
+  echo '[]' > "$T/ooxml.json"
+  : > "$T/odf.txt"
+}
+
+# make_package FILE PART=TEXT...: a stored ZIP with those parts.
+make_package() {
+  python3 - "$@" <<'EOF2'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as package:
+    for item in sys.argv[2:]:
+        name, _, text = item.partition('=')
+        package.writestr(name, text)
+EOF2
+}
+
+make_docx() {
+  make_package "$1" '[Content_Types].xml=<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>' \
+    '_rels/.rels=<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>' \
+    "word/document.xml=${2:-<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r><w:t>Harness75</w:t></w:r></w:p></w:body></w:document>}"
+}
+
+make_ods() {
+  make_package "$1" 'mimetype=application/vnd.oasis.opendocument.spreadsheet' \
+    'META-INF/manifest.xml=<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>' \
+    "content.xml=${2:-<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:spreadsheet><table:table><table:table-row><table:table-cell office:value=\"1234.5\" office:value-type=\"float\"><text:p>1234.5</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>}"
+}
+
+# in_check_sh COMMAND...: runs COMMAND with the functions of run.sh, the
+# validators of CHECK_VALIDATORS (the stand-ins by default) and a case made of
+# CASE_CHECK, CASE_VALIDATE and CASE_MATCH_1 to CASE_MATCH_3.
+in_check_sh() {
+  (
+    . "$HARNESS/run.sh"
+    HARNESS_VALIDATORS=${CHECK_VALIDATORS-$T/validators}
+    HARNESS_PLATFORM=${CHECK_PLATFORM:-linux}
+    declare -A CASE=()
+    CASE[check]=${CASE_CHECK:-zip-match}
+    [ -n "${CASE_VALIDATE:-}" ] && CASE[validate]=$CASE_VALIDATE
+    [ -n "${CASE_MATCH_1:-}" ] && CASE[match_1]=$CASE_MATCH_1
+    [ -n "${CASE_MATCH_2:-}" ] && CASE[match_2]=$CASE_MATCH_2
+    [ -n "${CASE_MATCH_3:-}" ] && CASE[match_3]=$CASE_MATCH_3
+    "$@"
+  )
+}
+
+# Prints "OBSERVED | DETAIL" once the saved FILE is judged.
+saved_outcome() {
+  check_saved "$1" ""
+  echo "$OBSERVED | $DETAIL"
+}
+
+# One finding of OOXML-Validator that known.tsv has.
+known_ooxml_finding() {
+  cat <<'EOF2'
+[{"Description": "The element has incomplete content. List of possible elements expected: <http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes:bool>,<http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes:bstr>.", "Path": {"XPath": "/ap:Properties[1]/ap:HeadingPairs[1]/vt:vector[1]", "PartUri": "/docProps/app.xml"}, "Id": "Sch_IncompleteContentExpectingComplex", "ErrorType": "Schema"}]
+EOF2
+}
+
+test_known_finding_passes() {
+  local doc=$T/known/edit.docx outcome
+  mkdir -p "$T/known"
+  make_docx "$doc" || return 1
+  known_ooxml_finding > "$T/ooxml.json"
+  outcome=$(FAKE_OOXML=$T/ooxml.json CASE_VALIDATE=ooxml CASE_MATCH_1='word/document.xml Harness75' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-as-expected | validate ooxml: x2t-app-empty-vector x1" ] || { echo "     $outcome"; return 1; }
+  grep -q $'\tknown\tx2t-app-empty-vector\t' "$T/known/validate.txt"
+}
+
+test_new_finding_fails() {
+  local doc=$T/new/edit.docx outcome
+  mkdir -p "$T/new"
+  make_docx "$doc" || return 1
+  echo '[{"Description": "The element has unexpected child element w:bogus.", "Path": {"XPath": "/w:document[1]", "PartUri": "/word/document.xml"}, "Id": "Sch_UnexpectedElementContentExpectingComplex", "ErrorType": "Schema"}]' > "$T/ooxml.json"
+  outcome=$(FAKE_OOXML=$T/ooxml.json CASE_VALIDATE=ooxml CASE_MATCH_1='word/document.xml Harness75' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-invalid | new findings: /word/document.xml: The element has unexpected child element w:bogus." ] || { echo "     $outcome"; return 1; }
+}
+
+# A known message on another part, or in another format, is new.
+test_known_entry_is_narrow() {
+  local doc=$T/narrow/edit.docx
+  mkdir -p "$T/narrow"
+  make_docx "$doc" || return 1
+  known_ooxml_finding | sed 's|/docProps/app.xml|/docProps/custom.xml|' > "$T/ooxml.json"
+  FAKE_OOXML=$T/ooxml.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$doc" > /dev/null 2>&1
+  [ $? -eq 1 ] || return 1
+  printf '%s\n' "$T/narrow.odt:  Error: element \"manifest:manifest\" is missing \"version\" attribute" > "$T/odf.txt"
+  make_ods "$T/narrow/cells.ods" || return 1
+  sed -i "s|$T/narrow.odt|$T/narrow/cells.ods/content.xml|" "$T/odf.txt"
+  FAKE_ODF=$T/odf.txt FAKE_ODF_EXIT=2 python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/narrow/cells.ods" > /dev/null 2>&1
+  [ $? -eq 1 ]
+}
+
+# A file that is not a whole package is new whatever the validator says.
+test_broken_package_fails() {
+  local doc=$T/broken/edit.docx out
+  mkdir -p "$T/broken"
+  make_docx "$doc" || return 1
+  head -c 100 "$doc" > "$T/broken/cut.docx"
+  out=$(FAKE_OOXML=$T/ooxml.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/broken/cut.docx" 2>/dev/null)
+  [ $? -eq 1 ] || return 1
+  [[ $out == *$'\tnew\t-\tpackage\t-\tunreadable\tnot a whole ZIP'* ]] || return 1
+  make_package "$T/broken/parts.docx" 'word/document.xml=<x/>' || return 1
+  out=$(FAKE_OOXML=$T/ooxml.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/broken/parts.docx" 2>/dev/null)
+  [[ $out == *$'\tunreadable\tno [Content_Types].xml, _rels/.rels' ]]
+}
+
+# odfvalidator says Fatal, and exits 0, for a package it cannot read.
+test_odf_fatal_fails() {
+  local out
+  make_ods "$T/fatal.ods" || return 1
+  echo "$T/fatal.ods:  Fatal: The ODF package shall be a ZIP file!" > "$T/odf.txt"
+  out=$(FAKE_ODF=$T/odf.txt python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/fatal.ods" 2>/dev/null)
+  [ $? -eq 1 ] || return 1
+  [[ $out == *$'\tnew\t-\todf\t-\tunreadable\tThe ODF package shall be a ZIP file!' ]]
+}
+
+test_no_validator() {
+  local doc=$T/none/cells.ods outcome
+  mkdir -p "$T/none"
+  make_ods "$doc" || return 1
+  outcome=$(CHECK_VALIDATORS=$T/no-validators CASE_VALIDATE=odf CASE_MATCH_1='content.xml 1234.5' in_check_sh saved_outcome "$doc")
+  [[ $outcome == "no-validator | "*"no $T/no-validators/bin/odfvalidator"* ]] || { echo "     $outcome"; return 1; }
+  # The validators run on Linux only: elsewhere the check alone judges.
+  outcome=$(CHECK_PLATFORM=macos CHECK_VALIDATORS=$T/no-validators CASE_VALIDATE=odf CASE_MATCH_1='content.xml 1234.5' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-as-expected | validate: not run on macos" ] || { echo "     $outcome"; return 1; }
+  outcome=$(CASE_VALIDATE=ooxml CASE_MATCH_1='content.xml 1234.5' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "bad-case-file | validate = ooxml for a .ods" ]
+}
+
+test_zip_xpath() {
+  local doc=$T/xpath/cells.ods outcome
+  mkdir -p "$T/xpath"
+  make_ods "$doc" || return 1
+  outcome=$(CASE_CHECK=zip-xpath CASE_MATCH_1="content.xml .//table:table-row[1]/table:table-cell[1][@office:value-type='float'][@office:value='1234.5']" \
+    CASE_MATCH_2="content.xml .//table:table-cell/text:p[.='1234.5']" in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-as-expected | " ] || { echo "     $outcome"; return 1; }
+  outcome=$(CASE_CHECK=zip-xpath CASE_MATCH_1="content.xml .//table:table-cell[@office:value='99']" in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-missing-content | not found: content.xml .//table:table-cell[@office:value='99']" ] || { echo "     $outcome"; return 1; }
+  outcome=$(CASE_CHECK=zip-xpath CASE_MATCH_1="content.xml .//q:cell" in_check_sh saved_outcome "$doc")
+  [[ $outcome == "xpath-failed | bad path"* ]] || { echo "     $outcome"; return 1; }
+  outcome=$(CASE_CHECK=zip-xpath CASE_MATCH_1="styles.xml .//table:table" in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "xpath-failed | no part styles.xml" ]
+}
+
+has_openpyxl() {
+  "$(in_check_sh model_python)" -c 'import openpyxl' 2>/dev/null
+}
+
+test_xlsx_model() {
+  local doc=$T/model/cells.xlsx outcome
+  mkdir -p "$T/model"
+  python3 "$HARNESS/gen/mkxlsx.py" "$doc" || return 1
+  outcome=$(CASE_CHECK=xlsx-model CASE_MATCH_1='^A1\.value=1234\.5$' CASE_MATCH_2='^B1\.format=#,##0\.00$' \
+    CASE_MATCH_3='^C1\.value=2026-03-05T00:00:00$' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = "saved-as-expected | " ] || { echo "     $outcome"; return 1; }
+  outcome=$(CASE_CHECK=xlsx-model CASE_MATCH_1='^A2\.value=Harness75$' in_check_sh saved_outcome "$doc")
+  [ "$outcome" = 'saved-missing-content | not found: ^A2\.value=Harness75$' ] || { echo "     $outcome"; return 1; }
+  head -c 200 "$doc" > "$T/model/cut.xlsx"
+  outcome=$(CASE_CHECK=xlsx-model CASE_MATCH_1='^A1' in_check_sh saved_outcome "$T/model/cut.xlsx")
+  [[ $outcome == "model-failed | openpyxl cannot read"* ]] || { echo "     $outcome"; return 1; }
+}
+
+# The real validators, when install.sh put them in $HARNESS_VALIDATORS: a
+# document whose main part is not XML is new for each of them.
+real_validators() { echo "${HARNESS_VALIDATORS:-$HOME/eol-validators}"; }
+
+has_real_validators() {
+  [ -x "$(real_validators)/bin/ooxml-validator" ] && [ -x "$(real_validators)/bin/odfvalidator" ]
+}
+
+test_real_validators_fail_broken_files() {
+  local out
+  mkdir -p "$T/real"
+  make_docx "$T/real/text.docx" 'not XML' || return 1
+  make_ods "$T/real/text.ods" 'not XML' || return 1
+  out=$(python3 "$HARNESS/validators/validate.py" --tools "$(real_validators)" "$T/real/text.docx" "$T/real/text.ods")
+  [ $? -eq 1 ] || { echo "     $out"; return 1; }
+  grep -q "^$T/real/text.docx"$'\tnew' <<< "$out" || { echo "     no new finding for the docx: $out"; return 1; }
+  grep -q "^$T/real/text.ods"$'\tnew' <<< "$out" || { echo "     no new finding for the ods: $out"; return 1; }
+}
+
+# Every line of known.tsv reads, and names a cause of its own.
+test_known_list() {
+  python3 - "$HARNESS/validators/known.tsv" <<'EOF2'
+import sys
+sys.path.insert(0, sys.argv[1].rsplit('/', 1)[0])
+import validate
+entries = validate.read_known(sys.argv[1])
+causes = [entry['cause'] for entry in entries]
+assert entries, 'no entry'
+assert len(causes) == len(set(causes)), 'a cause twice'
+for entry in entries:
+    assert entry['tool'] in ('ooxml', 'odf'), entry['tool']
+    assert entry['reason'], entry['cause']
+EOF2
+}
+
+# A case with validate saves a package of that format, and the cases judged by
+# the second readers are for Linux alone.
+test_validate_cases() {
+  local file check validate input
+  for file in "$HARNESS"/cases/*.toml; do
+    check=$(sed -n -E 's/^check = "(.*)"$/\1/p' "$file")
+    validate=$(sed -n -E 's/^validate = "(.*)"$/\1/p' "$file")
+    input=$(sed -n -E 's/^input = "(.*)"$/\1/p' "$file")
+    if [ "$check" = xlsx-model ] || [ "$check" = zip-xpath ]; then
+      grep -q '^platforms = "linux"$' "$file" || { echo "     $file: not for linux alone"; return 1; }
+    fi
+    [ -n "$validate" ] || continue
+    [[ $check =~ ^(zip-match|xlsx-model|zip-xpath)$ ]] || { echo "     $file: validate with check $check"; return 1; }
+    [ "$(in_check_sh validator_of "$input")" = "$validate" ] || { echo "     $file: validate $validate for $input"; return 1; }
+  done
+}
+
 # --- the checks of upgrade.sh, with the app replaced by stubs -------------------------
 
 # in_upgrade_sh LOSE COMMAND...: runs COMMAND with the functions of upgrade.sh
@@ -477,6 +709,7 @@ test_upgrade_recent_partial_loss() {
 }
 
 make_fake_inspector
+make_fake_validators
 
 check "every script parses" test_syntax
 check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
@@ -498,6 +731,27 @@ check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state
 check_with "pdffonts mutool pdftotext" "pdf-structure: its outcomes" test_pdf_structure_outcomes
 check "the table of pdffonts reads from its right end" test_pdf_font_table
+check "validators: a known finding does not fail the case" test_known_finding_passes
+check "validators: a new finding fails the case, named" test_new_finding_fails
+check "validators: a known message on another part or format is new" test_known_entry_is_narrow
+check "validators: a cut or partless package is new" test_broken_package_fails
+check "validators: a Fatal of odfvalidator is new" test_odf_fatal_fails
+check "validators: none installed, another system, another format" test_no_validator
+check "validators: every known entry reads and has a cause of its own" test_known_list
+check "validators: cases with validate save that format; second readers are for Linux" test_validate_cases
+check "zip-xpath: found, not found, a bad path, a missing part" test_zip_xpath
+if has_openpyxl; then
+  check "xlsx-model: found, not found, a cut file" test_xlsx_model
+else
+  SKIPPED=$(( SKIPPED + 1 ))
+  echo "skip xlsx-model (no openpyxl)"
+fi
+if has_real_validators; then
+  check "validators: the real ones find a docx and an ods whose main part is not XML" test_real_validators_fail_broken_files
+else
+  SKIPPED=$(( SKIPPED + 1 ))
+  echo "skip the real validators (none in $(real_validators))"
+fi
 check "upgrade.sh: a new version that does not start fails the round" test_upgrade_start_failed
 check "upgrade.sh: recent-kept sees one recent file lost, before Recover adds it back" test_upgrade_recent_partial_loss
 
