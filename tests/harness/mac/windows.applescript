@@ -5,63 +5,67 @@
 -- TEXT also has the values of its static texts and the names of its buttons,
 -- joined by " / ". A value System Events does not have is left out, never
 -- written as "missing value".
+--
+-- System Events gives back a process by its name, and two processes of the
+-- app share it: a reference it returned would reach the first one. So every
+-- query names the process by its pid again, and keeps no reference.
 on run argv
 	set targetPid to (item 1 of argv) as integer
 	set out to ""
 	tell application "System Events"
-		set procs to (every application process whose unix id is targetPid)
-		if procs is {} then return ""
-		set appWindows to windows of (item 1 of procs)
+		if not (exists (first application process whose unix id is targetPid)) then return ""
+		set windowCount to count windows of (first application process whose unix id is targetPid)
 	end tell
-	repeat with w in appWindows
-		set out to out & my describe(w, "") & linefeed
-		repeat with s in my sheetsOf(w)
-			set out to out & my describe(s, "AXSheet") & linefeed
-		end repeat
+	repeat with i from 1 to windowCount
+		set out to out & my describeWindow(targetPid, i)
 	end repeat
 	return out
 end run
 
-on describe(element, fixedRole)
-	set elementRole to fixedRole
-	if elementRole is "" then set elementRole to my subroleOf(element)
-	set found to my nameOf(element)
-	if elementRole is not "AXStandardWindow" then set found to found & my contentTexts(element, 3)
-	return elementRole & tab & my joined(found)
-end describe
-
-on sheetsOf(element)
+-- The line of window I and the lines of its sheets.
+on describeWindow(targetPid, i)
+	set windowRole to ""
+	set found to {}
+	set sheetCount to 0
 	tell application "System Events"
-		try
-			return sheets of element
-		end try
+		tell window i of (first application process whose unix id is targetPid)
+			try
+				set windowRole to my textOf(subrole)
+			end try
+			try
+				set found to my nonEmpty({name})
+			end try
+			if windowRole is not "AXStandardWindow" then set found to found & my contentTexts(it)
+			try
+				set sheetCount to count sheets
+			end try
+		end tell
 	end tell
-	return {}
-end sheetsOf
+	set out to windowRole & tab & my joined(found) & linefeed
+	repeat with j from 1 to sheetCount
+		set out to out & my describeSheet(targetPid, i, j)
+	end repeat
+	return out
+end describeWindow
 
-on subroleOf(element)
+on describeSheet(targetPid, i, j)
+	set found to {}
 	tell application "System Events"
-		try
-			return my textOf(subrole of element)
-		end try
+		tell sheet j of window i of (first application process whose unix id is targetPid)
+			try
+				set found to my nonEmpty({name})
+			end try
+			set found to found & my contentTexts(it)
+		end tell
 	end tell
-	return ""
-end subroleOf
+	return "AXSheet" & tab & my joined(found) & linefeed
+end describeSheet
 
--- {} or a list with the name of the element.
-on nameOf(element)
-	tell application "System Events"
-		try
-			return my nonEmpty({name of element})
-		end try
-	end tell
-	return {}
-end nameOf
-
--- The values of the static texts and the names of the buttons of the element,
--- and of its groups down to DEPTH levels: the message of an alert, the labels
--- and buttons of a file panel.
-on contentTexts(element, depth)
+-- The values of the static texts and the names of the buttons of the element
+-- and of its groups, two levels down: the message of an alert, the labels and
+-- buttons of a file panel. Each query starts from the specifier of the
+-- element, so it still names the process by its pid.
+on contentTexts(element)
 	set found to {}
 	tell application "System Events"
 		try
@@ -70,18 +74,31 @@ on contentTexts(element, depth)
 		try
 			set found to found & my nonEmpty(name of every button of element)
 		end try
-		set innerGroups to {}
 		try
-			set innerGroups to every group of element
+			set found to found & my nonEmpty(my flattened(value of every static text of every group of element))
+		end try
+		try
+			set found to found & my nonEmpty(my flattened(name of every button of every group of element))
+		end try
+		try
+			set found to found & my nonEmpty(my flattened(value of every static text of every group of every group of element))
+		end try
+		try
+			set found to found & my nonEmpty(my flattened(name of every button of every group of every group of element))
 		end try
 	end tell
-	if depth > 1 then
-		repeat with g in innerGroups
-			set found to found & my contentTexts(g, depth - 1)
-		end repeat
-	end if
 	return found
 end contentTexts
+
+-- A list of lists, at any depth, as one list.
+on flattened(values)
+	if class of values is not list then return {values}
+	set flat to {}
+	repeat with v in values
+		set flat to flat & my flattened(contents of v)
+	end repeat
+	return flat
+end flattened
 
 -- The items of a list that are text and not empty, as text.
 on nonEmpty(values)
