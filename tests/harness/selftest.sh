@@ -266,6 +266,19 @@ test_dialog_of_the_case() {
   [ "$(CASE_DIALOG_MATCH='not open' in_run_sh case_dialog_outcome)" = "7 Could not open file" ]
 }
 
+# The assertion a web process aborted on is in the detail of the case.
+abort_outcome() {
+  DETAIL=""
+  note_app_abort "$1"
+  echo "[$DETAIL]"
+}
+
+test_app_abort_is_noted() {
+  printf '%s\n' '[EO] Document ready' "unique_ptr.h:719: x: Assertion 'get() != pointer()' failed." > "$T/abort.log"
+  [ "$(in_run_sh abort_outcome "$T/abort.log")" = "[app log: Assertion 'get() != pointer()' failed]" ] || return 1
+  [ "$(in_run_sh abort_outcome "$HARNESS/README.md")" = "[]" ]
+}
+
 # --- the tip of the presentation editor ----------------------------------------------
 
 # Prints what close_feature_tip logged, with OUT in the folder of the test.
@@ -570,6 +583,7 @@ check "a do that answers OK goes on" test_do_ok
 check "a do that throws: do-failed with its reason" test_do_error_fails
 check "a do the inspector never ran: probe-failed" test_do_without_page_is_a_probe_failure
 check "the dialog of the case is the first whose text has its dialog_match" test_dialog_of_the_case
+check "the assertion the app aborted on is noted" test_app_abort_is_noted
 check_with node "the Got it of the tip of a presentation is pressed" test_tip_closed_in_a_presentation
 check_with node "no tip, or a tip with another button: nothing pressed, and said" test_no_tip_or_another_button
 check "a document that is not a presentation is not asked for the tip" test_no_tip_outside_a_presentation

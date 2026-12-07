@@ -1076,6 +1076,15 @@ clear_new_recovery() {
   done < <(recover_entries)
 }
 
+# note_app_abort LOG: the assertion that stopped the app or its web process,
+# when its log has one. WebKitGTK writes it there before it aborts.
+note_app_abort() {
+  local line
+  line=$(grep -m1 -o "Assertion '.*' failed" "$1" 2>/dev/null)
+  [ -n "$line" ] && note "app log: $line"
+  return 0
+}
+
 RESULTS=()
 
 record_case() {
@@ -1147,6 +1156,7 @@ run_case() {
   [ -n "$RESTARTED_PID" ] && pid=$RESTARTED_PID
   ok=false
   [ "$OBSERVED" = "$expected" ] && ok=true
+  [ "$ok" = true ] || note_app_abort "$app_log"
   if wants_screenshot "$ok"; then
     shot=$name/screen.png
     screenshot "$OUT/$shot" || shot=""
