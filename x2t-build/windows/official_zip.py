@@ -11,9 +11,11 @@ next to them, because neither zip has it. Here:
     these import in turn, from RUNTIME_DIR: the arm64 folder of the runtime of
     a Visual Studio (VC/Redist/MSVC/<version>/arm64/Microsoft.VC143.CRT), or
     "auto" for the newest one of the Visual Studio of this host;
-  - every program and DLL has to be plain arm64 (not ARM64EC or ARM64X), and
-    every DLL it imports has to be in the zip, be an API set or, on Windows,
-    be in System32.
+  - every program and DLL of converter/ has to be plain arm64 (not ARM64EC or
+    ARM64X: those hold x64 code as well). The DLLs of the runtime may be
+    ARM64X, as Visual Studio ships them for arm64: a plain arm64 process uses
+    their arm64 code only. Every DLL a file imports has to be in the zip, be an
+    API set or, on Windows, be in System32.
 The same inputs give the same zip: the entries are sorted by name, each file
 of converter/ keeps its date, the runtime gets the date of x2t.exe, and there
 are no extra fields. The compression is the zlib of Python, at level 9.
@@ -87,12 +89,12 @@ def converter_files(desktop):
     return files
 
 
-def read_pe(name, data):
-    """The PE of a file of the zip, checked to be plain arm64."""
+def read_pe(name, data, runtime=()):
+    """The PE of a file of the zip, checked to be arm64: plain, or ARM64X for a DLL of the runtime."""
     pe = PE(name, data)
     if pe.machine != MACHINE:
         sys.exit("ERROR: " + name + " is for " + pe.machine + ", not for " + MACHINE)
-    if pe.hybrid():
+    if pe.hybrid() and not (pe.hybrid() == "ARM64X" and name.lower() in runtime):
         sys.exit("ERROR: " + name + " is " + pe.hybrid() + ", not plain " + MACHINE)
     return pe
 
@@ -110,7 +112,7 @@ def runtime_files(files, runtime_dir):
     queue = [(name, data) for name, (data, _) in files.items() if is_program(name)]
     while queue:
         name, data = queue.pop()
-        for dll, _ in read_pe(name, data).imports():
+        for dll, _ in read_pe(name, data, available).imports():
             low = dll.lower()
             if low in inside or low in wanted or low not in available:
                 continue
@@ -120,7 +122,7 @@ def runtime_files(files, runtime_dir):
     return wanted
 
 
-def check_closure(contents):
+def check_closure(contents, runtime):
     """Every DLL a file imports is in the zip, an API set or a DLL of Windows. Returns those of Windows."""
     inside = set(name.lower() for name in contents)
     system32 = os.path.join(os.environ.get("SystemRoot", ""), "System32") if os.name == "nt" else None
@@ -128,7 +130,7 @@ def check_closure(contents):
     for name, data in sorted(contents.items()):
         if not is_program(name):
             continue
-        for dll, _ in read_pe(name, data).imports():
+        for dll, _ in read_pe(name, data, runtime).imports():
             low = dll.lower()
             if low in inside or low.startswith("api-ms-win-") or low.startswith("ext-ms-win-"):
                 continue
@@ -179,16 +181,20 @@ def main():
     for dll, data in runtime.items():
         contents[dll] = data
         dates[dll] = files["x2t.exe"][1]
-    windows = check_closure(contents)
+    windows = check_closure(contents, runtime)
     data = write_zip(contents, dates, out_zip)
 
     print("Visual C++ runtime: " + runtime_dir)
-    print("| file | from | version | size | sha256 |")
-    print("|---|---|---|---|---|")
+    print("| file | from | machine | version | size | sha256 |")
+    print("|---|---|---|---|---|---|")
     for name in sorted(contents, key=lambda item: item.lower()):
         origin = "runtime" if name in runtime else FOLDER
-        version = read_pe(name, contents[name]).file_version() if is_program(name) else ""
-        print("| %s | %s | %s | %d | %s |" % (name, origin, version or "", len(contents[name]), sha256(contents[name])))
+        machine, version = "", ""
+        if is_program(name):
+            pe = read_pe(name, contents[name], runtime)
+            machine, version = pe.hybrid() or pe.machine, pe.file_version() or ""
+        print("| %s | %s | %s | %s | %d | %s |" % (name, origin, machine, version, len(contents[name]),
+                                                   sha256(contents[name])))
     print()
     print("DLLs of Windows the files import: " + " ".join(windows))
     print("x2t.exe: version %s, sha256 %s" % (read_pe("x2t.exe", contents["x2t.exe"]).file_version(),

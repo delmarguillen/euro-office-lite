@@ -443,7 +443,7 @@ natively. What differs from x64:
 
 | | x64 | arm64 |
 |---|---|---|
-| The official zip | `x2t-binaries-windows-x64-10.0.0.169.zip` of the dependencies release, by sha256 | made by the build from `DesktopEditors_arm64.zip` v10.0.0 of ONLYOFFICE, by sha256 (`ci/platform.sh`): `windows/official_zip.py` takes the 22 files of `converter/` and adds `msvcp140.dll` and `vcruntime140.dll` for arm64 from the Visual Studio of the runner, which the Desktop zip does not have. It is uploaded as `x2t-official-windows-arm64` |
+| The official zip | `x2t-binaries-windows-x64-10.0.0.169.zip` of the dependencies release, by sha256 | made by the build from `DesktopEditors_arm64.zip` v10.0.0 of ONLYOFFICE, by sha256 (`ci/platform.sh`): `windows/official_zip.py` takes the 22 files of `converter/` and adds `msvcp140.dll` and `vcruntime140.dll` for arm64 from the Visual Studio of the runner, which the Desktop zip does not have. Visual Studio ships them as ARM64X (arm64 code plus ARM64EC code); x2t.exe, a plain arm64 program, uses their arm64 code. Every other file must be plain arm64. It is uploaded as `x2t-official-windows-arm64` |
 | Compiler | `cl` for x64 | `cl` for arm64 of the same toolset (`bin/Hostx64/arm64`, Visual Studio component `Microsoft.VisualStudio.Component.VC.14.29.16.11.ARM64`, which `ci/prepare-windows.sh` adds when the image lacks it) |
 | Environment | `vcvarsall.bat x64` | the build runs in the x64 one, for qmake, jom and boost's `b2`; the compile and the link switch to `vcvarsall.bat x64_arm64` (`windows/msvc.py`, `to-arm64.bat`) |
 | qmake | `win32-msvc` | the same `qmake.exe` (it runs on the x64 host) with the spec `win32-arm64-msvc2017` of the same package (`QMAKESPEC`) |
