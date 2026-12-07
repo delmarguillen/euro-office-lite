@@ -6,10 +6,10 @@ param(
     [Parameter(Mandatory)][string]$X64Dir,
     [Parameter(Mandatory)][string]$Arm64Dir,
     [Parameter(Mandatory)][string]$OutDir,
-    # Fourth part of the version. The Store requires 0; a Dev Build passes the run
-    # number so that a newer build installs over an older one.
-    [ValidateRange(0, 65535)][int]$Revision = 0,
-    [switch]$TestSign
+    [switch]$TestSign,
+    # Fourth part of the test bundle's version: a higher one installs over a
+    # lower one. The Store bundle always has 0 there, as the Store requires.
+    [ValidateRange(1, 65535)][int]$TestRevision = 1
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "msix-common.ps1")
@@ -27,8 +27,7 @@ if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
 }
 
 $conf = Get-Content -LiteralPath (Join-Path $tauri "tauri.conf.json") -Raw | ConvertFrom-Json
-if ($conf.version -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw "unexpected version '$($conf.version)' in tauri.conf.json" }
-$version = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$Revision"
+$versionPrefix = Get-StoreVersionPrefix $conf.version
 $exeName = "$($conf.mainBinaryName).exe"
 $manifestText = Get-Content -LiteralPath $sourceManifest -Raw
 $unstamped = 'Version="0.0.0.0"'
@@ -139,16 +138,19 @@ function New-TestSignedBundle([string]$Manifest, [string]$Path) {
     }
 }
 
-$manifest = New-StampedManifest "store" $version
-Add-Logos $manifest
-$storeBundle = Join-Path $OutDir "EOLite_${version}_x64_arm64_store-unsigned.msixbundle"
-New-Bundle $manifest $storeBundle @("--no-sign")
-Test-Bundle $storeBundle $version $false
+$storeVersion = "$versionPrefix.0"
+$storeManifest = New-StampedManifest "store" $storeVersion
+Add-Logos $storeManifest
+$storeBundle = Join-Path $OutDir "EOLite_${storeVersion}_x64_arm64_store-unsigned.msixbundle"
+New-Bundle $storeManifest $storeBundle @("--no-sign")
+Test-Bundle $storeBundle $storeVersion $false
 
 if ($TestSign) {
-    $testBundle = Join-Path $OutDir "EOLite_${version}_x64_arm64_sideload-test.msixbundle"
-    New-TestSignedBundle $manifest $testBundle
-    Test-Bundle $testBundle $version $true
+    $testVersion = "$versionPrefix.$TestRevision"
+    $testManifest = New-StampedManifest "test" $testVersion
+    $testBundle = Join-Path $OutDir "EOLite_${testVersion}_x64_arm64_sideload-test.msixbundle"
+    New-TestSignedBundle $testManifest $testBundle
+    Test-Bundle $testBundle $testVersion $true
 }
 
 Get-ChildItem -LiteralPath $OutDir -File | Select-Object Name, @{N='Size(MB)';E={[math]::Round($_.Length/1MB,2)}}
