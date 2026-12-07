@@ -112,7 +112,8 @@ jobs:
   build:
     name: x2t for win_64 (${{ matrix.copy }})
     needs: plan
-    # The image that has the MSVC toolset of the official x2t.exe (14.29, v142).
+    # The image that has the MSVC toolset of the official x2t.exe (14.29, v142)
+    # and more than one Windows SDK to pick from.
     runs-on: windows-2022
     timeout-minutes: 180
     permissions:
@@ -178,6 +179,7 @@ jobs:
           x2t-build/ci/stage.sh "$LOGS" x2t-at-tag python x2t-build/build_x2t.py "$WORK" x2t
           mkdir -p "$OUT/at-tag"
           cp "$WORK/core/build/bin/$X2T_PLATFORM/x2t.exe" "$OUT/at-tag/x2t-at-tag-windows-$ARCH.exe"
+          echo "- $(grep -m1 '^Year in the copyright line' "$LOGS/x2t-at-tag.log" | tr -d '\r')" >> "$LOGS/facts.md"
 
       # A report, not a check: the signature and the link time alone make the two files different.
       - name: Compare x2t at the tag with the official one
@@ -198,6 +200,8 @@ jobs:
             echo "::warning::the comparison of the two links could not be made"
           cat "$LOGS/compare-brepro.log"
           echo "- x2t.exe at the tag, with /Brepro against without: $(tail -1 "$LOGS/compare-brepro.log" | tr -d '\r')" >> "$LOGS/facts.md"
+          # What /Brepro changes in the code: nothing but addresses of data that moved.
+          grep '^- \.text: ' "$LOGS/compare-brepro.log" | tr -d '\r' | sed 's/^- /- Code with \/Brepro against without: /' >> "$LOGS/facts.md" || true
 
       - name: Build x2t with all the patches
         run: |

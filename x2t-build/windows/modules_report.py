@@ -9,6 +9,8 @@ Windows, or somewhere else. Our x2t.exe passes when
     C++ runtime, all the zip has (a DLL of the folder that neither loads from
     it is named in a note),
   - and nothing came from somewhere else.
+Windows can report the same DLL twice: when two threads of its loader map it at
+the same time, one of the two copies is dropped. Each DLL is counted once.
 
 Usage: modules_report.py TITLE OFFICIAL_LIST OFFICIAL_DIR OWN_LIST OWN_DIR
 Exit code 1 when our x2t.exe does not pass.
@@ -28,17 +30,17 @@ def split(paths, folder):
     # The lists have the real paths, with every link on the way resolved.
     folder = os.path.normcase(os.path.realpath(folder))
     windows = os.path.normcase(os.path.normpath(os.environ.get("SystemRoot", "C:\\Windows")))
-    own, system, other = [], [], []
+    own, system, other = [], set(), []
     # The first path is x2t.exe itself.
     for path in paths[1:]:
         place = os.path.normcase(os.path.normpath(os.path.dirname(path)))
         if place == folder:
             own.append(os.path.basename(path).lower())
         elif place == windows or place.startswith(windows + os.sep):
-            system.append(path)
-        else:
+            system.add(os.path.basename(path).lower())
+        elif path not in other:
             other.append(path)
-    return sorted(set(own)), system, other
+    return sorted(set(own)), sorted(system), other
 
 
 def dlls_of(folder):
@@ -59,6 +61,14 @@ def main():
         print("| %s | %d | %d | %s |" % (name, len(mine), len(system), " ".join(other) or "none"))
     print()
     print("From the folder of our x2t.exe: " + " ".join(own[0]))
+    print()
+    only_official = [name for name in official[1] if name not in own[1]]
+    only_own = [name for name in own[1] if name not in official[1]]
+    if only_official or only_own:
+        print("Note: DLLs of Windows only the official x2t.exe loaded: " + (" ".join(only_official) or "none")
+              + "; only ours: " + (" ".join(only_own) or "none"))
+    else:
+        print("Both load the same %d DLLs of Windows." % len(own[1]))
     print()
     problems = []
     not_loaded = [name for name in dlls_of(own_dir) if name not in own[0]]
