@@ -1,13 +1,17 @@
 // The first start of the Store package on a computer that used the installer
 // version copies that version's recent files list, window geometry and user
 // dictionaries into the package's own data folder. Nothing is moved or
-// deleted, an existing file is never replaced, and it runs once.
+// deleted, an existing file is never replaced, and it runs once. While the
+// installer version is still installed, the user is offered, once, the
+// Windows settings page that removes it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
 // Written in the package's data folder once the copy has been tried.
 pub const MARKER_FILE: &str = "nsis-migration.json";
+// Marker field: whether the user was offered to remove the installer version.
+const UNINSTALL_OFFERED: &str = "uninstall_offered";
 
 // Dictionaries are a few megabytes per language; anything far beyond that is
 // not something the app put there.
@@ -78,8 +82,127 @@ fn write_marker(marker: &Path, outcome: &Outcome) -> Result<(), String> {
     let content = serde_json::json!({
         "copied": outcome.copied,
         "skipped": outcome.skipped,
+        UNINSTALL_OFFERED: false,
     });
     std::fs::write(marker, content.to_string()).map_err(|e| e.to_string())
+}
+
+fn read_marker(store_dir: &Path) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(store_dir.join(MARKER_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+// Whether the offer to remove the installer version is still to be made.
+// False without a readable marker: the offer never comes before the copy.
+pub fn uninstall_offer_pending(store_dir: &Path) -> bool {
+    let Some(marker) = read_marker(store_dir) else {
+        return false;
+    };
+    marker.get(UNINSTALL_OFFERED) == Some(&serde_json::Value::Bool(false))
+}
+
+// Records the offer as made, whatever the user answers.
+pub fn record_uninstall_offer(store_dir: &Path) -> Result<(), String> {
+    let mut marker = read_marker(store_dir).ok_or("no migration marker")?;
+    marker[UNINSTALL_OFFERED] = serde_json::Value::Bool(true);
+    std::fs::write(store_dir.join(MARKER_FILE), marker.to_string()).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegGetValueW(
+        key: isize,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        kind: *mut u32,
+        data: *mut std::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+const HKEY_CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+// Only a string value is accepted.
+#[cfg(windows)]
+const RRF_RT_REG_SZ: u32 = 0x2;
+#[cfg(windows)]
+const ERROR_SUCCESS: i32 = 0;
+
+// Where the NSIS installer records a per-user install of the product.
+#[cfg(windows)]
+fn uninstall_key(product_name: &str) -> String {
+    format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{product_name}")
+}
+
+// The folder the installer version is installed in, as its uninstall entry
+// gives it. None when that version is not installed for this user.
+#[cfg(windows)]
+pub fn installer_location(product_name: &str) -> Option<String> {
+    let key = wide(&uninstall_key(product_name));
+    let value = wide("InstallLocation");
+    let mut size: u32 = 0;
+    let probe = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if probe != ERROR_SUCCESS || size == 0 {
+        return None;
+    }
+    // `size` is in bytes; one unit more keeps the buffer NUL-terminated.
+    let mut buffer = vec![0u16; size as usize / 2 + 1];
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    location_from_wide(&buffer)
+}
+
+// Text as the NUL-terminated UTF-16 the Windows API takes.
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// The registry text up to its NUL, without the quotes the installer writes
+// around the path. None when nothing is left.
+fn location_from_wide(buffer: &[u16]) -> Option<String> {
+    let end = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..end]);
+    let location = text.trim().trim_matches('"').trim();
+    if location.is_empty() {
+        return None;
+    }
+    Some(location.to_string())
+}
+
+// The Windows settings page that lists installed apps. Through explorer, as a
+// program outside the package; the uninstaller itself is never started from
+// here, where it would inherit the package's private view of the registry.
+#[cfg(windows)]
+pub fn open_installed_apps() -> std::io::Result<()> {
+    std::process::Command::new("explorer.exe")
+        .arg("ms-settings:appsfeatures")
+        .spawn()
+        .map(|_| ())
 }
 
 struct Copy<'a> {
@@ -336,6 +459,45 @@ mod tests {
         );
         assert!(!store.join("dictionaries/linked").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_uninstall_offer_is_pending_until_recorded() {
+        let (root, installer, store) = scratch("offer");
+        assert!(!uninstall_offer_pending(&store));
+        assert!(record_uninstall_offer(&store).is_err());
+
+        run_once(&installer, &store, &SOURCES).unwrap();
+        assert!(uninstall_offer_pending(&store));
+
+        record_uninstall_offer(&store).unwrap();
+        assert!(!uninstall_offer_pending(&store));
+        // The record of what was copied is kept.
+        assert!(marker(&store)["copied"].is_array());
+        assert_eq!(run_once(&installer, &store, &SOURCES), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_marker_that_cannot_be_read_makes_no_offer() {
+        let (root, _installer, store) = scratch("broken-marker");
+        put(&store.join(MARKER_FILE), b"not json");
+
+        assert!(!uninstall_offer_pending(&store));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_install_location_loses_its_quotes() {
+        let wide = |text: &str| text.encode_utf16().chain([0, 0x41]).collect::<Vec<u16>>();
+
+        assert_eq!(
+            location_from_wide(&wide(r#""C:\Users\u\AppData\Local\Euro-Office-Lite""#)).as_deref(),
+            Some(r"C:\Users\u\AppData\Local\Euro-Office-Lite")
+        );
+        assert_eq!(location_from_wide(&wide(r"D:\Apps\EOL")).as_deref(), Some(r"D:\Apps\EOL"));
+        assert_eq!(location_from_wide(&wide(r#""""#)), None);
+        assert_eq!(location_from_wide(&[]), None);
     }
 
     #[test]

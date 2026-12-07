@@ -374,6 +374,53 @@ fn copy_source(state: &AppState, src_path: &str) -> Result<std::path::PathBuf, S
     Ok(state.temp_dir.join("insert_tmp").join("media").join(name))
 }
 
+// Asked once, with the window on screen, while the installer version is still
+// installed next to the Store package.
+#[cfg(target_os = "windows")]
+fn offer_installer_removal(app: &tauri::App) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+    if !packaged::is_packaged() {
+        return;
+    }
+    let Ok(store_dir) = app.path().app_config_dir() else {
+        return;
+    };
+    if !store_migration::uninstall_offer_pending(&store_dir) {
+        return;
+    }
+    let product_name = app.package_info().name.clone();
+    if store_migration::installer_location(&product_name).is_none() {
+        return;
+    }
+    if let Err(e) = store_migration::record_uninstall_offer(&store_dir) {
+        log_startup(&format!("ERROR: uninstall offer not recorded: {e}"));
+        return;
+    }
+    log_startup("installer version found: offering to remove it");
+    let buttons = MessageDialogButtons::OkCancelCustom("Open Settings".into(), "Not now".into());
+    let mut dialog = app
+        .dialog()
+        .message(
+            "The installer version of Euro-Office Lite is also installed on this computer. \
+             Your recent files and dictionaries have been copied to this version.\n\n\
+             Open Windows Settings to uninstall the installer version?",
+        )
+        .title("Euro-Office Lite")
+        .buttons(buttons);
+    if let Some(window) = app.get_webview_window(window_state::MAIN_WINDOW) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(|accepted| {
+        if !accepted {
+            return;
+        }
+        if let Err(e) = store_migration::open_installed_apps() {
+            log_startup(&format!("ERROR: Windows Settings not opened: {e}"));
+        }
+    });
+}
+
 // On the first start as a Store package, copies the settings the installer
 // version left in its data folder. None when there is nothing to do.
 #[cfg(target_os = "windows")]
@@ -1038,6 +1085,8 @@ fn main() {
             #[cfg(not(target_os = "linux"))]
             show_main_window(app);
             app.manage(title_bar_startup(app, title_bar_source));
+            #[cfg(target_os = "windows")]
+            offer_installer_removal(app);
 
             let resource_dir = app.path().resource_dir().unwrap_or_default();
             let binaries_dir = resource_dir.join("binaries");
