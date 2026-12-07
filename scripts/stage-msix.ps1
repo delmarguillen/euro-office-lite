@@ -1,47 +1,68 @@
-# DRAFT, never run. Builds the loose folder an MSIX is packed from: the app
-# executable plus the resources of tauri.windows.conf.json, laid out as the NSIS
-# installer lays them out in its install folder.
+# Builds the loose folder an MSIX is packed from: the app executable plus the
+# resources of tauri.windows.conf.json, laid out as the NSIS installer lays
+# them out in its install folder.
 param(
     [Parameter(Mandatory)][string]$Target,
-    [Parameter(Mandatory)][string]$OutDir
+    [Parameter(Mandatory)][string]$OutDir,
+    # Where tauri.conf.json, the resources and target/ are.
+    [string]$TauriDir = (Join-Path (Join-Path $PSScriptRoot "..") "src-tauri")
 )
 $ErrorActionPreference = "Stop"
 
-$tauri = (Resolve-Path (Join-Path $PSScriptRoot "..\src-tauri")).Path
-$conf = Get-Content (Join-Path $tauri "tauri.conf.json") -Raw | ConvertFrom-Json
-$winConf = Get-Content (Join-Path $tauri "tauri.windows.conf.json") -Raw | ConvertFrom-Json
-$exeName = "$($conf.mainBinaryName).exe"
-$exe = Join-Path $tauri "target\$Target\release\$exeName"
-if (-not (Test-Path $exe -PathType Leaf)) { throw "main executable not found: $exe" }
+# Files that only exist once the app has run. The package folder is read-only,
+# so one of them in the layout is a stale copy from the build tree.
+$runTimeFiles = "sdk-all.cache", "sdk-all-min.cache", "font_selection.bin"
 
-if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
+function Copy-ResourceFile([string]$Source, [string]$Destination) {
+    New-Item -ItemType Directory -Path (Split-Path $Destination -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+}
+
+# "folder/*" takes the files directly in the folder and no subfolder, as
+# Tauri reads the same pattern for the installer.
+function Copy-ResourcePattern([string]$Pattern, [string]$Source, [string]$Destination) {
+    if (-not $Pattern.EndsWith('/*')) { throw "unsupported resource pattern: $Pattern" }
+    $folder = Split-Path $Source -Parent
+    $files = @(Get-ChildItem -LiteralPath $folder -File)
+    if ($files.Count -eq 0) { throw "resource pattern matches no file: $Pattern" }
+    foreach ($file in $files) {
+        Copy-ResourceFile $file.FullName (Join-Path $Destination $file.Name)
+    }
+}
+
+$tauri = (Resolve-Path -LiteralPath $TauriDir).Path
+$conf = Get-Content -LiteralPath (Join-Path $tauri "tauri.conf.json") -Raw | ConvertFrom-Json
+$winConf = Get-Content -LiteralPath (Join-Path $tauri "tauri.windows.conf.json") -Raw | ConvertFrom-Json
+$exeName = "$($conf.mainBinaryName).exe"
+$exe = Join-Path $tauri "target/$Target/release/$exeName"
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "main executable not found: $exe" }
+
+if (Test-Path -LiteralPath $OutDir) { Remove-Item -LiteralPath $OutDir -Recurse -Force }
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
-Copy-Item $exe (Join-Path $OutDir $exeName)
+$OutDir = (Resolve-Path -LiteralPath $OutDir).Path
+Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir $exeName)
 
 # Key: source relative to src-tauri, a file or a "folder/*" pattern.
 # Value: destination relative to the app folder.
 foreach ($entry in $winConf.bundle.resources.PSObject.Properties) {
     $source = Join-Path $tauri $entry.Name
-    $dest = Join-Path $OutDir $entry.Value
+    $destination = Join-Path $OutDir $entry.Value
     if ($entry.Name.Contains('*')) {
-        $items = @(Get-ChildItem -Path $source)
-        if ($items.Count -eq 0) { throw "resource pattern matches nothing: $($entry.Name)" }
-        New-Item -ItemType Directory -Path $dest -Force | Out-Null
-        foreach ($item in $items) {
-            Copy-Item $item.FullName -Destination $dest -Recurse -Force
-        }
-    } else {
-        if (-not (Test-Path $source -PathType Leaf)) { throw "resource missing: $($entry.Name)" }
-        New-Item -ItemType Directory -Path (Split-Path $dest -Parent) -Force | Out-Null
-        Copy-Item $source $dest -Force
+        Copy-ResourcePattern $entry.Name $source $destination
+        continue
     }
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "resource missing: $($entry.Name)" }
+    Copy-ResourceFile $source $destination
 }
 
-# Files the app writes at run time must never ship: the package folder is read-only.
-$stray = @(Get-ChildItem $OutDir -Recurse -File |
-    Where-Object { $_.Name -in "sdk-all.cache", "DoctRenderer.config", "font_selection.bin" })
+$stray = @(Get-ChildItem -LiteralPath $OutDir -Recurse -File | Where-Object { $_.Name -in $runTimeFiles })
 if ($stray.Count -gt 0) { throw "run-time files in the layout: $($stray.FullName -join ', ')" }
 
-$files = @(Get-ChildItem $OutDir -Recurse -File)
+# The app refuses to export a PDF without the config next to x2t.
+foreach ($needed in "binaries/x2t.exe", "binaries/DoctRenderer.config") {
+    if (-not (Test-Path -LiteralPath (Join-Path $OutDir $needed) -PathType Leaf)) { throw "$needed is missing from the layout" }
+}
+
+$files = @(Get-ChildItem -LiteralPath $OutDir -Recurse -File)
 $sizeMb = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)
 Write-Host "MSIX layout for $($Target): $($files.Count) files, $sizeMb MB in $OutDir"
