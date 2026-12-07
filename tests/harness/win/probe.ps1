@@ -1,6 +1,6 @@
 # probe.ps1: what the Windows harness asks the page through the debugging
-# channel of cdp.ps1: the probes and the `do` of ..\probes, and the tip of a
-# fresh profile.
+# channel of cdp.ps1: the probes and the `do` of ..\probes, the tip of a fresh
+# profile, the input of the page and a count of the keys it gets.
 # Dot-sourced by run.ps1, never run on its own. Kept in ASCII, like lib.ps1.
 
 # --- probes and `do` --------------------------------------------------------------
@@ -211,4 +211,122 @@ function Close-FeatureTip($run) {
     }
     if ($answer -ceq 'OK tips=0') { return }
     Add-Note $run ('tip: ' + $answer)
+}
+
+# --- the input of the page ------------------------------------------------------------
+
+# Counts the keydown events the page and its editor get, from now on. A
+# listener of the capture phase on each window; it changes nothing else.
+$KeyCountStart = @'
+(function () {
+  function watch(w) {
+    if (!w) return;
+    if (w.__eolHarnessKeys === undefined) {
+      w.addEventListener("keydown", function () { w.__eolHarnessKeys++; }, true);
+    }
+    w.__eolHarnessKeys = 0;
+  }
+  watch(window);
+  var frame = document.querySelector('iframe[name="frameEditor"]');
+  watch(frame ? frame.contentWindow : null);
+  return "OK";
+})()
+'@
+
+# The keydown events counted, whether the page and its editor have the focus
+# of the system, and the element that has the focus in the editor.
+$KeyCountRead = @'
+(function () {
+  var frame = document.querySelector('iframe[name="frameEditor"]');
+  var inner = frame ? frame.contentWindow : null;
+  var keys = (window.__eolHarnessKeys || 0) + (inner && inner.__eolHarnessKeys ? inner.__eolHarnessKeys : 0);
+  var active = inner ? inner.document.activeElement : document.activeElement;
+  var name = active ? active.tagName.toLowerCase() + (active.id ? "#" + active.id : "") : "none";
+  var focus = document.hasFocus() + "/" + (inner ? inner.document.hasFocus() : "-");
+  return "keys=" + keys + " focus=" + focus + " active=" + name;
+})()
+'@
+
+# Starts a count of what reaches the page: the keydown events it gets and
+# the window with the foreground. Says nothing without the channel.
+function Start-InputWatch($run) {
+    $run.KeysSent = 0
+    $run.ForegroundBefore = ''
+    if (-not (Test-PageChannel)) { return }
+    try {
+        $run.ForegroundBefore = Get-ForegroundDescription
+        [void](Invoke-PageScript $run $KeyCountStart)
+    } catch {
+        Add-Note $run ('input watch: ' + $_.Exception.Message)
+    }
+}
+
+# Notes how many keydown events were sent and how many the page got, and
+# where the foreground went: in the detail of the case and in the log.
+function Stop-InputWatch($run, [string]$what) {
+    if (-not (Test-PageChannel)) { return }
+    try {
+        $seen = Invoke-PageScript $run $KeyCountRead
+        $foreground = 'kept'
+        $after = Get-ForegroundDescription
+        if ($after -ne $run.ForegroundBefore) { $foreground = 'went to ' + $after }
+        $text = 'input {0} ({1}): sent keys={2}, page {3}, foreground {4}' -f $what, (Get-PageInput), $run.KeysSent, $seen, $foreground
+        Add-Note $run $text
+        Write-Log ($run.Name + ': ' + $text)
+    } catch {
+        Add-Note $run ('input watch: ' + $_.Exception.Message)
+    }
+}
+
+# The middle of the page or near its top left corner, where the start screen
+# has nothing to press, in CSS pixels.
+$PagePointScript = @'
+(function () { return Math.round(window.innerWidth / 2) + " " + Math.round(window.innerHeight / 2); })()
+'@
+
+# A click where the case wants it: with the mouse of the system, or through
+# the page with HARNESS_PAGE_INPUT=cdp.
+function Send-PageClick($run, [IntPtr]$window, [string]$where) {
+    if ((Get-PageInput) -ne 'cdp') {
+        if ($where -eq 'corner') { Click-WindowCorner $window } else { Click-WindowCenter $window }
+        return
+    }
+    if ($where -eq 'corner') {
+        Connect-Cdp $run.ProcessId
+        Send-CdpClick 40 60
+        return
+    }
+    $point = @((Invoke-PageScript $run $PagePointScript) -split ' ')
+    Send-CdpClick ([double]$point[0]) ([double]$point[1])
+}
+
+# Keys of the case files, sent to the foreground window or through the page.
+function Send-PageKeys($run, [string]$keys) {
+    $chords = @($keys -split '\s+' | Where-Object { $_ })
+    if ($chords.Count -eq 0) { return }
+    if ((Get-PageInput) -ne 'cdp') {
+        foreach ($chord in $chords) { $run.KeysSent += @(ConvertTo-KeyChord $chord).Count }
+        Send-Keys $keys
+        return
+    }
+    Connect-Cdp $run.ProcessId
+    foreach ($chord in $chords) {
+        $run.KeysSent += Send-CdpChord $chord
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+# Text typed into the page, as xdotool type does.
+function Send-PageText($run, [string]$text) {
+    if (-not $text) { return }
+    if ((Get-PageInput) -ne 'cdp') {
+        foreach ($character in $text.ToCharArray()) { $run.KeysSent += @(ConvertTo-CharChord $character).Count }
+        Send-Text $text
+        return
+    }
+    Connect-Cdp $run.ProcessId
+    foreach ($character in $text.ToCharArray()) {
+        $run.KeysSent += Send-CdpCharacter $character
+        Start-Sleep -Milliseconds 40
+    }
 }

@@ -347,6 +347,42 @@ function Test-InstanceLogs {
     Remove-Item -LiteralPath $old, $own -Force
 }
 
+# The keys of the Input domain for the key names of the case files, and the
+# events of a chord, with the commands to the page recorded instead of sent.
+function Test-CdpKeys {
+    $sentEvents = New-Object System.Collections.ArrayList
+    function Invoke-Cdp([string]$method, $params) {
+        $text = $method
+        if ($params.ContainsKey('type')) {
+            $text = $params['type'] + ' ' + $params['key'] + ' ' + $params['modifiers']
+            if ($params.ContainsKey('text')) { $text += ' text=' + $params['text'] }
+        }
+        [void]$sentEvents.Add($text)
+        return $null
+    }
+    Assert-Equal 'cdp key: End' ((Get-CdpKey 'End') -join ' ') 'End End 35'
+    Assert-Equal 'cdp key: Return' ((Get-CdpKey 'Return') -join ' ') 'Enter Enter 13'
+    Assert-Equal 'cdp key: a letter' ((Get-CdpKey 's') -join ' ') 's KeyS 83'
+    Assert-Equal 'cdp key: a digit' ((Get-CdpKey '7') -join ' ') '7 Digit7 55'
+    $refused = $false
+    try { [void](Get-CdpKey 'NoSuchKey') } catch { $refused = $true }
+    Assert-Equal 'cdp key: an unknown name is refused' $refused $true
+    Assert-Equal 'cdp chord: ctrl+s, keydown events' (Send-CdpChord 'ctrl+s') 2
+    Assert-Equal 'cdp chord: ctrl+s, events' ($sentEvents -join ', ') 'rawKeyDown Control 2, rawKeyDown s 2, keyUp s 2, keyUp Control 0'
+    $sentEvents.Clear()
+    [void](Send-CdpChord 'shift')
+    Assert-Equal 'cdp chord: a lone shift' ($sentEvents -join ', ') 'rawKeyDown Shift 0, keyUp Shift 0'
+    $sentEvents.Clear()
+    [void](Send-CdpChord 'shift+z')
+    Assert-Equal 'cdp chord: shift and a letter write it' ($sentEvents -join ', ') 'rawKeyDown Shift 8, keyDown z 8 text=Z, keyUp z 8, keyUp Shift 0'
+    $sentEvents.Clear()
+    [void](Send-CdpCharacter 'Z')
+    [void](Send-CdpCharacter ([char]0x0409))
+    Assert-Equal 'cdp text: a letter and a character of another script' ($sentEvents -join ', ') 'keyDown Z 0 text=Z, keyUp Z 0, Input.insertText'
+    Assert-Equal 'cdp: the port and its argument' (Get-CdpBrowserArguments) '--remote-debugging-port=9222'
+    Assert-Equal 'page input: keys unless told' (Get-PageInput) 'keys'
+}
+
 # The JavaScript of a probe, and how a case is judged by what it answers.
 function Test-ProbeParts {
     $expression = Get-ProbeExpression 'sheet-cells.js A1 B1'
@@ -908,6 +944,7 @@ Test-PdfChecks
 Test-RecoverySignals
 Test-Json
 Test-InstanceLogs
+Test-CdpKeys
 Test-ProbeParts
 Test-OpenSignals
 Test-FullRun $TestInputs

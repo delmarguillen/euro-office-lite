@@ -214,3 +214,126 @@ function Invoke-PageScript($run, [string]$expression) {
     Connect-Cdp $run.ProcessId
     return (Invoke-CdpEvaluate $expression)
 }
+
+# --- input through the page: mouse and keys of the Input domain ----------------
+# These events go to the renderer of the page, not to the input queue of the
+# system, so they do not need the window in the foreground.
+
+# HARNESS_PAGE_INPUT=cdp types through the page; anything else, through keys
+# sent to the foreground window (keybd_event).
+function Get-PageInput {
+    if ($env:HARNESS_PAGE_INPUT -eq 'cdp') { return 'cdp' }
+    return 'keys'
+}
+
+# The modifiers of the Input domain: Alt 1, Ctrl 2, Meta 4, Shift 8.
+$CdpModifierBits = @{ alt = 1; ctrl = 2; super = 4; shift = 8 }
+
+# What the Input domain needs for a key name of the case files: key, code
+# and the Windows virtual-key code.
+$CdpKeys = @{
+    ctrl = @('Control', 'ControlLeft', 0x11)
+    alt = @('Alt', 'AltLeft', 0x12)
+    shift = @('Shift', 'ShiftLeft', 0x10)
+    super = @('Meta', 'MetaLeft', 0x5B)
+    BackSpace = @('Backspace', 'Backspace', 0x08)
+    Tab = @('Tab', 'Tab', 0x09)
+    Return = @('Enter', 'Enter', 0x0D)
+    Escape = @('Escape', 'Escape', 0x1B)
+    space = @(' ', 'Space', 0x20)
+    Prior = @('PageUp', 'PageUp', 0x21)
+    Page_Up = @('PageUp', 'PageUp', 0x21)
+    Next = @('PageDown', 'PageDown', 0x22)
+    Page_Down = @('PageDown', 'PageDown', 0x22)
+    End = @('End', 'End', 0x23)
+    Home = @('Home', 'Home', 0x24)
+    Left = @('ArrowLeft', 'ArrowLeft', 0x25)
+    Up = @('ArrowUp', 'ArrowUp', 0x26)
+    Right = @('ArrowRight', 'ArrowRight', 0x27)
+    Down = @('ArrowDown', 'ArrowDown', 0x28)
+    Insert = @('Insert', 'Insert', 0x2D)
+    Delete = @('Delete', 'Delete', 0x2E)
+}
+foreach ($number in 1..12) { $CdpKeys['F' + $number] = @(('F' + $number), ('F' + $number), (0x6F + $number)) }
+
+# Key, code and virtual-key code of a key name; a single letter or digit is
+# its own key.
+function Get-CdpKey([string]$name) {
+    if ($CdpKeys.ContainsKey($name)) { return $CdpKeys[$name] }
+    if ($name -cmatch '^[A-Za-z]$') { return @($name.ToLowerInvariant(), ('Key' + $name.ToUpperInvariant()), [int][char]$name.ToUpperInvariant()) }
+    if ($name -cmatch '^[0-9]$') { return @($name, ('Digit' + $name), [int][char]$name) }
+    throw ('unknown key name: ' + $name)
+}
+
+function Send-CdpKeyEvent([string]$type, $key, [int]$modifiers, [string]$text) {
+    $params = @{ type = $type; key = $key[0]; code = $key[1]; windowsVirtualKeyCode = $key[2]; nativeVirtualKeyCode = $key[2]; modifiers = $modifiers }
+    if ($text) {
+        $params['text'] = $text
+        $params['unmodifiedText'] = $text
+    }
+    [void](Invoke-Cdp 'Input.dispatchKeyEvent' $params)
+}
+
+# One chord, 'ctrl+End' or 'shift': the modifiers go down in order, the key
+# is pressed, and they go up in reverse. Returns the keydown events sent.
+function Send-CdpChord([string]$chord) {
+    $names = @($chord.Split('+'))
+    $modifiers = 0
+    $down = @()
+    $sent = 0
+    for ($position = 0; $position -lt $names.Count; $position++) {
+        $name = $names[$position]
+        $key = Get-CdpKey $name
+        $isLast = ($position -eq $names.Count - 1)
+        if ($CdpModifierBits.ContainsKey($name) -and -not $isLast) {
+            $modifiers = $modifiers -bor $CdpModifierBits[$name]
+            Send-CdpKeyEvent 'rawKeyDown' $key $modifiers ''
+            $down += ,$key
+            $sent++
+            continue
+        }
+        # Space, a letter or a digit typed with no Ctrl or Alt writes itself.
+        $text = ''
+        $writes = ($name -cmatch '^[A-Za-z0-9]$' -or $name -ceq 'space') -and (($modifiers -band 3) -eq 0)
+        if ($writes) {
+            $text = $key[0]
+            if (($modifiers -band 8) -and $name -cmatch '^[a-z]$') { $text = $name.ToUpperInvariant() }
+            Send-CdpKeyEvent 'keyDown' $key $modifiers $text
+        } else {
+            Send-CdpKeyEvent 'rawKeyDown' $key $modifiers ''
+        }
+        $sent++
+        Send-CdpKeyEvent 'keyUp' $key $modifiers ''
+    }
+    for ($index = $down.Count - 1; $index -ge 0; $index--) {
+        $modifiers = $modifiers -band (-bnot $CdpModifierBits[$names[$index]])
+        Send-CdpKeyEvent 'keyUp' $down[$index] $modifiers ''
+    }
+    return $sent
+}
+
+# A character of printable ASCII is typed as its key; any other is inserted
+# as text, as an input method would.
+function Send-CdpCharacter([char]$character) {
+    $code = [int]$character
+    if ($code -lt 0x20 -or $code -gt 0x7E) {
+        [void](Invoke-Cdp 'Input.insertText' @{ text = [string]$character })
+        return 0
+    }
+    $text = [string]$character
+    $virtual = 0
+    if ($text -cmatch '^[A-Za-z0-9 ]$') { $virtual = [int][char]$text.ToUpperInvariant() }
+    $key = @($text, '', $virtual)
+    Send-CdpKeyEvent 'keyDown' $key 0 $text
+    Send-CdpKeyEvent 'keyUp' $key 0 ''
+    return 1
+}
+
+# A click of the left button at a point of the page, in CSS pixels.
+function Send-CdpClick([double]$x, [double]$y) {
+    foreach ($type in 'mouseMoved', 'mousePressed', 'mouseReleased') {
+        $params = @{ type = $type; x = $x; y = $y; button = 'left'; clickCount = 1 }
+        if ($type -eq 'mouseMoved') { $params['button'] = 'none'; $params['clickCount'] = 0 }
+        [void](Invoke-Cdp 'Input.dispatchMouseEvent' $params)
+    }
+}

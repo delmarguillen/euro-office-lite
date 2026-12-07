@@ -222,6 +222,9 @@ function New-Run([string]$name) {
         # Lines the log had when Ctrl+S was sent.
         LogLinesBefore = 0
         DialogsAnswered = 0
+        # What Start-InputWatch counts: keydown events sent, and the foreground then.
+        KeysSent = 0
+        ForegroundBefore = ''
     }
 }
 
@@ -350,7 +353,14 @@ function Press-CaseButton($run) {
         Add-Note $run ('button ' + $label + ': not pressed')
         return
     }
-    Send-Keys $keys
+    Send-PageKeys $run $keys
+}
+
+# Whether the input can go on: keys need the window in the foreground; the
+# input of the page through the debugging channel does not.
+function Test-InputReady([IntPtr]$window) {
+    if (Set-Foreground $window) { return $true }
+    return ((Get-PageInput) -eq 'cdp')
 }
 
 # Click in the middle of the window, the button of the case, keys_before,
@@ -358,16 +368,18 @@ function Press-CaseButton($run) {
 # foreground: nothing was typed.
 function Edit-Document($run) {
     $window = Get-MainWindow $run.ProcessId
-    if (-not (Set-Foreground $window)) { return $false }
+    if (-not (Test-InputReady $window)) { return $false }
     Start-Sleep -Milliseconds 500
     Close-FeatureTip $run
-    Click-WindowCenter $window
+    Start-InputWatch $run
+    Send-PageClick $run $window 'center'
     Start-Sleep -Milliseconds 500
     Press-CaseButton $run
-    Send-Keys (Get-CaseValue $run.Case 'keys_before')
-    Send-Text (Get-CaseValue $run.Case 'type')
-    Send-Keys (Get-CaseValue $run.Case 'keys_after')
+    Send-PageKeys $run (Get-CaseValue $run.Case 'keys_before')
+    Send-PageText $run (Get-CaseValue $run.Case 'type')
+    Send-PageKeys $run (Get-CaseValue $run.Case 'keys_after')
     Start-Sleep -Seconds 1
+    Stop-InputWatch $run 'edit'
     return $true
 }
 
@@ -415,10 +427,12 @@ function Wait-StableFile([string]$path) {
 # Returns saved, save-not-written, save-failed, saved-unchanged or
 # not-in-foreground.
 function Save-Document($options, $run) {
-    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
     Close-FeatureTip $run
     $run.LogLinesBefore = Get-LogLineCount $run.Log
-    Send-Keys 'ctrl+s'
+    Start-InputWatch $run
+    Send-PageKeys $run 'ctrl+s'
+    Stop-InputWatch $run 'save'
     $written = Wait-Until $options.SaveWait { Test-SaveWritten $run }
     if (-not $written) { return 'save-not-written' }
     $logged = @(Get-NewSaveLines $run.Log $run.LogLinesBefore)
@@ -582,8 +596,8 @@ function Test-ExportEnded($run, [string]$pdf) {
 # of a case whose PDF was not written.
 function Save-AsPdf($run, [string]$pdf) {
     if (Test-Path -LiteralPath $pdf) { Remove-Item -LiteralPath $pdf -Force }
-    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
-    Send-Keys 'ctrl+shift+s'
+    if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    Send-PageKeys $run 'ctrl+shift+s'
     $dialogShown = Wait-Until 20 { Test-Dialog $run.ProcessId }
     if (-not $dialogShown) { return 'export-no-dialog' }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]
@@ -839,11 +853,11 @@ function Open-Twice($options, $run) {
 function Press-UntilDialog($run, [string]$keys) {
     foreach ($attempt in 1..3) {
         $window = Get-MainWindow $run.ProcessId
-        if (-not (Set-Foreground $window)) { return 'not-in-foreground' }
+        if (-not (Test-InputReady $window)) { return 'not-in-foreground' }
         Start-Sleep -Milliseconds 500
-        Click-WindowCorner $window
+        Send-PageClick $run $window 'corner'
         Start-Sleep -Milliseconds 500
-        Send-Keys $keys
+        Send-PageKeys $run $keys
         if (Wait-Until 7 { Test-Dialog $run.ProcessId }) { return 'dialog' }
     }
     return 'open-no-dialog'

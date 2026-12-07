@@ -146,6 +146,8 @@ harness: `csv-html-emoji` fails to open on Windows. The case stays as it is.
 
 Before the harness, a step runs `win\cdp-check.ps1` (see
 [The debugging channel](#the-debugging-channel-windows)).
+By hand the workflow also takes `page_input`: `keys` (the default) or
+`cdp`, which it gives run.ps1 as `HARNESS_PAGE_INPUT`.
 
 ## Windows
 
@@ -240,7 +242,7 @@ run.ps1 starts every app with
 (`HARNESS_CDP_PORT` changes the port): WebView2 adds it to the arguments of
 its browser process, and the page answers the Chrome DevTools Protocol on
 127.0.0.1. The app needs no change for it. `win\cdp.ps1` is the client:
-`Runtime.evaluate` over the `ClientWebSocket` of .NET,
+`Runtime.evaluate` and the `Input` domain over the `ClientWebSocket` of .NET,
 so the machine still needs nothing but PowerShell. The port is the same for
 every case: the browser process of WebView2 can outlive its app for a
 moment, and an app started on the same data folder with other arguments
@@ -249,6 +251,15 @@ would not get its view.
 - The cases with a probe run as on Linux (see
   [The state of the page](#the-state-of-the-page-linux-and-windows)), with
   the same files of `probes/`.
+- `HARNESS_PAGE_INPUT=cdp`: the click, the keys and the text of a case go
+  to the page through the `Input` domain, not to the foreground window, and
+  need no foreground. Native dialogs still get keys and window messages.
+  Without it (`keys`) nothing changes.
+- With the channel, every edit and every Ctrl+S notes in the detail of the
+  case, and in the output of run.ps1, how many keydown events were sent,
+  how many the page and its editor got (a listener of the capture phase),
+  whether they have the focus, and where the foreground went:
+  `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
 - WebView2 ignores the variable in an elevated process.
   `win\cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]` starts the
   app once with no document and prints `/json/version`, `/json/list`, the
