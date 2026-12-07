@@ -50,6 +50,22 @@ function Test-PageChannel {
     return ($Cdp.Enabled -and -not $Cdp.Broken)
 }
 
+# The browser processes of WebView2 with the data folder of the app. One can
+# outlive its app for a moment and keep files of that folder open.
+function Get-OwnBrowserProcesses {
+    $all = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'")
+    return @($all | Where-Object { ([string]$_.CommandLine).Contains($AppIdentifier) })
+}
+
+# Waits for those processes to end, and ends any still there after 20 s.
+function Wait-OwnBrowserGone {
+    if (Wait-Until 20 { @(Get-OwnBrowserProcesses).Count -eq 0 }) { return }
+    foreach ($process in @(Get-OwnBrowserProcesses)) {
+        Write-Log ('a browser process of WebView2 stays after its app, ending it: pid ' + $process.ProcessId)
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # --- HTTP: the list of targets --------------------------------------------------
 
 # The text of http://127.0.0.1:PORT/PATH, or nothing when nothing answers.

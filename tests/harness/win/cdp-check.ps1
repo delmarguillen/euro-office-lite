@@ -72,12 +72,6 @@ function Write-BrowserProcesses {
     }
 }
 
-# Whether a browser process of WebView2 with the data folder of the app is still there.
-function Test-OwnBrowserRunning {
-    $found = @(Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object { ([string]$_.CommandLine).Contains($AppIdentifier) })
-    return ($found.Count -gt 0)
-}
-
 # Every address the port listens on; ok only when each one is loopback.
 function Test-ListensOnLoopback {
     Write-Section ('listeners on port ' + $Check.Port)
@@ -132,7 +126,7 @@ function Test-Channel([string]$how) {
         Close-Cdp
         Write-Text ('app closed: ' + (Close-App $processId))
         # The browser of the app ends a moment after it: the next try must start a new one.
-        [void](Wait-Until 15 { -not (Test-OwnBrowserRunning) })
+        [void](Wait-Until 15 { @(Get-OwnBrowserProcesses).Count -eq 0 })
     }
     return $answers
 }

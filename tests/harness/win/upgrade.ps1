@@ -162,6 +162,7 @@ function Test-StateFree {
     if (-not $Upgrade.ResetState) {
         Stop-Harness ('the app has state here: save it with backup.ps1 and pass -ResetState. Found: ' + ($found -join ' '))
     }
+    Wait-OwnBrowserGone
     foreach ($dir in $found) {
         Write-Log ('removing ' + $dir)
         Remove-Item -LiteralPath $dir -Recurse -Force
