@@ -16,8 +16,8 @@ FORMAT = {"bin": 8192, "docx": 65, "odt": 67, "xlsx": 257, "ods": 259, "pptx": 1
 FAMILY = {"docx": ("docx", "odt"), "xlsx": ("xlsx", "ods"), "pptx": ("pptx", "odp"),
           "odt": ("docx", "odt"), "ods": ("xlsx", "ods"), "odp": ("pptx", "odp")}
 
-X2T_DIR = sys.argv[1]
-OUT = sys.argv[2]
+X2T_DIR = os.path.abspath(sys.argv[1])
+OUT = os.path.abspath(sys.argv[2])
 X2T = os.path.join(X2T_DIR, "x2t-x86_64-unknown-linux-gnu")
 
 
@@ -54,7 +54,7 @@ def cycle(bin0, base, ext, final_ext):
     convert(b2, os.path.join(base, "o2", f"final.{final_ext}"), final_ext)
 
 
-for source in sys.argv[3:]:
+for source in map(os.path.abspath, sys.argv[3:]):
     name = os.path.basename(source)
     stem, src_ext = name.rsplit(".", 1)
     ooxml, odf = FAMILY[src_ext]
