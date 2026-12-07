@@ -21,6 +21,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Started from PowerShell 7, the module path lists its modules first, and
+# Windows PowerShell then loads none of its own of the same name (the Cert:
+# drive of Microsoft.PowerShell.Security). The machine's path has only its own.
+$env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
 # The Identity element of the AppxManifest.xml of a package.
@@ -55,12 +59,21 @@ function Write-DeploymentLog([string]$message) {
     foreach ($record in $records) { Write-Log ('deployment log: ' + $record.Message) }
 }
 
+# Trusts a certificate for the whole machine, with .NET and no PowerShell
+# provider: a package signed with it then installs.
+function Add-TrustedPeople([string]$path) {
+    $certificate = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($path)
+    $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('TrustedPeople', 'LocalMachine')
+    $store.Open('ReadWrite')
+    try { $store.Add($certificate) } finally { $store.Close() }
+    Write-Log ('trusted ' + $certificate.Subject + ' ' + $certificate.Thumbprint)
+}
+
 function Install-SideloadPackage([string]$package, [string]$certificate) {
     foreach ($path in $package, $certificate) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Stop-Harness ('no file ' + $path) }
     }
-    $imported = Import-Certificate -FilePath $certificate -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople'
-    Write-Log ('trusted ' + $imported.Subject + ' ' + $imported.Thumbprint)
+    Add-TrustedPeople $certificate
     try {
         Add-AppxPackage -Path $package
     } catch {
