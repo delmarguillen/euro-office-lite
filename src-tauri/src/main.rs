@@ -373,8 +373,13 @@ fn copy_source(state: &AppState, src_path: &str) -> Result<std::path::PathBuf, S
 }
 
 fn main() {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut context = tauri::generate_context!();
+    // The Store package keeps its settings, web profile and caches apart from
+    // the installer version's: Tauri names every data folder after this.
+    if packaged::is_packaged() {
+        let identifier = packaged::store_identifier(&context.config().identifier);
+        context.config_mut().identifier = identifier;
+    }
 
     // WEBKIT_DISABLE_DMABUF_RENDERER is decided here, before anything starts
     // WebKitGTK (dmabuf_default.rs). A value the user set is left as it is.
