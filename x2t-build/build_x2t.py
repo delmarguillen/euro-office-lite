@@ -36,6 +36,7 @@ Environment:
                   the one of the official x2t.exe)
 """
 
+import filecmp
 import os
 import shutil
 import subprocess
@@ -57,6 +58,9 @@ FULL_STAGES = ("thirdparty", "v8", "core")
 
 ICU_URL = "https://github.com/unicode-org/icu.git"
 ICU_TAG = "release-74-2"
+ICU_COMMIT = "2d029329c82c7792b985024b2bdab5fc7278fbc8"
+# The commit of build_tools at v10.0.0.169, as in fetch-sources.sh. Its scripts run here.
+BUILD_TOOLS_COMMIT = "3d60b4cc5a9c776a35e7c28fb5ddb73b24960725"
 
 DEPOT_TOOLS_URL = "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
 DEPOT_TOOLS_COMMIT = "86011d70c60391310543781d747e06f8010b30aa"  # 2026-09-07
@@ -106,29 +110,66 @@ def is_static(project):
     return any(word in project for word in STATIC_WORDS)
 
 
+def git_output(folder, *args):
+    return subprocess.check_output(["git", "-C", folder] + list(args)).decode().strip()
+
+
+def check_checkout(folder, commit, name):
+    """Stops unless the git checkout in folder is at commit and its files have no local changes.
+
+    Files git does not track (downloads, build output) are not looked at.
+    """
+    actual = git_output(folder, "rev-parse", "HEAD")
+    if actual != commit:
+        sys.exit("ERROR: " + name + " is at " + actual + ", expected " + commit)
+    changed = git_output(folder, "status", "--porcelain", "--untracked-files=no")
+    if changed:
+        sys.exit("ERROR: " + name + " has local changes:\n" + changed)
+
+
+def icu_header_sources(source):
+    """The headers 'make install' of ICU copies: the unicode/ folders of common and i18n, by name."""
+    headers = {}
+    for part in ("common", "i18n"):
+        folder = source + "/icu4c/source/" + part + "/unicode"
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".h"):
+                headers[name] = folder + "/" + name
+    return headers
+
+
+def check_icu_headers(include, headers):
+    """Stops unless the folder holds exactly the headers of the checkout, byte for byte."""
+    if sorted(os.listdir(include)) != sorted(headers):
+        sys.exit("ERROR: " + include + " does not hold the headers of ICU " + ICU_TAG)
+    for name in sorted(headers):
+        if not filecmp.cmp(headers[name], include + "/" + name, shallow=False):
+            sys.exit("ERROR: " + include + "/" + name + " is not the one of ICU " + ICU_TAG)
+
+
 def install_icu_headers(work, platform):
     """Puts the ICU headers where icu.pri looks for them, without building ICU.
 
-    They are the headers 'make install' of ICU copies: the unicode/ folders of
-    common and i18n. The ICU libraries themselves come from the official zip.
+    The ICU libraries themselves come from the official zip. A checkout and
+    headers of an earlier run are checked, not taken as they are.
     """
     icu_dir = work + "/core/Common/3dParty/icu"
     include = icu_dir + "/" + platform + "/build/include/unicode"
     if platform.startswith("win"):
         # icu.pri has another place for Windows.
         include = icu_dir + "/" + platform + "/icu/include/unicode"
-    if os.path.isdir(include):
-        return
     source = icu_dir + "/icu-headers"
     if not os.path.isdir(source):
         subprocess.check_call(["git", "clone", "-q", "--depth", "1", "--branch", ICU_TAG, ICU_URL, source])
-    os.makedirs(include)
-    for part in ("common", "i18n"):
-        folder = source + "/icu4c/source/" + part + "/unicode"
-        for name in sorted(os.listdir(folder)):
-            if name.endswith(".h"):
-                shutil.copy(folder + "/" + name, include + "/" + name)
-    print("ICU headers: " + str(len(os.listdir(include))) + " files in " + include, flush=True)
+    check_checkout(source, ICU_COMMIT, "ICU")
+    headers = icu_header_sources(source)
+    if not os.path.isdir(include):
+        os.makedirs(include)
+        for name in sorted(headers):
+            shutil.copy(headers[name], include + "/" + name)
+    check_icu_headers(include, headers)
+    print("ICU headers: " + str(len(headers)) + " files of " + ICU_TAG + " (" + ICU_COMMIT + ") in " + include,
+          flush=True)
 
 
 def finish_mac_x2t(x2t):
@@ -265,6 +306,7 @@ def main():
         qt_dir = work + "/" + WIN_QT
         options = enter_msvc(work)
 
+    check_checkout(build_tools, BUILD_TOOLS_COMMIT, "build_tools")
     # build_tools reads its options from the 'config' file that configure.py writes,
     # and resolves ./sln.json and ../core from its own folder.
     os.chdir(build_tools)
