@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Tue, 17 Nov 2026 08:12:24 +0100
+Subject: [PATCH 13/13] fix(OdfFile): do not take a body table for a table
+ around a header drawing
+
+Problem. Saving a DOCX as ODT can give the same header a different look
+from page style to page style. A drawing anchored in a plain header
+paragraph (for example a horizontal rule under the header text) is
+anchored "to character" and positioned relative to the paragraph content
+in some page styles and "to paragraph" in others, so the rule moves by
+several millimetres. An embedded object shape (`w:object`) in such a
+header is sent behind the text.
+
+Cause. The header and footer parts of a section are converted at the
+place where the section starts. If the section starts with a table (one
+in the text flow), the first paragraph of the section is in a table
+cell, so the table of the body is open while the header is converted.
+The drawing code asks the table context "is a table open?" to decide
+whether a drawing sits in a table cell (`wp:anchor` with `layoutInCell`,
+which Word sets by default; `w:object`; the fallback branch of
+`w:pict`). The answer was "yes" although the open table belongs to the
+body, not to the header.
+
+Fix. `DocxConverter::convert_hdr_ftr` remembers how many tables were
+open when it entered the part and puts the old value back when the part
+ends. A small helper `in_table()` counts only tables opened since, and
+the drawing code uses it. A drawing in a table of the header or footer
+itself is still treated as a cell drawing, and nothing changes outside
+headers and footers. The `w:pict` branch uses the helper only for
+consistency: it is reached for an empty `w:pict` only, a `w:pict` with
+content goes through the `wp:anchor` code.
+
+LibreOffice decides the same way on DOCX import: each header and footer
+has its own table state, and `layoutInCell` only applies when the
+drawing is in a table cell of its own text.
+
+Not covered. A page background given as a `w:drawing` is converted after
+the header part has ended and still sees the body table (behaviour
+unchanged). Footnotes, endnotes and comments are not touched.
+
+Tests. `DocxToOdtHeaderDrawingAnchor` in `test_odf` with one fixture of
+four sections: one header with the drawings in plain paragraphs and one
+with them in a header table, each used by a section that starts with a
+paragraph and by a section that starts with a table; the table that
+starts the second section also holds a drawing of the body.
+- `SectionThatStartsWithATableKeepsTheDrawingsOfItsHeader` fails without
+  the fix (anchor `char`, vertical position relative to
+  `paragraph-content`, object shape with `run-through="background"` in
+  the page style of the section that starts with a table).
+- `DrawingsInATableOfTheHeaderStayCellDrawings` guards the other
+  direction (it fails if nothing inside a header counts as "in a
+  table").
+- `DrawingInTheTableOfTheBodyStaysACellDrawing` guards the body (it
+  fails if the table count is not put back after the header part).
+
+All ctest suites and the conversion test pass.
+
+Merge with or before "fix(OdfFile): keep DOCX sections with a header and
+a footer in ODT", which keeps the sections where this shows.
+
+Assisted-by: ClaudeCode:claude-fable-5-2
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+Origin: Euro-Office/core 5932875ce73570a0195ebcb5ab1b5bd94b941c37
+Backport-Note: conflict in DocxConverter.h resolved by keeping the v10.0.0.169 declarations and adding tables_around_hdr_ftr and in_table(); tests and build files of Euro-Office dropped
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp  | 14 +++++++++++---
+ OdfFile/Writer/Converter/DocxConverter.h    |  5 +++++
+ OdfFile/Writer/Format/odf_table_context.cpp |  5 +++++
+ OdfFile/Writer/Format/odf_table_context.h   |  1 +
+ 4 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index 0dffdd5ab..f95001ecb 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -3408,7 +3408,7 @@ void DocxConverter::convert(OOX::Logic::CPicture* oox_pic)
+ 	{
+ 		odt_context->start_drawing_context();
+ 
+-		if (odt_context->table_context()->empty())
++		if (!in_table())
+ 			odf_context()->drawing_context()->set_anchor(anchor_type::Char);//default
+ 		else
+ 		{
+@@ -3441,7 +3441,7 @@ void DocxConverter::convert(OOX::Logic::CObject* oox_obj)
+ 
+ 	odt_context->start_drawing_context();
+ 			
+-	if (odt_context->table_context()->empty())
++	if (!in_table())
+ 		odf_context()->drawing_context()->set_anchor(odf_types::anchor_type::AsChar);//default
+ 	else
+ 	{
+@@ -3744,7 +3744,7 @@ void DocxConverter::convert(OOX::Drawing::CAnchor* oox_anchor)
+ 
+ 	if ((oox_anchor->m_oLayoutInCell.IsInit()) && (oox_anchor->m_oLayoutInCell->ToBool()))
+ 	{
+-		if (odt_context->table_context()->empty() == false)
++		if (in_table())
+ 		{//VillageofSchaumburg.docx
+ 			odt_context->drawing_context()->set_anchor(3); 
+ 			odt_context->drawing_context()->set_vertical_rel(1); //paragraph content
+@@ -4916,12 +4916,20 @@ void DocxConverter::convert_hdr_ftr(std::wstring sId)
+ 	OOX::IFileContainer* back_document = oox_current_child_document;
+ 	oox_current_child_document = dynamic_cast<OOX::IFileContainer*>(oox_hdr_ftr);
+ 
++	const size_t back_tables = tables_around_hdr_ftr;
++	tables_around_hdr_ftr = odt_context->table_context()->depth();
++
+     for (size_t i = 0; i < oox_hdr_ftr->m_arrItems.size(); ++i)
+ 	{
+ 		convert(oox_hdr_ftr->m_arrItems[i]);
+ 	}
++	tables_around_hdr_ftr = back_tables;
+ 	oox_current_child_document  = back_document;
+ }
++bool DocxConverter::in_table()
++{
++	return odt_context->table_context()->depth() > tables_around_hdr_ftr;
++}
+ 
+ void DocxConverter::convert(OOX::Logic::CTbl *oox_table)
+ {
+diff --git a/OdfFile/Writer/Converter/DocxConverter.h b/OdfFile/Writer/Converter/DocxConverter.h
+index 6257f2e04..e32048826 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.h
++++ b/OdfFile/Writer/Converter/DocxConverter.h
+@@ -204,6 +204,11 @@ namespace Oox2Odf
+ 		void convert_comment		(int oox_comm_id);
+         void convert_hdr_ftr		(std::wstring sId);
+ 
++		// A header or footer is converted where its section starts, which can be inside a table of the body.
++		// That table is not around the header or footer: only tables opened since count for its content.
++		size_t tables_around_hdr_ftr = 0;
++		bool in_table();
++
+ 		void convert(OOX::Logic::CBackground			*oox_background, int type);
+ 		void convert(OOX::Logic::CBgPict				*oox_background, int type);
+ 		void convert(OOX::Logic::CSdt					*oox_sdt, bool in_frame = false);
+diff --git a/OdfFile/Writer/Format/odf_table_context.cpp b/OdfFile/Writer/Format/odf_table_context.cpp
+index 4f7f1cb26..8da4e886f 100644
+--- a/OdfFile/Writer/Format/odf_table_context.cpp
++++ b/OdfFile/Writer/Format/odf_table_context.cpp
+@@ -114,6 +114,7 @@ public:
+ 
+ 	odf_table_state & current_table()	{return tables_.back();}
+ 	bool empty () {return (false == tables_.empty()) ? false : true; }
++	size_t depth() {return tables_.size();}
+ 
+ 	void start_table(odf_table_state & state) {tables_.push_back(state);}
+ 
+@@ -307,6 +308,10 @@ bool odf_table_context::empty()
+ {
+ 	return impl_->empty();
+ }
++size_t odf_table_context::depth()
++{
++	return impl_->depth();
++}
+ void odf_table_context::add_column(office_element_ptr &elm, bool styled)
+ {
+ 	if (impl_->empty()) return;
+diff --git a/OdfFile/Writer/Format/odf_table_context.h b/OdfFile/Writer/Format/odf_table_context.h
+index 542b48957..f7b167ade 100644
+--- a/OdfFile/Writer/Format/odf_table_context.h
++++ b/OdfFile/Writer/Format/odf_table_context.h
+@@ -63,6 +63,7 @@ public:
+ 	void set_table_size(size_t cols, size_t rows);
+ 
+ 	bool empty();
++	size_t depth(); // open tables, nested ones included
+ 
+ 	int current_column ();
+ 	int current_row ();
