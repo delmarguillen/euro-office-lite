@@ -234,6 +234,13 @@ pub fn pdf_font_list(fontdata_dir: &std::path::Path) -> Result<std::path::PathBu
     }
 }
 
+// The absolute path x2t gets in its params. Without the \\?\ prefix: x2t has
+// no second place to look when it cannot open the font cache under it.
+fn path_for_x2t(path: &std::path::Path) -> std::path::PathBuf {
+    let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    strip_extended_prefix(&absolute)
+}
+
 fn path_error(action: &str, path: &std::path::Path, error: std::io::Error) -> String {
     format!("{} {}: {}", action, path.display(), error)
 }
@@ -242,6 +249,7 @@ fn create_dir(path: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| path_error("Failed to create directory", path, e))
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn copy_file(source: &std::path::Path, destination: &std::path::Path) -> Result<u64, String> {
     if source == destination {
         return std::fs::metadata(source)
@@ -378,29 +386,11 @@ fn hold_work_dir(
     })
 }
 
-const DOCTRENDERER_CONFIG_PARENT: &str = r#"<Settings>
-<file>../editors/sdkjs/common/Native/native.js</file>
-<file>../editors/sdkjs/common/Native/jquery_native.js</file>
-<allfonts>../editors/sdkjs/common/AllFonts.js</allfonts>
-<file>../editors/web-apps/vendor/xregexp/xregexp-all-min.js</file>
-<sdkjs>../editors/sdkjs</sdkjs>
-<dictionaries>../dictionaries</dictionaries>
-<DoctSdk>
-<file>../editors/sdkjs/word/sdk-all-min.js</file>
-<file>../editors/sdkjs/common/libfont/engine/fonts_native.js</file>
-<file>../editors/sdkjs/word/sdk-all.js</file>
-</DoctSdk>
-<PpttSdk>
-<file>../editors/sdkjs/slide/sdk-all-min.js</file>
-<file>../editors/sdkjs/common/libfont/engine/fonts_native.js</file>
-<file>../editors/sdkjs/slide/sdk-all.js</file>
-</PpttSdk>
-<XlstSdk>
-<file>../editors/sdkjs/cell/sdk-all-min.js</file>
-<file>../editors/sdkjs/common/libfont/engine/fonts_native.js</file>
-<file>../editors/sdkjs/cell/sdk-all.js</file>
-</XlstSdk>
-</Settings>"#;
+// The paths are relative to x2t's folder, where DoctRenderer looks for this
+// file. Windows installs it as a resource; Linux and macOS write it to their
+// work folder.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+const DOCTRENDERER_CONFIG_PARENT: &str = include_str!("../resources/DoctRenderer.config");
 
 const DOCTRENDERER_EDITOR_RESOURCES: [&str; 10] = [
     "sdkjs/common/Native/native.js",
@@ -750,6 +740,7 @@ fn run_x2t_to_pdf(
         log(&format!("x2t discovery failed: {}", error));
         error
     })?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let fonts_dir = binaries_dir.join("fonts");
     let editors_dir = binaries_dir
         .parent()
@@ -803,14 +794,7 @@ fn run_x2t_to_pdf(
     );
 
     #[cfg(target_os = "windows")]
-    let runtime = setup_windows_direct(
-        binaries_dir,
-        &x2t_exe,
-        &fonts_dir,
-        &fontdata_dir,
-        &editors_dir,
-        &allfonts_js,
-    );
+    let runtime = setup_windows_direct(binaries_dir, &x2t_exe, fontdata_dir, &allfonts_js);
 
     let (run_dir, run_x2t, run_allfonts, run_fonts) = runtime.map_err(|error| {
         log(&format!("setup failed strategy={}: {}", runtime_strategy, error));
@@ -819,9 +803,8 @@ fn run_x2t_to_pdf(
 
     let params_xml = params_path(temp_dir, "pdf");
 
-    let fonts_dir_for_xml = std::fs::canonicalize(&run_fonts).unwrap_or_else(|_| run_fonts.clone());
-    let allfonts_abs =
-        std::fs::canonicalize(&run_allfonts).unwrap_or_else(|_| run_allfonts.clone());
+    let fonts_dir_for_xml = path_for_x2t(&run_fonts);
+    let allfonts_abs = path_for_x2t(&run_allfonts);
 
     let xml = pdf_params_xml_with(
         input,
@@ -908,16 +891,15 @@ fn pdf_command(
     cmd
 }
 
-/// Windows: run x2t directly from binaries_dir (writable, all DLLs present).
-/// Write DoctRenderer.config and AllFonts.js (server) in place. DoctRenderer
-/// reads its config from x2t's own folder, which is binaries_dir.
+/// Windows: x2t runs in place and nothing is written to the install folder,
+/// which a Store package keeps read-only. DoctRenderer.config is installed
+/// next to x2t, and the font list and font_selection.bin are read from the
+/// font cache.
 #[cfg(target_os = "windows")]
 fn setup_windows_direct(
     binaries_dir: &std::path::Path,
     x2t_exe: &std::path::Path,
-    fonts_dir: &std::path::Path,
     fontdata_dir: &std::path::Path,
-    editors_dir: &std::path::Path,
     allfonts_js: &std::path::Path,
 ) -> Result<
     (
@@ -928,30 +910,15 @@ fn setup_windows_direct(
     ),
     String,
 > {
-    let bin_allfonts = binaries_dir.join("AllFonts.js");
-    copy_file(allfonts_js, &bin_allfonts)?;
-
-    let editors_allfonts = editors_dir.join("sdkjs/common/AllFonts.js");
-    if editors_allfonts.exists() {
-        copy_file(allfonts_js, &editors_allfonts)?;
+    let config = binaries_dir.join("DoctRenderer.config");
+    if !is_nonempty_file(&config) {
+        return Err(format!("{} is missing", config.display()));
     }
-
-    let fontsel_src = fontdata_dir.join("font_selection.bin");
-    if fontsel_src.exists() {
-        copy_file(&fontsel_src, &binaries_dir.join("font_selection.bin"))?;
-        copy_file(&fontsel_src, &fonts_dir.join("font_selection.bin"))?;
-    }
-
-    write_file(
-        &binaries_dir.join("DoctRenderer.config"),
-        DOCTRENDERER_CONFIG_PARENT,
-    )?;
-
     Ok((
         binaries_dir.to_path_buf(),
         x2t_exe.to_path_buf(),
-        bin_allfonts,
-        fonts_dir.to_path_buf(),
+        allfonts_js.to_path_buf(),
+        fontdata_dir.to_path_buf(),
     ))
 }
 
@@ -2813,21 +2780,40 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
         (root, binaries, fontdata)
     }
 
+    // Every file under `dir`, relative to it.
+    #[cfg(target_os = "windows")]
+    fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            for entry in std::fs::read_dir(&current).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    found.push(path.strip_prefix(dir).unwrap().to_path_buf());
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    // x2t gets the font list and the fonts folder of the cache, and the
+    // install folder keeps exactly the files it had.
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_runs_x2t_in_place_with_the_cache_copied_in() {
+    fn windows_runs_x2t_in_place_and_writes_nothing_in_the_install() {
         let (root, binaries, fontdata) = installed_app("win-direct");
         let app = root.join("app");
-        let editors = app.join("editors");
-        touch(&editors.join("sdkjs/common/AllFonts.js"));
-        let fonts = binaries.join("fonts");
+        touch(&app.join("editors/sdkjs/common/AllFonts.js"));
+        std::fs::write(binaries.join("DoctRenderer.config"), DOCTRENDERER_CONFIG_PARENT).unwrap();
+        let installed = files_under(&app);
 
         let run = setup_windows_direct(
             &binaries,
             &binaries.join("x2t.exe"),
-            &fonts,
             &fontdata,
-            &editors,
             &fontdata.join("AllFonts.js"),
         );
 
@@ -2836,41 +2822,45 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
             Ok((
                 binaries.clone(),
                 binaries.join("x2t.exe"),
-                binaries.join("AllFonts.js"),
-                fonts.clone()
+                fontdata.join("AllFonts.js"),
+                fontdata.clone()
             ))
         );
-        let read = |p: std::path::PathBuf| std::fs::read(p).unwrap();
-        assert_eq!(read(binaries.join("AllFonts.js")), b"cache");
-        assert_eq!(read(editors.join("sdkjs/common/AllFonts.js")), b"cache");
-        assert_eq!(read(binaries.join("font_selection.bin")), b"selection");
-        assert_eq!(read(fonts.join("font_selection.bin")), b"selection");
-        assert_eq!(
-            read(binaries.join("DoctRenderer.config")),
-            DOCTRENDERER_CONFIG_PARENT.as_bytes()
-        );
-        assert!(!app.join("DoctRenderer.config").exists());
+        assert_eq!(files_under(&app), installed);
+        assert_eq!(std::fs::read(app.join("editors/sdkjs/common/AllFonts.js")).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // editors/.../AllFonts.js is only refreshed where the install has one.
+    // canonicalize() adds the prefix on Windows; the params must not carry it.
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_does_not_add_an_editors_font_list() {
-        let (root, binaries, fontdata) = installed_app("win-no-editors-list");
-        let editors = root.join("app/editors");
+    fn x2t_gets_the_font_cache_path_without_the_extended_prefix() {
+        let (root, _binaries, fontdata) = installed_app("win-plain-path");
 
-        setup_windows_direct(
+        let given = path_for_x2t(&fontdata);
+
+        assert!(!given.to_string_lossy().starts_with(r"\\?\"), "{}", given.display());
+        assert!(given.join("font_selection.bin").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // An install without its DoctRenderer.config is refused instead of
+    // getting one written.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_refuses_an_install_without_the_renderer_config() {
+        let (root, binaries, fontdata) = installed_app("win-no-config");
+
+        let run = setup_windows_direct(
             &binaries,
             &binaries.join("x2t.exe"),
-            &binaries.join("fonts"),
             &fontdata,
-            &editors,
             &fontdata.join("AllFonts.js"),
-        )
-        .unwrap();
+        );
 
-        assert!(!editors.join("sdkjs/common/AllFonts.js").exists());
+        let config = binaries.join("DoctRenderer.config");
+        assert_eq!(run, Err(format!("{} is missing", config.display())));
+        assert!(!config.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

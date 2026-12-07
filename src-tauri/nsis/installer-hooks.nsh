@@ -7,7 +7,11 @@
 ; converter files nothing reads: an old DoctRenderer setup, copies of the sdkjs
 ; bundles and two extra copies of the bundled fonts. They also ran x2t from the
 ; install folder, where the app wrote a DoctRenderer.config; x2t now runs from
-; binaries\. Updating does not remove files the new version no longer ships.
+; binaries\, and the installer puts its DoctRenderer.config there. Until this
+; version the app also copied the font cache's font_selection.bin next to x2t
+; and into binaries\fonts on every PDF export; left there, x2t would go on
+; reading that old copy. Updating does not remove files the new version no
+; longer ships.
 ; Exact names only.
 
 ; The 16 bundled faces in one folder. binaries\fonts keeps its own copies.
@@ -47,7 +51,8 @@
   RMDir "$INSTDIR\binaries\fontdata"
   Delete "$INSTDIR\binaries\sdk-word-bundle.js"
   Delete "$INSTDIR\binaries\native_shim.js"
-  Delete "$INSTDIR\binaries\DoctRenderer.config"
+  Delete "$INSTDIR\binaries\font_selection.bin"
+  Delete "$INSTDIR\binaries\fonts\font_selection.bin"
   Delete "$INSTDIR\binaries\xregexp-all-min.js"
   Delete "$INSTDIR\binaries\sdk-all.js"
   Delete "$INSTDIR\binaries\sdk-all-min.js"
@@ -62,9 +67,9 @@
   ClearErrors
 !macroend
 
-; The uninstaller deletes only the files it installed. On Windows the app runs x2t
-; from binaries\ and writes there, next to x2t, a DoctRenderer.config and a copy
-; of font_selection.bin, plus one in binaries\fonts; DoctRenderer adds the
+; The uninstaller deletes only the files it installed. Earlier versions wrote,
+; next to x2t in binaries\, a DoctRenderer.config and a copy of
+; font_selection.bin, plus one in binaries\fonts; DoctRenderer adds the
 ; sdk-all.cache files. Delete them and remove the folders they kept alive, inner
 ; ones first. Tauri runs this hook after its own RMDir "$INSTDIR". The app data
 ; in %APPDATA% is left to the uninstaller's own checkbox.
