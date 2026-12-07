@@ -50,6 +50,7 @@ mod text_import;
 #[cfg(test)]
 mod text_round_trip_tests;
 mod title_bar_setting;
+mod webview2;
 mod window_state;
 mod x2t_task;
 
@@ -547,6 +548,13 @@ fn main() {
             "WARNING: {} ignored: it needs word, cell or slide and no document",
             launch_args::NEW_DOCUMENT
         ));
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Err(e) = tauri::webview_version() {
+        log_startup(&format!("ERROR: WebView2 runtime not found: {e}"));
+        webview2::report_missing(&log_startup);
+        std::process::exit(1);
     }
 
     let mut builder = tauri::Builder::default()
