@@ -357,6 +357,7 @@ function Stop-Harness([string]$message) { throw ('stopped: ' + $message) }
 function Get-AppExe { return (Join-Path $Work 'fake-app.exe') }
 function Get-InstalledVersion { return '0.0.0-selftest' }
 function Get-AppProcessIds { return @() }
+function Enable-CdpForApps { }
 function Test-ProcessAlive([int]$processId) { return $Fake.Alive }
 function Set-Foreground([IntPtr]$window) { return $true }
 function Click-WindowCenter([IntPtr]$window) { }

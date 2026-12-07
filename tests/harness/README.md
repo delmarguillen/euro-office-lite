@@ -145,6 +145,9 @@ The jobs are red today because of known defects of the app, not of the
 harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
 opens instead of being refused. The cases stay as they are.
 
+Before the harness, a step runs `win\cdp-check.ps1` (see
+[The debugging channel](#the-debugging-channel-windows)).
+
 ## Windows
 
 `win/` is the same harness for the Windows app installed from the NSIS
@@ -226,6 +229,29 @@ case ok, 1 some case failed, 2 the harness could not run.
 - The log of an app is `js-debug-<start ms>-<pid>.log`. Windows gives the
   pid of an app that ended to a later process, so a log counts only when it
   began after run.ps1 started that pid (one second of margin).
+
+### The debugging channel (Windows)
+
+run.ps1 starts every app with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+(`HARNESS_CDP_PORT` changes the port): WebView2 adds it to the arguments of
+its browser process, and the page answers the Chrome DevTools Protocol on
+127.0.0.1. The app needs no change for it. `win\cdp.ps1` is the client:
+`Runtime.evaluate` over the `ClientWebSocket` of .NET,
+so the machine still needs nothing but PowerShell. The port is the same for
+every case: the browser process of WebView2 can outlive its app for a
+moment, and an app started on the same data folder with other arguments
+would not get its view.
+
+- WebView2 ignores the variable in an elevated process.
+  `win\cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]` starts the
+  app once with no document and prints `/json/version`, `/json/list`, the
+  address the port listens on, the command line of the browser process,
+  whether the shell is elevated and what the page answers. `-TryPolicy`
+  then tries the policy `AdditionalBrowserArguments` of
+  `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2`, with the name of the
+  exe, and leaves it set when it works. Exit status 0 when the page answers
+  on loopback only.
 
 ## macOS
 

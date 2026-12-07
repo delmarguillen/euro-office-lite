@@ -11,6 +11,12 @@ name: Harness (Windows)
 # docx-xlsx-content, an XLSX named .docx, opens instead of being refused. The
 # cases are run as they are; the jobs stay red until the app is fixed.
 #
+# run.ps1 starts the app with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set to
+# --remote-debugging-port=9222: the page answers the debugging protocol on
+# 127.0.0.1.
+# A step before the harness (tests/harness/win/cdp-check.ps1) says whether the
+# channel answers on this runner and on which address.
+#
 # The pdf-text cases read the PDF with the pdftotext of Git for Windows; the
 # standard error of run.ps1, in the log of the harness step, says which one.
 #
@@ -141,6 +147,24 @@ jobs:
           } catch {
             Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
           }
+
+      - name: Check the debugging channel of WebView2
+        # Installs the build and starts it once with the debugging port on
+        # 127.0.0.1: prints /json/version, /json/list, the listening address,
+        # the browser process of WebView2 and whether this process is
+        # elevated. WebView2 ignores the variable in an elevated process:
+        # -TryPolicy then tries the policy AdditionalBrowserArguments of HKLM
+        # and leaves it set for the harness when it works. The harness runs
+        # whatever this step finds; its cases with a probe say it too.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
+          if ($exe.Count -ne 1) { exit 2 }
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\cdp-check.ps1'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Installer $exe[0].FullName -TryPolicy
+          exit $LASTEXITCODE
 
       - name: Run the harness
         # Below the job timeout, so the upload steps still run.

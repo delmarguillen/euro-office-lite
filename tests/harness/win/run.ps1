@@ -25,6 +25,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $HarnessDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'lib.ps1')
+. (Join-Path $PSScriptRoot 'cdp.ps1')
 
 $Usage = 'usage: run.ps1 CASE|all [-Installer FILE] [-Inputs DIR] [-Control] [-Screenshots] [-ClearDesktop] [-Out DIR]'
 
@@ -965,6 +966,7 @@ function Clear-NewRecovery($run) {
 
 # Closes the app of the case by its pid and keeps its log as app.log.
 function Complete-Case($run) {
+    Close-Cdp
     # A second app that is still there: it opened the file, or showed no dialog.
     if ($run.SecondProcessId) { Stop-ProcessTree $run.SecondProcessId }
     if ($run.ProcessId) {
@@ -1118,6 +1120,7 @@ function Invoke-Harness($options) {
     Set-InputSource $options
     Write-PdfToTextInUse
     Initialize-Native
+    Enable-CdpForApps
     if ($options.ClearDesktop) {
         # Set-Foreground reads it: the Start menu may open after the cases began.
         $script:ClearsDesktop = $true
