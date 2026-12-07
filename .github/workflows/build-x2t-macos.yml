@@ -282,7 +282,7 @@ jobs:
         run: |
           pkill -f x2t-build/ci/monitor.sh || true
           x2t-build/ci/summary.sh "Job verify, $X2T_PLATFORM" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          for name in report.md roundtrip.md roundtrip.diff loaded-libraries-official.txt loaded-libraries-own.txt; do
+          for name in report.md roundtrip.md roundtrip.diff format-swap.md loaded-libraries-official.txt loaded-libraries-own.txt; do
             [ ! -f "$WORK/verify/$name" ] || cp "$WORK/verify/$name" "$LOGS/$name"
           done
           [ ! -f "$LOGS/report.md" ] || cat "$LOGS/report.md" >> "$GITHUB_STEP_SUMMARY"

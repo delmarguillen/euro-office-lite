@@ -6,14 +6,16 @@
 #   - on Windows, it asks for the DLLs the official one asks for and loads them
 #     from its own folder (verify-windows.sh),
 #   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py),
-#   - the ODF round trip of the 19 files of tests/roundtrip/src, compared feature by
+#   - the ODF round trip of the 23 files of tests/roundtrip/src, compared feature by
 #     feature (check_fixes.py) between
 #       official  the official zip,
 #       own       the folder with our x2t,
 #       swap      the official zip with only its x2t executable replaced by ours.
 #     swap is left out when the libraries of own are already the official ones,
 #     which is what the short route packages. Then the result has to be
-#     tests/roundtrip/expected.md, the same on every platform.
+#     tests/roundtrip/expected.md, the same on every platform,
+#   - a mutation check of that comparison: two cells that swap their currency
+#     formats have to show (tests/test_format_swap.py).
 # Writes OUT_DIR/report.md, and OUT_DIR/roundtrip.md with the round trip part alone.
 # Fails when the version, a test or the round trip of own is wrong.
 # Usage: verify.sh OWN_DIR OFFICIAL_DIR OUT_DIR
@@ -181,6 +183,23 @@ if [ "$BUILDS" = "official own" ]; then
         echo "ERROR: the round trip is not tests/roundtrip/expected.md; see roundtrip.diff ($(grep -c '^[-+][^-+]' "$OUT/roundtrip.diff") lines differ)" | tee -a "$REPORT"
         FAILED=1
     fi
+fi
+
+# Mutation check: two cells of our round trip that swap their currency formats
+# have to change the table above, or a wrong format could pass as expected.md.
+{
+    echo
+    echo "## Format swap check"
+    echo
+    "$PYTHON" "$HERE/tests/test_format_swap.py" "$OUT/rt-official" "$OUT/rt-own" "$OUT/format-swap" 2>&1 | tr -d '\r'
+    echo
+} > "$OUT/format-swap.md"
+cat "$OUT/format-swap.md" >> "$REPORT"
+if grep -q "^OK: " "$OUT/format-swap.md"; then
+    echo "Format swap: $(grep "^OK: " "$OUT/format-swap.md")" | tee -a "$REPORT"
+else
+    echo "ERROR: the format swap check fails; see format-swap.md" | tee -a "$REPORT"
+    FAILED=1
 fi
 
 echo "Report: $REPORT"
