@@ -6,8 +6,9 @@ name: Conversion corpus
 # crashes, non-zero exits, empty outputs, PDFs missing their expected text or
 # script font, runs that disagree with themselves, missing platforms, a
 # difference inside one x2t family that tests/corpus/known.tsv does not
-# explain, any change against a platform's tests/corpus/baseline/, and
-# anything x2t writes inside the macOS .app.
+# explain, any change against a platform's tests/corpus/baseline/, anything
+# x2t writes inside the macOS .app, and any file but a V8 cache written in the
+# Windows install folder.
 # 8.2 against 9.4 alone never fails it.
 
 on:
@@ -310,6 +311,10 @@ jobs:
 
       # 7-Zip lays out $INSTDIR at the root and adds the installer's own
       # plugins under $PLUGINSDIR, which an install never keeps.
+      # The second run has the install read-only for everyone, as a Store
+      # package is under WindowsApps: its PDFs must still carry their text,
+      # which the report job checks. A file either run writes in the install,
+      # other than a V8 cache, fails the job after both runs are recorded.
       - name: Run the corpus twice (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -318,14 +323,31 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'corpus-out'
           $root = Join-Path $env:RUNNER_TEMP 'eol-root'
           $exe, $sevenZip = @(Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'eol-source'))
+          # Everyone, denied the rights that add, change or delete an entry.
+          # Never W: icacls puts SYNCHRONIZE in it, and nothing opens after.
+          $denyWrites = '*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DC,DE)'
+          # DoctRenderer writes these next to the sdkjs bundles when it can.
+          $v8Cache = '^editors\\sdkjs\\[a-z]+\\sdk-all(-min)?\.cache$'
+          $installWritten = $false
           foreach ($n in 1, 2) {
-            if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+            if (Test-Path -LiteralPath $root) {
+              icacls $root /remove:d '*S-1-1-0' /T /C /Q | Out-Null
+              Remove-Item -LiteralPath $root -Recurse -Force
+            }
             & $sevenZip x -y "-o$root" $exe | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "7z x exited $LASTEXITCODE for run $n" }
             $plugins = Join-Path $root '$PLUGINSDIR'
             if (Test-Path -LiteralPath $plugins) { Remove-Item -LiteralPath $plugins -Recurse -Force }
             foreach ($need in 'euro-office-lite.exe', 'binaries\x2t.exe', 'binaries', 'editors') {
               if (-not (Test-Path -LiteralPath (Join-Path $root $need))) { throw "$need missing from the extracted tree" }
+            }
+            if ($n -eq 2) {
+              icacls $root /deny $denyWrites /Q
+              if ($LASTEXITCODE -ne 0) { throw "icacls /deny exited $LASTEXITCODE" }
+              $probe = Join-Path $root 'binaries\write-probe.tmp'
+              try { [IO.File]::WriteAllText($probe, 'x') } catch { }
+              if (Test-Path -LiteralPath $probe) { throw "the install is still writable after icacls /deny" }
+              "Install read-only for run ${n}: yes" | Tee-Object -FilePath (Join-Path $out 'platform.txt') -Append
             }
             $marker = (Get-Date).ToUniversalTime()
             & $bin run --install-root $root --corpus tests/corpus `
@@ -338,8 +360,16 @@ jobs:
             $changed | Out-File -Encoding utf8 (Join-Path $out "tree-changes-run$n.txt")
             $lines = @("Changed in the install by run ${n}: $($changed.Count)") + @($changed | Select-Object -First 40 | ForEach-Object { "  $_" })
             $lines | Tee-Object -FilePath (Join-Path $out 'platform.txt') -Append
+            $written = @($changed | Where-Object {
+              (Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf) -and $_ -notmatch $v8Cache
+            })
+            if ($written.Count -gt 0) {
+              Write-Output "::error::run $n wrote in the install folder: $($written -join ', ')"
+              $installWritten = $true
+            }
             if ($code -ne 0) { throw "corpus run $n exited $code" }
           }
+          if ($installWritten) { throw "the conversions wrote in the install folder" }
 
       - name: Detach the installer (macOS)
         if: always() && runner.os == 'macOS'
