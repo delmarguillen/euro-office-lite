@@ -29,5 +29,5 @@ esac
     echo "ARCH=$ARCH"
     echo "OFFICIAL_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169.zip"
     echo "OFFICIAL_ZIP_SHA256=$SHA256"
-    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own2.zip"
+    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own3.zip"
 } >> "$GITHUB_ENV"

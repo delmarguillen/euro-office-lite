@@ -9,10 +9,10 @@ This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own2.zip` or
-`x2t-binaries-windows-x64-10.0.0.169-own2.zip`, and its `.sha256`. `-own2` is
-the build with patch 0014; the `-own` zips, with 13 patches, keep their name
-and their sha256. The patches
+by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own3.zip` or
+`x2t-binaries-windows-x64-10.0.0.169-own3.zip`, and its `.sha256`. `-own3` is
+the build with patches 0015 to 0017; the `-own` zips, with 13 patches, and the
+`-own2` zips, with 14, keep their name and their sha256. The patches
 touch `OdfFile/` only, which is linked statically into the `x2t` executable, so
 the 17 libraries of the official zip stay as they are.
 
@@ -44,8 +44,9 @@ Follow the steps in order. Nothing here publishes anything.
      `x2t` is the one of `known-results.txt`. `NEW…` is right only after adding
      or changing a patch: see "Add or change a patch".
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; the
-     `PAGE field test: own` and `Header drawing test: own` sections end in
-     `all passed`; then `Round trip: the same as
+     sections `PAGE field test: own`, `Header drawing test: own`, `Body
+     placeholder test: own`, `Page break test: own` and `Time format test: own`
+     end in `all passed`; then `Round trip: the same as
      tests/roundtrip/expected.md` and `Format swap: OK: the swap of two
      currency formats changes the round trip table`.
    - `compare`: `The ODF round trip gives the same on x64 and arm64`.
@@ -95,9 +96,9 @@ x2t-build/identity.sh WORK official $PLATFORM   # must end in IDENTICAL
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own2.zip
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own3.zip
 
-mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
 x2t-build/verify.sh own official REPORT_DIR     # on a host of the platform
 ```
 
@@ -151,17 +152,30 @@ can be left empty.
 | 0012 | own | DOCX → ODT: a field result in the run of the field separator goes inside the field element |
 | 0013 | Euro-Office/core `5932875ce` | DOCX → ODT: a header drawing keeps its anchor when the section starts with a table |
 | 0014 | own | DOCX → ODT: a continuous section keeps the page (0003) only when nothing of the page changes and its first paragraph has no page break before it |
+| 0015 | own | PPTX → ODP: a body placeholder without type and index (`<p:ph/>`, as LibreOffice exports it) takes the position and size of the body of its layout |
+| 0016 | own | DOCX → ODT: a manual page break is `fo:break-before` of the next paragraph, not `text:soft-page-break`, also after text in its run; ODT → DOCX: a page break before a paragraph starts a section only when the page style changes |
+| 0017 | own | XLSX ↔ ODS: `hh:mm` and `mm:ss` are time styles; `[h]:mm:ss` is a time style with `number:truncate-on-overflow="false"`, its cells durations, and comes back as `[h]` |
 
 The Euro-Office commits are taken without their tests and build files
 (`OdfFile/Test/`, `CMakeLists.txt`, `REUSE.toml`), which only exist there. Three
 of them needed a hand: `Backport-Note:` in the patch says what was done. All of
 them touch `OdfFile/` only.
 
-Tests, both `SCRIPT X2T_DIR`, both run by `verify.sh`:
+Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
 - `tests/test_page_field.py` (patch 0012): 8 of 18 cases fail with the official
   x2t, none with ours.
 - `tests/test_header_drawing.py` (patch 0013), with the fixture of the fix:
   1 of 3 checks fails with the official x2t, none with ours.
+- `tests/test_body_placeholder.py` (patch 0015): a slide whose body is `<p:ph/>`
+  and the same slide with `<p:ph idx="1"/>`, to ODP and back. 4 of 5 checks fail
+  with the official x2t, none with ours.
+- `tests/test_page_break.py` (patch 0016): a page break after a paragraph,
+  three ways, to ODT twice and back to DOCX. 8 of 9 checks fail with the
+  official x2t, none with ours.
+- `tests/test_time_formats.py` (patch 0017): seven time formats to ODS twice
+  and back to XLSX. 3 of 7 cells fail with the official x2t, none with ours.
+
+The fixtures of the three come from `tools/odf-fidelity/gen_odf_gaps.py`.
 
 The round trip, also run by `verify.sh`: the 23 files of `tests/roundtrip/src`
 go through `tools/odf-fidelity/roundtrip.py` with the official x2t and with
@@ -266,7 +280,7 @@ The same short route, on a Mac of each architecture. What differs from Linux:
      that is not about a version, is new: stop and report.
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; in
      `Libraries loaded at start` the row `own` says `17`, and `none` under
-     `anything else`; both tests end in `all passed`; then `Round trip: the
+     `anything else`; the five tests end in `all passed`; then `Round trip: the
      same as tests/roundtrip/expected.md` and `Format swap: OK…`.
    - `compare`: `two runners gave the same zip` for each architecture.
 4. **Take the result.** Artifacts `x2t-own-macos-arm64` and `x2t-own-macos-x64`
@@ -309,10 +323,10 @@ python3 x2t-build/macos/compare_official.py WORK/core/build/bin/$PLATFORM/x2t of
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own2.zip
-x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own2.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own3.zip
+x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own3.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 
@@ -375,12 +389,12 @@ official release has no zip for it. What differs from Linux and macOS:
    - `verify`, on both images: `version line` is `Version: 10.0.0.169` in both
      columns; under `DLLs loaded when x2t.exe runs` the two lines `OK: our
      x2t.exe loads the 22 DLLs of its folder from it, the same as the official
-     one, and nothing from outside Windows`; both tests end in `all passed`;
+     one, and nothing from outside Windows`; the five tests end in `all passed`;
      then `Round trip: the same as tests/roundtrip/expected.md` and `Format
      swap: OK…`.
    - `compare`: `two runners gave the same zip`.
 4. **Take the result.** The artifact `x2t-own-windows-x64` holds
-   `x2t-binaries-windows-x64-10.0.0.169-own2.zip` and its `.sha256`.
+   `x2t-binaries-windows-x64-10.0.0.169-own3.zip` and its `.sha256`.
    `sha256sum -c *.sha256` must say `OK`.
 
 ### When a Windows job fails
@@ -424,10 +438,10 @@ python x2t-build/windows/compare_official.py $WORK/core/build/bin/$PLATFORM/x2t.
 x2t-build/apply-patches.sh $WORK
 python x2t-build/build_x2t.py $WORK x2t                   # x2t.exe with the patches
 x2t-build/check-known.sh $WORK $PLATFORM                  # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own2.zip
-x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own2.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own3.zip
+x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own3.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own2.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 
