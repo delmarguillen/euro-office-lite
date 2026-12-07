@@ -312,7 +312,10 @@ jobs:
         run: npx grunt develop
 
       - name: QUnit without the patches
-        run: node scripts/sdkjs-qunit.mjs --report --json "$RUNNER_TEMP/qunit-without-patches.json"
+        run: |
+          node scripts/sdkjs-qunit.mjs --report \
+            --known ci/sdkjs-qunit/known-failures.json \
+            --json "$RUNNER_TEMP/qunit-without-patches.json"
 
       - name: Apply the sdkjs patches
         run: node scripts/apply-patches.mjs apply --only sdkjs

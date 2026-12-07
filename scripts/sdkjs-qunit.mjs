@@ -20,7 +20,7 @@
 //   not list. Without it, exit 1 on any failure.
 // --baseline: the --json of a run without the patches. Each new failure then
 //   says whether it also fails there (inherited) or not (ours).
-// --report: never exit 1 for failures.
+// --report: never exit 1 for failures, and annotate them as warnings.
 // --json: write every result there.
 // --pages: run only the pages whose path contains one of these strings.
 // CHROME_PATH: the Chrome to use (default: the one puppeteer installed).
@@ -198,6 +198,7 @@ async function main() {
   }
   const { runQunitWithPage } = require('node-qunit-puppeteer');
   const puppeteer = require('puppeteer');
+  const report = process.argv.includes('--report');
   const knownFile = option('--known');
   const known = knownFile ? loadKnown(knownFile) : [];
   const baselineFile = option('--baseline');
@@ -256,10 +257,11 @@ async function main() {
       origin = before && failuresOf(before).includes(f.id) ? ', also without the patches: inherited' : ', only with the patches: ours';
     }
     const message = `new failure${origin}: ${f.page}: ${f.id}${f.messages.length ? ` (${f.messages[0]})` : ''}`;
-    console.log(process.env.GITHUB_ACTIONS ? `::error::${message}` : `[qunit] ${message}`);
+    const level = report ? 'warning' : 'error';
+    console.log(process.env.GITHUB_ACTIONS ? `::${level}::${message}` : `[qunit] ${message}`);
   }
   console.log(`[qunit] ${totalSeconds} s, ${fresh.length} new failures, ${stale.length} known failures that passed`);
-  process.exit(fresh.length && !process.argv.includes('--report') ? 1 : 0);
+  process.exit(fresh.length && !report ? 1 : 0);
 }
 
 main().catch((error) => fail(error.stack || String(error)));
