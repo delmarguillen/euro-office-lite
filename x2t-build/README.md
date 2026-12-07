@@ -352,11 +352,13 @@ the official x2t, and the build took Xcode 26.2 (17C52, SDK 26.2, Apple clang
 |---|---|---|---|
 | `build`, `mac_arm64` | 19 min 27 s and 17 min 53 s: boost and ICU headers 5 min 57 s, x2t at the tag 10 min 17 s, with the 13 patches 2 min 14 s | 4.5 GB | 4.8 GB |
 | `build`, `mac_64` | 40 min 59 s and 23 min 46 s: boost and ICU headers 10 min 09 s, x2t at the tag 24 min 51 s, with the 13 patches 4 min 26 s | 7.9 GB | 6.9 GB |
+| `verify`, `mac_arm64` | 45 s | 4.0 GB | 0.8 GB |
 | `verify`, `mac_64` | 2 min 12 s | 4.1 GB | 0.8 GB |
 
 Memory is what the whole machine used; it was 4.0 GB (arm64) and 4.7 GB (x64)
 before the build started. The two Intel runners took 25 and 14 minutes for the
-same compilation: that is the runner, not the build.
+same compilation: that is the runner, not the build. `verify` of `mac_arm64`
+got no runner at first (GitHub was short of them) and passed when run again.
 
 | | mac_arm64 | mac_64 |
 |---|---|---|
@@ -366,10 +368,10 @@ same compilation: that is the runner, not the build.
 | minimum macOS (official) | 11.0 (11.0) | 10.11 (10.11) |
 | signature | ad hoc, `flags=0x2(adhoc)`, identifier `x2t` | the same |
 | `codesign --verify --strict` | x2t and the 17 frameworks | x2t and the 17 frameworks |
-| libraries loaded at start | not run yet: GitHub assigned no runner to the job | 17 frameworks of its folder, 592 of the system, nothing else; the same list as the official x2t |
-| `test_page_field.py` | not run yet: GitHub assigned no runner to the job | 18 of 18 (official: 10 of 18) |
-| `test_header_drawing.py` | not run yet: GitHub assigned no runner to the job | 3 of 3 (official: 2 of 3) |
-| round trip of the 19 files | not run yet: GitHub assigned no runner to the job | `expected.md`, the 340 lines of Linux |
+| libraries loaded at start | 17 frameworks of its folder, 592 of the system, nothing else; the same list as the official x2t | 17 frameworks of its folder, 592 of the system, nothing else; the same list as the official x2t |
+| `test_page_field.py` | 18 of 18 (official: 10 of 18) | 18 of 18 (official: 10 of 18) |
+| `test_header_drawing.py` | 3 of 3 (official: 2 of 3) | 3 of 3 (official: 2 of 3) |
+| round trip of the 19 files | `expected.md`, the 340 lines of Linux | `expected.md`, the 340 lines of Linux |
 
 x2t at the tag against the official x2t (`compare-official.log`):
 
