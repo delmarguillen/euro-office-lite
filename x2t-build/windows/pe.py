@@ -1,4 +1,4 @@
-"""Reads what the x2t build needs of a 64-bit Windows program or DLL (PE32+).
+"""Reads what the x2t build needs of a 64-bit Windows program or DLL (PE32+), x64 or arm64.
 
 Nothing here runs the file or needs Windows: the same checks are made on the
 runner and on any other host. import_libs.py and compare_official.py use it.
@@ -9,7 +9,11 @@ import struct
 MACHINES = {0x8664: "x64", 0xAA64: "arm64", 0x14C: "x86"}
 SECTION_CODE = 0x20
 SECTION_EXECUTE = 0x20000000
-DIR_EXPORT, DIR_IMPORT, DIR_RESOURCE, DIR_CERTIFICATE, DIR_DEBUG = 0, 1, 2, 4, 6
+DIR_EXPORT, DIR_IMPORT, DIR_RESOURCE, DIR_CERTIFICATE, DIR_DEBUG, DIR_LOAD_CONFIG = 0, 1, 2, 4, 6, 10
+# Where the load configuration of a PE32+ file points to its hybrid (CHPE) metadata.
+LOAD_CONFIG_CHPE = 200
+# The fixed part of the version resource starts with this signature.
+VERSION_SIGNATURE = struct.pack("<I", 0xFEEF04BD)
 DEBUG_TYPES = {2: "CODEVIEW", 12: "VC_FEATURE", 13: "POGO", 14: "ILTCG", 16: "REPRO", 20: "EX_DLLCHARACTERISTICS"}
 # Product ids of the Rich header that name a tool; the others count library objects.
 RICH_TOOLS = {0x0FF: "link (cvtres)", 0x100: "link (export)", 0x101: "link (import)", 0x102: "link",
@@ -20,11 +24,13 @@ RICH_TOOLS = {0x0FF: "link (cvtres)", 0x100: "link (export)", 0x101: "link (impo
 class PE:
     """One PE32+ file: its headers, sections, exports and imports."""
 
-    def __init__(self, path):
+    def __init__(self, path, data=None):
+        """Reads the file at path, or takes its bytes as data when they are already read."""
         self.path = path
-        with open(path, "rb") as handle:
-            self.data = handle.read()
-        data = self.data
+        if data is None:
+            with open(path, "rb") as handle:
+                data = handle.read()
+        self.data = data
         if data[:2] != b"MZ":
             raise ValueError(path + " is not a PE file")
         self.pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
@@ -87,6 +93,31 @@ class PE:
     def certificate_size(self):
         """Bytes of the Authenticode signature, 0 when the file is not signed."""
         return self.directory(DIR_CERTIFICATE)[1]
+
+    def hybrid(self):
+        """"ARM64EC" or "ARM64X" when the file also holds code for the other machine, else None.
+
+        Both have hybrid metadata in their load configuration. An ARM64EC file says
+        it is for x64; an ARM64X one says it is for arm64.
+        """
+        rva = self.directory(DIR_LOAD_CONFIG)[0]
+        if rva == 0:
+            return None
+        at = self.offset_of(rva)
+        size = struct.unpack_from("<I", self.data, at)[0]
+        if size < LOAD_CONFIG_CHPE + 8:
+            return None
+        if struct.unpack_from("<Q", self.data, at + LOAD_CONFIG_CHPE)[0] == 0:
+            return None
+        return "ARM64X" if self.machine == "arm64" else "ARM64EC"
+
+    def file_version(self):
+        """The file version of the version resource, such as 10.0.0.169, or None."""
+        at = self.data.find(VERSION_SIGNATURE)
+        if at < 0:
+            return None
+        high, low = struct.unpack_from("<II", self.data, at + 8)
+        return "%d.%d.%d.%d" % (high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF)
 
     def export_name(self):
         """The name the DLL gives itself, which is what its import library records."""

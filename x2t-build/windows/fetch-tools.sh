@@ -7,10 +7,14 @@
 #   - jom, the make that build_tools runs the makefiles with. build_tools downloads
 #     the newest one when its folder does not exist; here it is version 1.1.7.
 # Both are downloaded once and checked by their sha256.
-# Usage: fetch-tools.sh WORK
+# For win_arm64 build_tools looks for Qt in msvc2019_arm64. The same qmake goes
+# there: it runs on the host, and its mkspecs have win32-arm64-msvc2017, the spec
+# build_tools gives the arm64 Qt it builds (build_x2t.py asks for it).
+# Usage: fetch-tools.sh WORK [PLATFORM]     (PLATFORM: win_64, default, or win_arm64)
 set -euo pipefail
 
 WORK="$(cd "$1" && pwd)"
+PLATFORM="${2:-win_64}"
 . "$(cd "$(dirname "$0")/.." && pwd)/lib.sh"
 
 QT_VERSION="5.15.2"
@@ -79,3 +83,16 @@ grep -E '^QT_(EDITION|LICHECK) ' "$QT/mkspecs/qconfig.pri" | tr -d '\r'
 echo "qmake: $QMAKE, sha256 $ACTUAL, mkspecs in $DATA/mkspecs"
 echo "jom: $("$JOM" //VERSION | tr -d '\r'), sha256 $(sha256_of "$JOM")"
 echo "qtbase package of Qt $QT_VERSION for MSVC 2019 x64" > "$WORK/qmake-source.txt"
+
+if [ "$PLATFORM" = "win_arm64" ]; then
+    QT_ARM64="$WORK/qt/$QT_VERSION/msvc2019_arm64"
+    rm -rf "$QT_ARM64"
+    cp -a "$QT" "$QT_ARM64"
+    if [ ! -f "$QT_ARM64/mkspecs/win32-arm64-msvc2017/qmake.conf" ]; then
+        echo "ERROR: the mkspecs of qmake have no win32-arm64-msvc2017" >&2
+        exit 1
+    fi
+    DATA="$("$QT_ARM64/bin/qmake.exe" -query QT_HOST_DATA | tr -d '\r')"
+    echo "qmake for arm64: $QT_ARM64/bin/qmake.exe, sha256 $(sha256_of "$QT_ARM64/bin/qmake.exe"), mkspecs in $DATA/mkspecs, spec win32-arm64-msvc2017"
+    echo "qtbase package of Qt $QT_VERSION for MSVC 2019 x64; spec win32-arm64-msvc2017" > "$WORK/qmake-source.txt"
+fi

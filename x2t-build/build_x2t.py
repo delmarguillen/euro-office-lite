@@ -6,7 +6,7 @@ library and every project of the module. This driver runs the same build_tools
 code (same sysroot, same qmake options), but only for what x2t links.
 On macOS it builds with the Xcode of the host and the qmake of macos/fetch-qmake.sh.
 On Windows it builds with the MSVC toolset windows/msvc.py picks and the qmake and
-jom of windows/fetch-tools.sh.
+jom of windows/fetch-tools.sh; Windows arm64 is cross-compiled on Windows x64.
 
 Usage: build_x2t.py WORK STAGE...
   WORK   folder with build_tools/ and core/ (see fetch-sources.sh)
@@ -21,7 +21,7 @@ Usage: build_x2t.py WORK STAGE...
 Environment:
   X2T_PLATFORM    linux_64 (default) or linux_arm64, cross-compiled on an x64 host;
                   mac_64 or mac_arm64, on a Mac of that architecture;
-                  win_64, on Windows x64
+                  win_64, on Windows x64; win_arm64, cross-compiled on Windows x64
   X2T_SYSROOT=0   build with the compilers of the host instead of the Ubuntu
                   16.04 sysroot of the official builds
   X2T_PROJECTS    build only the core projects whose path holds one of these
@@ -45,13 +45,17 @@ import sys
 VERSION = "10.0.0"
 BUILD = "169"
 
-PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64", "win_64")
+PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64", "win_64", "win_arm64")
 # The folder of macos/fetch-qmake.sh, inside build_tools/tools/mac.
 MAC_QT = "qt/5.15.19"
 # The folder of windows/fetch-tools.sh, inside WORK.
 WIN_QT = "qt/5.15.2"
 # The year of the official x2t.exe 10.0.0.169, as its version resource has it.
 WIN_YEAR = "2026"
+# The spec build_tools gives the qmake of its own arm64 Qt (tools/win/arm64): the
+# one of win32-msvc, plus WIN64 and _WIN64. Our qmake is the one of the host, so
+# it is asked for this spec instead of its own default, win32-msvc.
+WIN_ARM64_SPEC = "win32-arm64-msvc2017"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHORT_STAGES = ("deps", "x2t")
 FULL_STAGES = ("thirdparty", "v8", "core")
@@ -209,15 +213,22 @@ def pin_year(work):
     print("Year in the copyright line of x2t.exe: " + year, flush=True)
 
 
-def enter_msvc(work):
+def enter_msvc(work, platform):
     """Windows: puts the MSVC toolset into the environment of this process.
 
     Returns the options that tell build_tools where "Visual Studio 2019" is: the
     folder with the vcvarsall.bat of windows/msvc.py, which gives that toolset.
+    For win_arm64 this process keeps the tools of the host, and that batch file
+    gives the ones for arm64 to build_tools and b2, which ask for x64_arm64.
     """
     sys.path.insert(0, HERE + "/windows")
+    os.environ["X2T_PLATFORM"] = platform
     import msvc
     toolset = msvc.enter(work)
+    if platform == "win_arm64":
+        # qmake reads QMAKESPEC when it is given no -spec, as build_tools does here.
+        os.environ["QMAKESPEC"] = WIN_ARM64_SPEC
+        print("qmake spec: " + WIN_ARM64_SPEC + " (QMAKESPEC)", flush=True)
     vcvars = msvc.wrapper_dir(work)
     msvc.report()
     # b2 looks for Visual Studio 2019 by itself. This tells it to take the compiler
@@ -304,7 +315,7 @@ def main():
         options = ["--config", "bundle_dylibs"]
     if is_win:
         qt_dir = work + "/" + WIN_QT
-        options = enter_msvc(work)
+        options = enter_msvc(work, platform)
 
     check_checkout(build_tools, BUILD_TOOLS_COMMIT, "build_tools")
     # build_tools reads its options from the 'config' file that configure.py writes,
