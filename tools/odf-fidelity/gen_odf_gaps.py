@@ -50,15 +50,18 @@ TOOLBAR_FORMATS = [
 ]
 
 
-def page_break_doc(path, header, next_has_properties):
-    """Four paragraphs with a page break at the end of the second one."""
+def page_break_doc(path, header, next_has_properties, same_run=False):
+    """Four paragraphs with a page break at the end of the second one: in a run of
+    its own, or with same_run in the run of the text before it."""
     doc = Document()
     if header:
         doc.sections[0].header.paragraphs[0].text = "Header"
         doc.sections[0].footer.paragraphs[0].text = "Footer"
     doc.add_paragraph("One")
-    before = doc.add_paragraph("Before")
-    before.add_run().add_break(WD_BREAK.PAGE)
+    before = doc.add_paragraph()
+    text_run = before.add_run("Before")
+    break_run = text_run if same_run else before.add_run()
+    break_run.add_break(WD_BREAK.PAGE)
     after = doc.add_paragraph("After")
     if next_has_properties:
         after.paragraph_format.space_after = 0
@@ -109,6 +112,7 @@ os.makedirs(OUT, exist_ok=True)
 page_break_doc(os.path.join(OUT, "page-break-plain.docx"), header=False, next_has_properties=False)
 page_break_doc(os.path.join(OUT, "page-break-header.docx"), header=True, next_has_properties=False)
 page_break_doc(os.path.join(OUT, "page-break-next-styled.docx"), header=False, next_has_properties=True)
+page_break_doc(os.path.join(OUT, "page-break-same-run.docx"), header=False, next_has_properties=False, same_run=True)
 placeholder_deck(os.path.join(OUT, "placeholder-idx.pptx"))
 strip_placeholder_index(os.path.join(OUT, "placeholder-idx.pptx"), os.path.join(OUT, "placeholder-bare.pptx"))
 formats_book(os.path.join(OUT, "time-formats.xlsx"), TIME_FORMATS)
