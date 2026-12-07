@@ -24,6 +24,9 @@ KEEP_DISPLAY=false
 OUT=""
 # The script that speaks to the remote inspector, for evaluate.py.
 HARNESS_INSPECT=${HARNESS_INSPECT:-$HERE/../../ci/eo-inspect.py}
+# Where validators/install.sh put the validators and openpyxl.
+HARNESS_VALIDATORS=${HARNESS_VALIDATORS:-$HOME/eol-validators}
+export HARNESS_VALIDATORS
 
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -333,6 +336,125 @@ check_zip_match() {
   note "not found: $missing"
 }
 
+# --- a second reader of the saved package -------------------------------------------
+
+# python3 with openpyxl, for xlsx-model: the one validators/install.sh leaves,
+# else the one on the PATH.
+model_python() {
+  if [ -x "$HARNESS_VALIDATORS/bin/python" ]; then
+    echo "$HARNESS_VALIDATORS/bin/python"
+    return
+  fi
+  echo python3
+}
+
+# xlsx-model: every match_N is an extended regex some line of what openpyxl
+# reads in the saved file must contain. The lines stay next to it as model.txt.
+check_xlsx_model() {
+  local doc=$1 model missing
+  model=$(dirname "$doc")/model.txt
+  if ! has_matches; then
+    OBSERVED=model-failed
+    note "xlsx-model needs a match_N"
+    return
+  fi
+  if ! "$(model_python)" "$HERE/xlsx_model.py" "$doc" > "$model" 2> "$model.err"; then
+    OBSERVED=model-failed
+    note "$(head -1 "$model.err")"
+    return
+  fi
+  missing=$(state_missing "$model")
+  if [ -z "$missing" ]; then
+    OBSERVED=saved-as-expected
+    return
+  fi
+  OBSERVED=saved-missing-content
+  note "not found: $missing"
+}
+
+# zip-xpath: every match_N is `PART PATH`, an ElementTree path that must find
+# an element in that part of the saved file (zip_xpath.py).
+check_zip_xpath() {
+  local doc=$1 err missing code matches
+  err=$(dirname "$doc")/xpath.err
+  mapfile -t matches < <(case_matches)
+  missing=$(python3 "$HERE/zip_xpath.py" "$doc" "${matches[@]}" 2> "$err")
+  code=$?
+  case $code in
+    0) OBSERVED=saved-as-expected ;;
+    1) OBSERVED=saved-missing-content; note "not found: $(paste -sd ';' <<< "$missing")" ;;
+    *) OBSERVED=xpath-failed; note "$(head -1 "$err")" ;;
+  esac
+}
+
+is_package_check() {
+  case $(case_value check) in
+    zip-match|xlsx-model|zip-xpath) return 0 ;;
+  esac
+  return 1
+}
+
+# The validator validate.py takes for the extension of FILE.
+validator_of() {
+  case ${1##*.} in
+    docx|docm|dotx|xlsx|xlsm|xltx|pptx|pptm|potx) echo ooxml ;;
+    odt|ott|ods|ots|odp|otp) echo odf ;;
+  esac
+}
+
+# The causes of the known findings of a report of validate.py, with counts.
+known_causes() {
+  awk -F '\t' '$2 == "known" { n[$3]++ } END { for (c in n) printf "%s%s x%d", sep, c, n[c]; sep = ", " }' "$1"
+}
+
+# The first new findings of a report, as PART: MESSAGE.
+new_findings() {
+  awk -F '\t' '$2 == "new" { print $5 ": " $7 }' "$1" | head -3 | paste -sd ';'
+}
+
+# validate = "ooxml" or "odf": once the check of the case passed, the saved
+# file goes through validators/validate.py. A finding the known list does not
+# have makes the case saved-invalid. The validators are installed on Linux
+# only: elsewhere the case says so and is judged by its check.
+validate_saved() {
+  local doc=$1 wanted report code causes
+  wanted=$(case_value validate)
+  [ -n "$wanted" ] || return 0
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  if [ "$HARNESS_PLATFORM" != linux ]; then
+    note "validate: not run on $HARNESS_PLATFORM"
+    return
+  fi
+  if [ "$(validator_of "$doc")" != "$wanted" ]; then
+    OBSERVED=bad-case-file
+    note "validate = $wanted for a .${doc##*.}"
+    return
+  fi
+  report=$(dirname "$doc")/validate.txt
+  python3 "$HERE/validators/validate.py" "$doc" > "$report" 2> "$report.err"
+  code=$?
+  case $code in
+    0) causes=$(known_causes "$report"); note "validate $wanted: ${causes:-no finding}" ;;
+    1) OBSERVED=saved-invalid; note "new findings: $(new_findings "$report")" ;;
+    *) OBSERVED=no-validator; note "$(tail -1 "$report.err")" ;;
+  esac
+}
+
+# check_saved DOC SOURCE: judges the saved DOC by the check of the case, then
+# validates it when the case asks for it.
+check_saved() {
+  local doc=$1 source=$2
+  case $(case_value check) in
+    same-text) check_same_text "$doc" "$source" ;;
+    zip-match) check_zip_match "$doc" ;;
+    xlsx-model) check_xlsx_model "$doc" ;;
+    zip-xpath) check_zip_xpath "$doc" ;;
+    expected-bytes) check_expected_bytes "$doc" "$source" ;;
+    *) OBSERVED=saved; note "no check for this case"; return ;;
+  esac
+  validate_saved "$doc"
+}
+
 # --- exporting to PDF ------------------------------------------------------------
 
 # The PDF an open-export-pdf case writes, next to the document it opened.
@@ -522,6 +644,19 @@ log_pdftotext() {
 }
 
 # The same for the two other tools of the pdf-structure check.
+# Says in the log which validators the cases with `validate` use.
+log_validators() {
+  local tool found=""
+  for tool in ooxml-validator odfvalidator python; do
+    [ -x "$HARNESS_VALIDATORS/bin/$tool" ] && found="$found $tool"
+  done
+  if [ -z "$found" ]; then
+    log "validators: none in $HARNESS_VALIDATORS; cases with validate end in no-validator"
+    return
+  fi
+  log "validators in $HARNESS_VALIDATORS:$found"
+}
+
 log_pdf_structure_tools() {
   local tool
   if tool=$(command -v pdffonts); then
@@ -888,13 +1023,13 @@ first_keeps_document() {
     OBSERVED=first-file-changed
     return
   fi
-  [ "$(case_value check)" = zip-match ] || return 0
+  is_package_check || return 0
   edit_document "$pid"
   if ! save_document "$pid" "$doc" "$sha_before" "$log_file"; then
     OBSERVED=first-$OBSERVED
     return
   fi
-  check_zip_match "$doc"
+  check_saved "$doc" ""
   if [ "$OBSERVED" != saved-as-expected ]; then
     OBSERVED=first-$OBSERVED
     return
@@ -991,12 +1126,7 @@ observe_open_document() {
   fi
   [ "$action" = open-edit-save ] && edit_document "$pid"
   save_document "$pid" "$doc" "$sha_before" "$log_file" || return
-  case $(case_value check) in
-    same-text) check_same_text "$doc" "$source" ;;
-    zip-match) check_zip_match "$doc" ;;
-    expected-bytes) check_expected_bytes "$doc" "$source" ;;
-    *) OBSERVED=saved; note "no check for this case" ;;
-  esac
+  check_saved "$doc" "$source"
 }
 
 # Seconds the window of the case gets to close by itself. A case with a probe
@@ -1152,6 +1282,7 @@ main() {
   [ -n "$PREVIOUS_DEB" ] && unpack_previous "$PREVIOUS_DEB"
   log_pdftotext
   log_pdf_structure_tools
+  log_validators
   $KEEP_DISPLAY || trap stop_display EXIT
   start_display
   local name
