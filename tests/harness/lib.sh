@@ -388,9 +388,13 @@ stop_portal() {
 
 # portal_env: the bus of the fake portal, and GTK told to take its file
 # dialogs from the portal outside a Flatpak too (GtkFileChooserNative).
+# GLib then takes the proxy and the network from the portal as well, as in a
+# Flatpak: GLib 2.72 reads GTK_USE_PORTAL for that, GLib 2.76 and later
+# GIO_USE_PORTALS.
 portal_env() {
   echo "DBUS_SESSION_BUS_ADDRESS=$PORTAL_ADDRESS"
   echo "GTK_USE_PORTAL=1"
+  echo "GIO_USE_PORTALS=1"
 }
 
 # --- JSON ----------------------------------------------------------------------

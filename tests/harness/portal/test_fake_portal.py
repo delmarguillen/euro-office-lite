@@ -233,6 +233,41 @@ def check_bus_starts_nothing(out):
         bus.close()
 
 
+GLIB_CLIENT = """
+import time
+from gi.repository import Gio, GLib
+resolver = Gio.ProxyResolver.get_default()
+monitor = Gio.NetworkMonitor.get_default()
+# The monitor asks the portal with calls whose answers come through the loop.
+deadline = time.monotonic() + 3
+while monitor.get_connectivity() != Gio.NetworkConnectivity.FULL and time.monotonic() < deadline:
+    GLib.MainContext.default().iteration(False)
+    time.sleep(0.01)
+print(type(resolver).__name__, type(monitor).__name__, ",".join(resolver.lookup("http://example.com/", None)),
+      int(monitor.get_connectivity()), monitor.get_network_available())
+"""
+
+
+def check_glib_network(out):
+    """With the variables of a portal case, GLib takes the proxy and the
+    network from the portal (GLib 2.72 by GTK_USE_PORTAL, later ones by
+    GIO_USE_PORTALS): no proxy, and a network that is up."""
+    bus = Bus(out, "glib")
+    try:
+        bus.start_fake("--respond", "cancel")
+        bus.wait_ready()
+        env = dict(bus.env, GTK_USE_PORTAL="1", GIO_USE_PORTALS="1")
+        done = subprocess.run([sys.executable, "-I", "-c", GLIB_CLIENT], env=env,
+                              capture_output=True, text=True, timeout=SOON * 3)
+        expect(done.returncode == 0, "the GLib client ended {}: {}".format(done.returncode, done.stderr[-300:]))
+        resolver, monitor, proxies, connectivity, available = done.stdout.split()
+        expect("Portal" in resolver and "Portal" in monitor, "GLib did not ask the portal: {} {}".format(resolver, monitor))
+        expect(proxies == "direct://", "proxies " + proxies)
+        expect(connectivity == "4" and available == "True", "network {} {}".format(connectivity, available))
+    finally:
+        bus.close()
+
+
 def gtk_pick(bus, display, action):
     """What a GtkFileChooserNative answered: its response and file name."""
     env = dict(bus.env, DISPLAY=display, GDK_BACKEND="x11", GTK_USE_PORTAL="1")
@@ -283,6 +318,7 @@ CHECKS = [
     ("--respond file without --file fails the call", check_no_file_is_an_error),
     ("a second fake portal on the bus exits 1", check_one_portal_per_bus),
     ("the bus of a case starts no service", check_bus_starts_nothing),
+    ("GLib takes no proxy and a network that is up from the portal", check_glib_network),
 ]
 
 

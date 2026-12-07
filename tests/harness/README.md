@@ -494,6 +494,11 @@ a fake portal that answers by itself, with no window and no key:
   sandbox. The print dialog is the app's own call to
   `org.freedesktop.portal.Print` (`src-tauri/src/print_portal.rs`), which it
   makes with or without the variable.
+- GLib then takes the proxy and the state of the network from the portal
+  too, as in a Flatpak: GLib 2.72 (Ubuntu 22.04) by `GTK_USE_PORTAL`, GLib
+  2.76 and later by `GIO_USE_PORTALS`, which the case also sets. The fake
+  portal answers no proxy and a network that is up: without that, the remote
+  inspector of WebKit does not connect on Ubuntu 22.04.
 - The portal writes each call and each answer to `portal.log` in the folder
   of the case, and the case waits for those lines instead of a window.
   Without the call, a dialog of GTK is a portal that was not used

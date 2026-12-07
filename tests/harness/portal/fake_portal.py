@@ -2,7 +2,8 @@
 """A fake xdg-desktop-portal for the harness: it owns
 org.freedesktop.portal.Desktop on the session bus it is started on and
 answers the file chooser, the print dialog and OpenURI by itself, the way
-the case asks: a file, no file, or a cancel, after a delay.
+the case asks: a file, no file, or a cancel, after a delay. It also says
+there is no proxy and the network is up, as GLib asks the portal for both.
 
 Every call and every answer is one line of LOG, which the harness reads to
 know that the app asked the portal and what it was told.
@@ -73,6 +74,26 @@ INTROSPECTION = """
     </method>
     <property name="version" type="u" access="read"/>
   </interface>
+  <interface name="org.freedesktop.portal.ProxyResolver">
+    <method name="Lookup">
+      <arg type="s" direction="in"/><arg type="as" direction="out"/>
+    </method>
+    <property name="version" type="u" access="read"/>
+  </interface>
+  <interface name="org.freedesktop.portal.NetworkMonitor">
+    <method name="GetAvailable"><arg type="b" direction="out"/></method>
+    <method name="GetMetered"><arg type="b" direction="out"/></method>
+    <method name="GetConnectivity"><arg type="u" direction="out"/></method>
+    <method name="GetStatus"><arg type="a{sv}" direction="out"/></method>
+    <method name="CanReach">
+      <arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="b" direction="out"/>
+    </method>
+    <signal name="changed"/>
+    <property name="available" type="b" access="read"/>
+    <property name="metered" type="b" access="read"/>
+    <property name="connectivity" type="u" access="read"/>
+    <property name="version" type="u" access="read"/>
+  </interface>
 </node>
 """
 
@@ -88,6 +109,19 @@ VERSIONS = {
     "org.freedesktop.portal.FileChooser": 4,
     "org.freedesktop.portal.Print": 3,
     "org.freedesktop.portal.OpenURI": 5,
+    "org.freedesktop.portal.ProxyResolver": 1,
+    "org.freedesktop.portal.NetworkMonitor": 3,
+}
+
+# GLib 2.72 (Ubuntu 22.04) also reads GTK_USE_PORTAL, and then takes the
+# proxy and the state of the network from the portal: without them a
+# connection, the remote inspector of WebKit included, fails. No proxy, and
+# a network that is up: G_NETWORK_CONNECTIVITY_FULL is 4.
+FULL_CONNECTIVITY = 4
+NETWORK = {
+    "available": GLib.Variant("b", True),
+    "metered": GLib.Variant("b", False),
+    "connectivity": GLib.Variant("u", FULL_CONNECTIVITY),
 }
 
 # The codes of a Response: carried out, and cancelled.
@@ -261,8 +295,24 @@ class FakePortal:
                 out.write(data)
         return len(data)
 
+    def proxy_lookup(self, name, sender, parameters, invocation):
+        invocation.return_value(GLib.Variant("(as)", (["direct://"],)))
+
+    def network(self, name, sender, parameters, invocation):
+        """The network is up, not metered, and reaches every host."""
+        answers = {
+            "NetworkMonitor.GetAvailable": GLib.Variant("(b)", (True,)),
+            "NetworkMonitor.GetMetered": GLib.Variant("(b)", (False,)),
+            "NetworkMonitor.GetConnectivity": GLib.Variant("(u)", (FULL_CONNECTIVITY,)),
+            "NetworkMonitor.GetStatus": GLib.Variant("(a{sv})", (NETWORK,)),
+            "NetworkMonitor.CanReach": GLib.Variant("(b)", (True,)),
+        }
+        invocation.return_value(answers[name])
+
     def get_property(self, connection, sender, path, interface, name):
-        return GLib.Variant("u", VERSIONS[interface])
+        if name == "version":
+            return GLib.Variant("u", VERSIONS[interface])
+        return NETWORK[name]
 
     # --- the bus ----------------------------------------------------------------
 
@@ -290,6 +340,12 @@ HANDLERS = {
     "Print.Print": FakePortal.print_file,
     "OpenURI.OpenURI": FakePortal.open_uri,
     "OpenURI.OpenFile": FakePortal.open_uri,
+    "ProxyResolver.Lookup": FakePortal.proxy_lookup,
+    "NetworkMonitor.GetAvailable": FakePortal.network,
+    "NetworkMonitor.GetMetered": FakePortal.network,
+    "NetworkMonitor.GetConnectivity": FakePortal.network,
+    "NetworkMonitor.GetStatus": FakePortal.network,
+    "NetworkMonitor.CanReach": FakePortal.network,
 }
 
 
