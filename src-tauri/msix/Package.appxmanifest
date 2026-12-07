@@ -2,9 +2,10 @@
 <!--
   MSIX manifest for the Microsoft Store build (Store name: EOLite).
   Identity Name, Identity Publisher and PublisherDisplayName come from Partner
-  Center > Product identity; scripts/package-msix.ps1 refuses to pack until all
-  three are filled in. That script stamps Version and winapp pack stamps
-  ProcessorArchitecture; the values here are never shipped.
+  Center > Product identity; scripts/package-msix.ps1 refuses to pack the Store
+  bundle until all three are filled in, and gives the sideload test bundle
+  values of its own. That script stamps Version, ProcessorArchitecture and
+  MinVersion for each architecture; the values here are never shipped.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -30,7 +31,7 @@
   </Resources>
 
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="0.0.0.0" MaxVersionTested="10.0.26100.0" />
   </Dependencies>
 
   <Capabilities>

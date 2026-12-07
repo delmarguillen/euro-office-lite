@@ -41,3 +41,86 @@ function Get-PendingIdentity([string]$ManifestPath) {
     }
     return $pending
 }
+
+# The oldest Windows each package installs on. ARM64 needs Windows 11:
+# Windows 10 on ARM does not run x64 code, and x2t.exe is x64 in both.
+$MsixMinVersion = [ordered]@{
+    x64   = '10.0.19041.0'
+    arm64 = '10.0.22000.0'
+}
+
+# The identity of the sideload test package: fixed values no Store package
+# has, so the two are never mistaken for each other.
+$SideloadTestIdentity = [ordered]@{
+    Name                 = 'EOLite.SideloadTest'
+    Publisher            = 'CN=EOLite Sideload Test'
+    PublisherDisplayName = 'EOLite sideload test (not for distribution)'
+    DisplayName          = 'EOLite (sideload test)'
+}
+
+# An XML document that keeps the layout of the text, for a readable log.
+function Read-XmlText([string]$Text) {
+    $xml = New-Object System.Xml.XmlDocument
+    $xml.PreserveWhitespace = $true
+    $xml.LoadXml($Text)
+    return , $xml
+}
+
+# The manifest with the identity and names of the sideload test package.
+function ConvertTo-SideloadTestManifest([string]$ManifestText) {
+    $xml = Read-XmlText $ManifestText
+    $package = $xml.Package
+    $package.Identity.SetAttribute('Name', $SideloadTestIdentity.Name)
+    $package.Identity.SetAttribute('Publisher', $SideloadTestIdentity.Publisher)
+    $package.Properties['PublisherDisplayName'].InnerText = $SideloadTestIdentity.PublisherDisplayName
+    $package.Properties['DisplayName'].InnerText = $SideloadTestIdentity.DisplayName
+    foreach ($application in @($package.Applications.Application)) {
+        $application.VisualElements.SetAttribute('DisplayName', $SideloadTestIdentity.DisplayName)
+    }
+    return $xml.OuterXml
+}
+
+# The manifest of one package of the bundle: its version, its architecture and
+# the oldest Windows it installs on. The source has 0.0.0.0 in both places, so
+# a manifest that was not stamped never installs.
+function New-PackageManifest([string]$ManifestText, [string]$Version, [string]$Architecture) {
+    $minVersion = $MsixMinVersion[$Architecture]
+    if (-not $minVersion) { throw "no minimum Windows version for architecture '$Architecture'" }
+    $xml = Read-XmlText $ManifestText
+    $identity = $xml.Package.Identity
+    $family = $xml.Package.Dependencies.TargetDeviceFamily
+    if ($identity.Version -ne '0.0.0.0') { throw "Package.appxmanifest has Version $($identity.Version), not 0.0.0.0 to stamp" }
+    if ($family.MinVersion -ne '0.0.0.0') { throw "Package.appxmanifest has MinVersion $($family.MinVersion), not 0.0.0.0 to stamp" }
+    $identity.SetAttribute('Version', $Version)
+    $identity.SetAttribute('ProcessorArchitecture', $Architecture)
+    $family.SetAttribute('MinVersion', $minVersion)
+    return $xml.OuterXml
+}
+
+# What is wrong with the AppxBundleManifest.xml of a bundle: it must hold the
+# x64 and the ARM64 package at `Version`, each with its own minimum Windows.
+# Empty when nothing is.
+function Get-BundleManifestProblems([string]$BundleManifestText, [string]$Version) {
+    $bundle = (Read-XmlText $BundleManifestText).Bundle
+    $problems = @()
+    if ($bundle.Identity.Version -ne $Version) {
+        $problems += "bundle version $($bundle.Identity.Version), expected $Version"
+    }
+    $packages = @($bundle.Packages.Package | Where-Object { $_.Type -eq 'application' })
+    $architectures = ($packages | ForEach-Object { $_.Architecture } | Sort-Object) -join ','
+    if ($architectures -ne 'arm64,x64') {
+        $problems += "application packages for '$architectures', expected arm64,x64"
+    }
+    foreach ($package in $packages) {
+        $architecture = $package.Architecture
+        if ($package.Version -ne $Version) {
+            $problems += "$architecture package version $($package.Version), expected $Version"
+        }
+        $found = @($package.Dependencies.TargetDeviceFamily | ForEach-Object { $_.MinVersion }) -join ','
+        $expected = $MsixMinVersion[$architecture]
+        if ($found -ne $expected) {
+            $problems += "$architecture package MinVersion '$found', expected $expected"
+        }
+    }
+    return $problems
+}

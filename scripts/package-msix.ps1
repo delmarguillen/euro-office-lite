@@ -1,5 +1,7 @@
-# Packs the x64 and ARM64 layouts of stage-msix.ps1 into one .msixbundle with
-# the winapp CLI, unsigned for the Microsoft Store, and checks what came out.
+# Packs the x64 and ARM64 layouts of stage-msix.ps1 into one .msixbundle,
+# unsigned for the Microsoft Store, and checks what came out. Each
+# architecture is its own .msix, packed with the winapp CLI from a manifest
+# with its own minimum Windows, and makeappx joins them.
 # -TestSign adds a second bundle signed with a certificate made for this run,
 # for Add-AppxPackage on a test machine.
 param(
@@ -30,9 +32,8 @@ $conf = Get-Content -LiteralPath (Join-Path $tauri "tauri.conf.json") -Raw | Con
 $versionPrefix = Get-StoreVersionPrefix $conf.version
 $exeName = "$($conf.mainBinaryName).exe"
 $manifestText = Get-Content -LiteralPath $sourceManifest -Raw
-$unstamped = 'Version="0.0.0.0"'
-if (-not $manifestText.Contains($unstamped)) { throw "Package.appxmanifest has no $unstamped to stamp" }
-$publisher = ([xml]$manifestText).Package.Identity.Publisher
+$publisher = (Read-XmlText $manifestText).Package.Identity.Publisher
+$layouts = [ordered]@{ x64 = $X64Dir; arm64 = $Arm64Dir }
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
@@ -44,12 +45,16 @@ New-Item -ItemType Directory -Path $work -Force | Out-Null
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-# The manifest with `Version` in it, in a folder of its own under $work.
-function New-StampedManifest([string]$Name, [string]$Version) {
-    $folder = Join-Path $work $Name
-    New-Item -ItemType Directory -Path $folder -Force | Out-Null
-    $path = Join-Path $folder "Package.appxmanifest"
-    $stamped = $manifestText.Replace($unstamped, ('Version="' + $Version + '"'))
+function Invoke-Winapp([string[]]$Arguments) {
+    winapp @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "winapp $($Arguments[0..1] -join ' ') exited $LASTEXITCODE" }
+}
+
+# The manifest of one architecture at `Version`, in a folder of its own.
+function Write-PackageManifest([string]$Folder, [string]$Version, [string]$Architecture) {
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    $path = Join-Path $Folder "Package.appxmanifest"
+    $stamped = New-PackageManifest $manifestText $Version $Architecture
     Set-Content -LiteralPath $path -Value $stamped -Encoding utf8 -NoNewline
     return $path
 }
@@ -57,10 +62,9 @@ function New-StampedManifest([string]$Name, [string]$Version) {
 # Every logo the manifest names, in all scales and target sizes, made from
 # the app icon and put in both layouts. A layout packed before starts clean.
 function Add-Logos([string]$Manifest) {
-    winapp manifest update-assets (Join-Path $tauri "icons/icon.png") --manifest $Manifest
-    if ($LASTEXITCODE -ne 0) { throw "winapp manifest update-assets failed" }
+    Invoke-Winapp @("manifest", "update-assets", (Join-Path $tauri "icons/icon.png"), "--manifest", $Manifest)
     $assets = Join-Path (Split-Path $Manifest -Parent) "Assets"
-    foreach ($layout in $X64Dir, $Arm64Dir) {
+    foreach ($layout in $layouts.Values) {
         $target = Join-Path $layout "Assets"
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
         Copy-Item -LiteralPath $assets -Destination $target -Recurse
@@ -68,12 +72,15 @@ function Add-Logos([string]$Manifest) {
 }
 
 function Read-ZipText($Archive, [string]$EntryName) {
-    $reader = [IO.StreamReader]::new($Archive.GetEntry($EntryName).Open())
+    $entry = $Archive.GetEntry($EntryName)
+    if (-not $entry) { throw "$EntryName is missing" }
+    $reader = [IO.StreamReader]::new($entry.Open())
     try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
 }
 
-# The identity of one .msix, after checking the files every package must hold.
-function Test-Package([string]$Path, [string]$Version) {
+# One .msix: the files every package must hold, its version, its
+# architecture and its minimum Windows.
+function Test-Package([string]$Path, [string]$Version, [string]$Architecture) {
     $name = Split-Path $Path -Leaf
     $package = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
@@ -86,52 +93,73 @@ function Test-Package([string]$Path, [string]$Version) {
         }
         $xmlText = Read-ZipText $package "AppxManifest.xml"
     } finally { $package.Dispose() }
-    $identity = ([xml]$xmlText).Package.Identity
-    if ($identity.Version -ne $Version) { throw "$($name): version $($identity.Version), expected $Version" }
     Write-Host "::group::AppxManifest.xml of $name ($($names.Count) entries)"
     Write-Host $xmlText
     Write-Host "::endgroup::"
-    return $identity
+    $manifest = (Read-XmlText $xmlText).Package
+    if ($manifest.Identity.Version -ne $Version) { throw "$($name): version $($manifest.Identity.Version), expected $Version" }
+    if ($manifest.Identity.ProcessorArchitecture -ne $Architecture) {
+        throw "$($name): architecture $($manifest.Identity.ProcessorArchitecture), expected $Architecture"
+    }
+    $minVersion = $manifest.Dependencies.TargetDeviceFamily.MinVersion
+    if ($minVersion -ne $MsixMinVersion[$Architecture]) {
+        throw "$($name): MinVersion $minVersion, expected $($MsixMinVersion[$Architecture])"
+    }
 }
 
-# A bundle must hold exactly the x64 and the ARM64 package, at `Version`,
-# signed or not as expected.
+# A bundle must hold exactly the x64 and the ARM64 package at `Version`, each
+# with its own minimum Windows, signed or not as expected.
 function Test-Bundle([string]$Path, [string]$Version, [bool]$ExpectSigned) {
+    $name = Split-Path $Path -Leaf
     $extracted = Join-Path $work ("verify-" + [IO.Path]::GetFileNameWithoutExtension($Path))
     New-Item -ItemType Directory -Path $extracted -Force | Out-Null
     $bundle = [IO.Compression.ZipFile]::OpenRead($Path)
     try {
         $signed = @($bundle.Entries | ForEach-Object FullName) -contains "AppxSignature.p7x"
-        if ($signed -ne $ExpectSigned) { throw "$($Path): signed=$signed, expected $ExpectSigned" }
+        if ($signed -ne $ExpectSigned) { throw "$($name): signed=$signed, expected $ExpectSigned" }
+        $bundleManifest = Read-ZipText $bundle "AppxMetadata/AppxBundleManifest.xml"
         $inner = @($bundle.Entries | Where-Object { $_.FullName -like "*.msix" })
-        if ($inner.Count -ne 2) { throw "$($Path): expected 2 packages, found $($inner.Count)" }
         foreach ($entry in $inner) {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $extracted $entry.Name), $true)
         }
     } finally { $bundle.Dispose() }
-
-    $architectures = @(Get-ChildItem -LiteralPath $extracted -Filter *.msix |
-        ForEach-Object { (Test-Package $_.FullName $Version).ProcessorArchitecture })
-    if ((($architectures | Sort-Object) -join ",") -ne "arm64,x64") {
-        throw "$($Path): architectures are $($architectures -join ',')"
+    Write-Host "::group::AppxBundleManifest.xml of $name"
+    Write-Host $bundleManifest
+    Write-Host "::endgroup::"
+    $problems = @(Get-BundleManifestProblems $bundleManifest $Version)
+    if ($problems.Count -gt 0) { throw "$($name): $($problems -join '; ')" }
+    if ($inner.Count -ne 2) { throw "$($name): expected 2 packages, found $($inner.Count)" }
+    foreach ($architecture in $layouts.Keys) {
+        $package = @(Get-ChildItem -LiteralPath $extracted -Filter "*_$architecture.msix")
+        if ($package.Count -ne 1) { throw "$($name): no single $architecture package" }
+        Test-Package $package[0].FullName $Version $architecture
     }
 }
 
-function New-Bundle([string]$Manifest, [string]$Path, [string[]]$SigningArguments) {
-    winapp pack $X64Dir $Arm64Dir --manifest $Manifest --output $Path @SigningArguments
-    if ($LASTEXITCODE -ne 0) { throw "winapp pack failed for $(Split-Path $Path -Leaf)" }
+# One unsigned .msix per architecture, each from its own manifest, joined
+# with makeappx. The bundle takes `Version`, as its packages do.
+function New-Bundle([string]$Name, [string]$Version, [string]$Path) {
+    $packages = Join-Path $work "$Name-packages"
+    New-Item -ItemType Directory -Path $packages -Force | Out-Null
+    foreach ($architecture in $layouts.Keys) {
+        $manifest = Write-PackageManifest (Join-Path $work "$Name-$architecture") $Version $architecture
+        $msix = Join-Path $packages "EOLite_${Version}_$architecture.msix"
+        Invoke-Winapp @("pack", $layouts[$architecture], "--manifest", $manifest, "--output", $msix, "--no-sign")
+        Test-Package $msix $Version $architecture
+    }
+    Invoke-Winapp @("tool", "makeappx", "bundle", "/o", "/bv", $Version, "/d", $packages, "/p", $Path)
 }
 
 # The certificate subject must equal the manifest Publisher. The key never
 # leaves this run: only the public .cer is kept.
-function New-TestSignedBundle([string]$Manifest, [string]$Path) {
+function Set-TestSignature([string]$Path) {
     $certificate = New-SelfSignedCertificate -Type Custom -KeyUsage DigitalSignature -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}") -Subject $publisher -FriendlyName "EOLite sideload test" -NotAfter (Get-Date).AddDays(30)
     $pfx = Join-Path $work "sideload-test.pfx"
     $password = [guid]::NewGuid().ToString("N")
     try {
         Export-PfxCertificate -Cert $certificate -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
         Export-Certificate -Cert $certificate -FilePath (Join-Path $OutDir "EOLite-sideload-test.cer") | Out-Null
-        New-Bundle $Manifest $Path @("--cert", $pfx, "--cert-password", $password)
+        Invoke-Winapp @("tool", "signtool", "sign", "/fd", "SHA256", "/f", $pfx, "/p", $password, $Path)
     } finally {
         Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath ("Cert:\CurrentUser\My\" + $certificate.Thumbprint) -Force -ErrorAction SilentlyContinue
@@ -139,17 +167,16 @@ function New-TestSignedBundle([string]$Manifest, [string]$Path) {
 }
 
 $storeVersion = "$versionPrefix.0"
-$storeManifest = New-StampedManifest "store" $storeVersion
-Add-Logos $storeManifest
+Add-Logos (Write-PackageManifest (Join-Path $work "logos") $storeVersion "x64")
 $storeBundle = Join-Path $OutDir "EOLite_${storeVersion}_x64_arm64_store-unsigned.msixbundle"
-New-Bundle $storeManifest $storeBundle @("--no-sign")
+New-Bundle "store" $storeVersion $storeBundle
 Test-Bundle $storeBundle $storeVersion $false
 
 if ($TestSign) {
     $testVersion = "$versionPrefix.$TestRevision"
-    $testManifest = New-StampedManifest "test" $testVersion
     $testBundle = Join-Path $OutDir "EOLite_${testVersion}_x64_arm64_sideload-test.msixbundle"
-    New-TestSignedBundle $testManifest $testBundle
+    New-Bundle "test" $testVersion $testBundle
+    Set-TestSignature $testBundle
     Test-Bundle $testBundle $testVersion $true
 }
 

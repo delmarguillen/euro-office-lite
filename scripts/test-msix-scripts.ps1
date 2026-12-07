@@ -56,7 +56,48 @@ New-TextFile $halfManifest $filled.Replace('Publisher="CN=00000000-0000-0000-000
 $pending = @(Get-PendingIdentity $halfManifest)
 Assert-Equal 1 $pending.Count "one value pending"
 Assert-Equal "__PUBLISHER__ (Partner Center > Product identity > Package/Identity/Publisher)" $pending[0] "the pending value is named"
-Assert-Equal $true $manifestText.Contains('Version="0.0.0.0"') "the manifest has the version to stamp"
+
+# --- per-architecture manifests ----------------------------------------------
+foreach ($architecture in "x64", "arm64") {
+    $package = ([xml](New-PackageManifest $filled "1.0.1809.3" $architecture)).Package
+    Assert-Equal "1.0.1809.3" $package.Identity.Version "$architecture manifest version"
+    Assert-Equal $architecture $package.Identity.ProcessorArchitecture "$architecture manifest architecture"
+    Assert-Equal $MsixMinVersion[$architecture] $package.Dependencies.TargetDeviceFamily.MinVersion "$architecture manifest MinVersion"
+}
+Assert-Equal "10.0.19041.0" $MsixMinVersion.x64 "x64 starts at Windows 10 2004"
+Assert-Equal "10.0.22000.0" $MsixMinVersion.arm64 "ARM64 starts at Windows 11"
+Assert-Equal $true (New-PackageManifest $filled "1.0.1809.0" "x64").Contains("MSIX manifest for the Microsoft Store build") "stamping keeps the comments"
+Assert-Fails { New-PackageManifest $filled "1.0.1809.0" "x86" } "no minimum Windows version for architecture 'x86'" "an architecture without a minimum is refused"
+$stamped = New-PackageManifest $filled "1.0.1809.0" "x64"
+Assert-Fails { New-PackageManifest $stamped "1.0.1809.0" "x64" } "not 0.0.0.0 to stamp" "a stamped manifest is not stamped again"
+
+# --- bundle manifest ---------------------------------------------------------
+function New-BundleManifest([string]$Version, [string]$X64Min, [string]$Arm64Min, [string]$Arm64Version = $Version) {
+    return @"
+<?xml version="1.0" encoding="UTF-8"?>
+<Bundle xmlns="http://schemas.microsoft.com/appx/2013/bundle" xmlns:b4="http://schemas.microsoft.com/appx/2018/bundle" SchemaVersion="5.0" IgnorableNamespaces="b4">
+  <Identity Name="Publisher.EOLite" Publisher="CN=Publisher" Version="$Version" />
+  <Packages>
+    <Package Type="application" Version="$Version" Architecture="x64" FileName="EOLite_$($Version)_x64.msix" Offset="61" Size="100">
+      <Resources><Resource Language="EN-US" /></Resources>
+      <b4:Dependencies><b4:TargetDeviceFamily Name="Windows.Desktop" MinVersion="$X64Min" MaxVersionTested="10.0.26100.0" /></b4:Dependencies>
+    </Package>
+    <Package Type="application" Version="$Arm64Version" Architecture="arm64" FileName="EOLite_$($Version)_arm64.msix" Offset="200" Size="100">
+      <Resources><Resource Language="EN-US" /></Resources>
+      <b4:Dependencies><b4:TargetDeviceFamily Name="Windows.Desktop" MinVersion="$Arm64Min" MaxVersionTested="10.0.26100.0" /></b4:Dependencies>
+    </Package>
+  </Packages>
+</Bundle>
+"@
+}
+Assert-Equal 0 @(Get-BundleManifestProblems (New-BundleManifest "1.0.1809.0" "10.0.19041.0" "10.0.22000.0") "1.0.1809.0").Count "a bundle with a minimum per architecture is right"
+$problems = @(Get-BundleManifestProblems (New-BundleManifest "1.0.1809.0" "10.0.19041.0" "10.0.19041.0") "1.0.1809.0")
+Assert-Equal "arm64 package MinVersion '10.0.19041.0', expected 10.0.22000.0" ($problems -join '; ') "one minimum for both is a problem"
+$problems = @(Get-BundleManifestProblems (New-BundleManifest "1.0.1809.0" "10.0.19041.0" "10.0.22000.0" "1.0.1809.1") "1.0.1809.0")
+Assert-Equal "arm64 package version 1.0.1809.1, expected 1.0.1809.0" ($problems -join '; ') "a package at another version is a problem"
+$x64Only = (New-BundleManifest "1.0.1809.0" "10.0.19041.0" "10.0.22000.0") -replace '(?s)<Package Type="application" Version="[^"]+" Architecture="arm64".*?</Package>', ''
+$problems = @(Get-BundleManifestProblems $x64Only "1.0.1809.0")
+Assert-Equal "application packages for 'x64', expected arm64,x64" ($problems -join '; ') "a bundle without ARM64 is a problem"
 
 # --- stage-msix.ps1 --------------------------------------------------------
 $tauri = Join-Path $scratch "src-tauri"
