@@ -349,29 +349,45 @@ wait_file_settled() {
   done
 }
 
-export_ended() { has_content "$1" || grep -q 'SaveAs failed' "$2"; }
+# export_ended FILE LOG PID: written, failed, or, in an open-save-as case, a
+# dialog came up instead.
+export_ended() { has_content "$1" || grep -q 'SaveAs failed' "$2" || has_save_as_question "$3"; }
 
-# save_as_pdf PID PDF LOG: Ctrl+Shift+S opens the native Save As dialog, and
-# the app takes the format from the extension of the name typed there.
-save_as_pdf() {
-  local pid=$1 pdf=$2 log_file=$3 dialog
-  rm -f "$pdf"
-  send_keys_to "$pid" ctrl+shift+s
-  if ! wait_for 20 has_dialog "$pid"; then
-    OBSERVED=export-no-dialog
+# save_as_named PID FILE LOG: Ctrl+Shift+S opens the native Save As dialog,
+# which gets FILE: typed into it, or answered by the fake portal. The app
+# takes the format from the extension of the name. Returns 1, with OBSERVED
+# set, when nothing was written.
+save_as_named() {
+  local pid=$1 file=$2 log_file=$3
+  rm -f "$file"
+  if ! ask_until_dialog "$pid" 1 20; then
+    dialog_missing export-no-dialog "$pid"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
-  note "dialog: '${dialog#* }'"
-  type_save_path "${dialog%% *}" "$pdf"
+  fill_dialog "$pid" "$file" type_save_path "$log_file" || return 1
   # The first export of a fresh install builds the font cache before it writes.
-  wait_for 120 export_ended "$pdf" "$log_file"
-  if ! has_content "$pdf"; then
+  wait_for 120 export_ended "$file" "$log_file" "$pid"
+  if has_save_as_question "$pid"; then
+    OBSERVED=save-as-asked
+    note "dialog: '$(first_dialog_title "$pid")'"
+    return 1
+  fi
+  if ! has_content "$file"; then
     OBSERVED=export-not-written
     note "log: $(grep -m1 'SaveAs failed' "$log_file")"
     return 1
   fi
-  wait_file_settled "$pdf"
+  wait_file_settled "$file"
+}
+
+first_dialog_title() { dialogs_of "$1" | head -1 | cut -d' ' -f2-; }
+
+# has_save_as_question PID: an open-save-as case where the app shows a dialog
+# instead of writing. The PDF export is not asked about it: the first one of
+# a fresh install can show the notice that the fonts are being prepared.
+has_save_as_question() {
+  [ "$(case_value action)" = open-save-as ] || return 1
+  has_dialog "$1"
 }
 
 # Every match_N of the case is an extended regex some line of the PDF's text
@@ -536,14 +552,42 @@ log_pdf_structure_tools() {
   fi
 }
 
+# Says in the log what the cases with the fake portal run on: the GTK the app
+# links, the python3-gi of the portal and the dbus-daemon of its bus.
+log_portal_tools() {
+  local package version
+  for package in libgtk-3-0 libgtk-3-0t64 python3-gi dbus-daemon dbus; do
+    version=$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null) || continue
+    [ -n "$version" ] && log "portal: $package $version"
+  done
+  command -v dbus-daemon >/dev/null || log "portal: no dbus-daemon; the portal-mock cases end in portal-not-started"
+}
+
 export_pdf() {
   local pid=$1 pdf log_file=$3
   pdf=$(export_file "$2")
-  save_as_pdf "$pid" "$pdf" "$log_file" || return 0
+  save_as_named "$pid" "$pdf" "$log_file" || return 0
   case $(case_value check) in
     pdf-text) check_pdf_text "$pdf" ;;
     pdf-structure) check_pdf_structure "$pdf" ;;
     *) OBSERVED=exported; note "no check for this case" ;;
+  esac
+}
+
+# --- Save As to another format -------------------------------------------------------
+
+# The file an open-save-as case writes: its save_as, next to the document.
+save_as_file() { echo "$(dirname "$1")/$(case_value save_as)"; }
+
+# open-save-as: Save As with the name of the case, whose extension picks the
+# format. The saved file is judged by the check of the case.
+save_as_document() {
+  local pid=$1 file log_file=$3
+  file=$(save_as_file "$2")
+  save_as_named "$pid" "$file" "$log_file" || return 0
+  case $(case_value check) in
+    zip-match) check_zip_match "$file" ;;
+    *) OBSERVED=saved; note "no check for this case" ;;
   esac
 }
 
@@ -927,36 +971,345 @@ open_twice() {
 # The start screen is up once it has asked for the documents to recover.
 start_screen_ready() { has_recovery_candidates "$1"; }
 
-# press_until_dialog PID KEYS: gives the start screen the focus and presses
-# KEYS, up to three times, until the app shows a dialog. A page that has just
-# loaded may not have the focus of the window yet.
-press_until_dialog() {
-  local pid=$1 keys=$2 try
-  for try in 1 2 3; do
-    focus_start_screen "$pid"
-    send_keys "$keys"
-    wait_for 7 has_dialog "$pid" && return 0
-  done
-  return 1
-}
-
 # open_with_dialog PID DOC LOG: on the start screen, the keys of the case
-# (Ctrl+O) open the native Open dialog, and the path of DOC is typed there.
-# Returns 1, with OBSERVED set, when there is no start screen or no dialog.
+# (Ctrl+O) open the native Open dialog, and DOC goes into it. The click and
+# the keys are tried three times, 7 s apart: a page that has just loaded may
+# not have the focus of the window yet. Returns 1, with OBSERVED set, when
+# there is no start screen, no dialog, or the portal gave no file.
 open_with_dialog() {
-  local pid=$1 doc=$2 log_file=$3 dialog
+  local pid=$1 doc=$2 log_file=$3
   if ! wait_for 60 start_screen_ready "$log_file"; then
     OBSERVED=no-start-screen
     return 1
   fi
-  if ! press_until_dialog "$pid" "$(case_value keys_before)"; then
-    OBSERVED=open-no-dialog
+  if ! ask_until_dialog "$pid" 3 7; then
+    dialog_missing open-no-dialog "$pid"
     note "windows: $(windows_report "$pid")"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
-  note "dialog: '${dialog#* }'"
-  type_open_path "${dialog%% *}" "$doc"
+  fill_dialog "$pid" "$doc" type_open_path "$log_file"
+}
+
+# --- native dialogs: typed into, or answered by the fake portal --------------------
+
+# ask_dialog PID: the keys that open the dialog of the action.
+ask_dialog() {
+  case $(case_value action) in
+    start-open-dialog)
+      focus_start_screen "$1"
+      send_keys "$(case_value keys_before)"
+      ;;
+    open-print|open-print-twice) send_keys_to "$1" ctrl+p ;;
+    *) send_keys_to "$1" ctrl+shift+s ;;
+  esac
+}
+
+# dialog_up PID CALLS: the dialog of the action is there: a window of the
+# app or, with the fake portal, a call to its method more than CALLS.
+dialog_up() {
+  case_uses_portal || { has_dialog "$1"; return; }
+  portal_called_more "$(dialog_method)" "$2"
+}
+
+# ask_until_dialog PID TRIES SECONDS: the keys of the action, up to TRIES
+# times, until its dialog is there; SECONDS each time.
+ask_until_dialog() {
+  local pid=$1 tries=$2 seconds=$3 calls=0 try
+  case_uses_portal && calls=$(portal_calls "$(dialog_method)")
+  for (( try = 0; try < tries; try++ )); do
+    ask_dialog "$pid"
+    wait_for "$seconds" dialog_up "$pid" "$calls" && return 0
+  done
+  return 1
+}
+
+# dialog_missing OUTCOME PID: the dialog did not come. With the fake portal,
+# a window of the app instead is the dialog of GTK: the portal was not used.
+dialog_missing() {
+  OBSERVED=$1
+  case_uses_portal || return 0
+  has_dialog "$2" || return 0
+  OBSERVED=portal-not-used
+  note "dialog of GTK: '$(first_dialog_title "$2")'"
+}
+
+# fill_dialog PID FILE TYPER LOG: FILE goes into the dialog that is up: TYPER
+# (type_save_path, type_open_path) types it, or the fake portal, which was
+# started with it, answers. Returns 1, with OBSERVED set, when the portal
+# answers with no file.
+fill_dialog() {
+  local pid=$1 file=$2 typer=$3 log_file=$4 dialog
+  if ! case_uses_portal; then
+    dialog=$(dialogs_of "$pid" | head -1)
+    note "dialog: '${dialog#* }'"
+    "$typer" "${dialog%% *}" "$file"
+    return 0
+  fi
+  note "portal: $(portal_last "$(dialog_method)")"
+  [ "$(portal_response)" = file ] && return 0
+  kept_without_file "$pid" "$file" "$log_file"
+  return 1
+}
+
+# --- the fake desktop portal (Linux) ------------------------------------------------
+
+case_uses_portal() { [ "$(case_value dialog)" = portal-mock ]; }
+
+# portal_response: what the file chooser of the fake portal answers: file,
+# empty (success with no file) or cancel. A cancel also cancels the print dialog.
+portal_response() {
+  local response
+  response=$(case_value portal_response)
+  echo "${response:-file}"
+}
+
+portal_delay_ms() {
+  local delay
+  delay=$(case_value portal_delay_ms)
+  echo "${delay:-0}"
+}
+
+# portal_case_error: what is wrong with the portal keys of the case, or nothing.
+portal_case_error() {
+  local dialog
+  dialog=$(case_value dialog)
+  [ -z "$dialog" ] && return 0
+  [ "$dialog" = portal-mock ] || { echo "dialog = $dialog: only portal-mock is known"; return; }
+  [[ $(portal_response) =~ ^(file|empty|cancel)$ ]] || { echo "portal_response = $(portal_response)"; return; }
+  [[ $(portal_delay_ms) =~ ^[0-9]+$ ]] || echo "portal_delay_ms = $(portal_delay_ms)"
+}
+
+# dialog_method: the method of the portal the dialog of the action calls.
+dialog_method() {
+  case $(case_value action) in
+    start-open-dialog|start-probe) echo FileChooser.OpenFile ;;
+    open-print|open-print-twice) echo Print.PreparePrint ;;
+    *) echo FileChooser.SaveFile ;;
+  esac
+}
+
+# portal_pick DOC: the file the portal answers with: portal_file, in the
+# folder of the case, or the one the action would type into the dialog.
+portal_pick() {
+  local named
+  named=$(case_value portal_file)
+  if [ -n "$named" ]; then
+    realpath -m "$(dirname "$1")/$named"
+    return
+  fi
+  case $(case_value action) in
+    start-open-dialog) echo "$1" ;;
+    open-export-pdf) export_file "$1" ;;
+    open-save-as) save_as_file "$1" ;;
+  esac
+}
+
+# The PDF Print hands the fake portal, which keeps it in the folder of the case.
+printed_file() { echo "$1/printed.pdf"; }
+
+# start_case_portal DIR DOC: the bus of the case and the fake portal on it.
+start_case_portal() {
+  local dir=$1 pick
+  pick=$(portal_pick "$2")
+  start_portal "$dir/portal.log" --respond "$(portal_response)" ${pick:+--file "$pick"} \
+    --delay-ms "$(portal_delay_ms)" --printed "$(printed_file "$dir")"
+}
+
+# The settings a dialog of the portal can change, in the config folder of the
+# app: a case puts them back as it found them. backup.sh does not keep them.
+PORTAL_USER_FILES=(default-folders.json)
+
+# keep_user_files DIR: a copy of each, or a note that it was not there.
+keep_user_files() {
+  local name
+  mkdir -p "$1/user-before"
+  for name in "${PORTAL_USER_FILES[@]}"; do
+    rm -f "$1/user-before/$name" "$1/user-before/$name.absent"
+    if [ -e "$CONFIG_DIR/$name" ]; then
+      cp -p "$CONFIG_DIR/$name" "$1/user-before/$name"
+    else
+      : > "$1/user-before/$name.absent"
+    fi
+  done
+}
+
+put_back_user_files() {
+  local name
+  for name in "${PORTAL_USER_FILES[@]}"; do
+    if [ -e "$1/user-before/$name.absent" ]; then
+      rm -f "$CONFIG_DIR/$name"
+      continue
+    fi
+    [ -e "$1/user-before/$name" ] && cp -p "$1/user-before/$name" "$CONFIG_DIR/$name"
+  done
+  return 0
+}
+
+# start-probe: the app starts with no document; on its start screen, the `do`
+# of the case, then the probe.
+probe_start_screen() {
+  local dir=$1 log_file=$2
+  if ! wait_for 60 start_screen_ready "$log_file"; then
+    OBSERVED=no-start-screen
+    return
+  fi
+  run_do "do" "$dir" || return 0
+  probe_page "$dir"
+}
+
+# portal_calls METHOD: how many times the portal was called with METHOD, as
+# FileChooser.SaveFile or Print.PreparePrint.
+portal_calls() {
+  local count
+  count=$(grep -c "^call $1 " "$PORTAL_LOG" 2>/dev/null)
+  echo "${count:-0}"
+}
+
+# portal_called_more METHOD COUNT: METHOD was called more than COUNT times.
+portal_called_more() { [ "$(portal_calls "$1")" -gt "$2" ]; }
+
+# portal_answered METHOD COUNT: the portal answered METHOD at least COUNT times.
+portal_answered() {
+  local count
+  count=$(grep -c "^response $1 " "$PORTAL_LOG" 2>/dev/null)
+  [ "${count:-0}" -ge "$2" ]
+}
+
+# portal_last METHOD: the last call to METHOD, without the names of the bus.
+portal_last() {
+  grep "^call $1 " "$PORTAL_LOG" 2>/dev/null | tail -1 | sed -E 's/^call //; s/ (sender|parent)=[^ ]*//g'
+}
+
+# Seconds the app gets after an answer with no file, to show that it took it.
+NO_FILE_SECONDS=3
+
+# came_of_no_file FILE LOG: what the app did with an answer that had no
+# file, when it did something: opened a document or wrote FILE.
+came_of_no_file() {
+  if [ "$(case_value action)" = start-open-dialog ]; then
+    [ "$(open_state "$2")" = ready ] && echo opened-without-file
+    return
+  fi
+  [ -e "$1" ] && echo wrote-without-file
+}
+
+# kept_without_file PID FILE LOG: the portal answered with no file (a cancel,
+# or success with an empty `uris`). The app must stay, open and write
+# nothing, and take the keys of the action again: its dialog asks the portal
+# once more. A crash on that answer is what #85 fixed.
+kept_without_file() {
+  local pid=$1 file=$2 log_file=$3 method did
+  method=$(dialog_method)
+  wait_for 20 portal_answered "$method" 1
+  sleep "$NO_FILE_SECONDS"
+  if process_gone "$pid"; then
+    OBSERVED=crashed-without-file
+    note "log: $(tail -n 1 "$log_file")"
+    return
+  fi
+  if ! ask_until_dialog "$pid" 3 7; then
+    OBSERVED=stuck-without-file
+    note "windows: $(windows_report "$pid")"
+    return
+  fi
+  wait_for 20 portal_answered "$method" 2
+  sleep "$NO_FILE_SECONDS"
+  if process_gone "$pid"; then
+    OBSERVED=crashed-without-file
+    return
+  fi
+  did=$(came_of_no_file "$file" "$log_file")
+  OBSERVED=${did:-kept-without-file}
+  note "portal asked again: $(portal_calls "$method") calls"
+}
+
+# --- printing through the portal -------------------------------------------------------
+
+print_cancel_logged() { grep -q '\[PRINT\] system dialog: Ok(Cancelled)' "$1"; }
+
+print_refusal_logged() { grep -q '\[EO\] Print: refused, another print is running' "$1"; }
+
+# print_document PID DIR LOG: Ctrl+P prints without the panel. The app writes
+# the PDF, then the print dialog of the portal opens; the fake portal accepts
+# it and keeps what Print hands over, or cancels it.
+print_document() {
+  local pid=$1 dir=$2 log_file=$3
+  if ! case_uses_portal; then
+    OBSERVED=bad-case-file
+    note "$(case_value action) needs dialog = \"portal-mock\""
+    return
+  fi
+  # The PDF is written before the dialog: the first of a fresh install
+  # builds the font cache first.
+  if ! ask_until_dialog "$pid" 1 120; then
+    OBSERVED=print-no-dialog
+    note "log: $(grep -m1 '\[PRINT\]' "$log_file")"
+    return
+  fi
+  note "portal: $(portal_last Print.PreparePrint)"
+  [ "$(case_value action)" = open-print-twice ] && { refuse_second_print "$pid" "$log_file" || return; }
+  if [ "$(portal_response)" = cancel ]; then
+    print_cancelled "$log_file"
+    return
+  fi
+  printed_by_portal "$dir" "$log_file"
+}
+
+# refuse_second_print PID LOG: Ctrl+P again while the print dialog of the
+# first one is up (portal_delay_ms keeps it there). The app must refuse it
+# with its notice and not ask the portal again. The notice is closed.
+refuse_second_print() {
+  local pid=$1 log_file=$2
+  send_keys_to "$pid" ctrl+p
+  if ! wait_for 10 print_refusal_logged "$log_file"; then
+    OBSERVED=second-print-not-refused
+    note "PreparePrint calls: $(portal_calls Print.PreparePrint)"
+    return 1
+  fi
+  if ! wait_for 10 has_dialog "$pid"; then
+    OBSERVED=second-print-refused-without-dialog
+    return 1
+  fi
+  note "second print: '$(first_dialog_title "$pid")'"
+  dismiss_dialogs "$pid"
+  portal_called_more Print.PreparePrint 1 || return 0
+  OBSERVED=second-print-asked
+  return 1
+}
+
+# print_cancelled LOG: the dialog was cancelled: the app says so and hands
+# the portal nothing to print, and opens no viewer.
+print_cancelled() {
+  local log_file=$1
+  if ! wait_for 30 print_cancel_logged "$log_file"; then
+    OBSERVED=print-cancel-not-logged
+    note "log: $(grep -m1 '\[PRINT\] system dialog' "$log_file")"
+    return
+  fi
+  OBSERVED=print-cancelled
+  portal_called_more Print.Print 0 && OBSERVED=printed-after-cancel
+  portal_called_more OpenURI.OpenFile 0 && OBSERVED=viewer-after-cancel
+  return 0
+}
+
+# printed_by_portal DIR LOG: the dialog was accepted: Print must hand the
+# portal the PDF, judged by pdf-text as an export is.
+printed_by_portal() {
+  local dir=$1 log_file=$2 printed
+  printed=$(printed_file "$dir")
+  if ! wait_for 60 portal_called_more Print.Print 0; then
+    OBSERVED=print-not-sent
+    note "log: $(grep -m1 '\[PRINT\] system dialog' "$log_file")"
+    portal_called_more OpenURI.OpenFile 0 && note "the viewer was opened instead"
+    return
+  fi
+  note "portal: $(portal_last Print.Print)"
+  if ! has_content "$printed"; then
+    OBSERVED=print-empty
+    return
+  fi
+  check_pdf_text "$printed"
+  OBSERVED=${OBSERVED/#exported-/printed-}
 }
 
 observe_open_document() {
@@ -975,6 +1328,14 @@ observe_open_document() {
   fi
   if [ "$action" = open-export-pdf ]; then
     export_pdf "$pid" "$doc" "$log_file"
+    return
+  fi
+  if [ "$action" = open-save-as ]; then
+    save_as_document "$pid" "$doc" "$log_file"
+    return
+  fi
+  if [ "$action" = open-print ] || [ "$action" = open-print-twice ]; then
+    print_document "$pid" "$(dirname "$doc")" "$log_file"
     return
   fi
   if [ "$action" = open-probe ]; then
@@ -1059,6 +1420,13 @@ run_case() {
     record_skipped "$name" "$reason"
     return
   fi
+  reason=$(portal_case_error)
+  if [ -n "$reason" ]; then
+    OBSERVED=bad-case-file
+    note "$reason"
+    record_case "$name" false "$(expected_outcome)" "" 0
+    return
+  fi
   expected=$(expected_outcome)
   dir=$OUT/$name
   source=$dir/source/$(case_value input)
@@ -1074,13 +1442,29 @@ run_case() {
   # Only a case with a probe starts the app with its inspector open.
   LAUNCH_ENV=()
   [ -n "$(case_value probe)" ] && mapfile -t LAUNCH_ENV < <(inspector_env)
+  # A case with the fake portal starts the app on the bus of that portal.
+  LAUNCH_BUS=(dbus-run-session --)
+  if case_uses_portal; then
+    if ! start_case_portal "$dir" "$doc"; then
+      OBSERVED=portal-not-started
+      note "fake portal: $(tail -n 1 "$dir/portal.log.err" 2>/dev/null)"
+      stop_portal
+      record_case "$name" false "$expected" "" $(( SECONDS - started ))
+      return
+    fi
+    LAUNCH_BUS=()
+    mapfile -t -O "${#LAUNCH_ENV[@]}" LAUNCH_ENV < <(portal_env)
+    keep_user_files "$dir"
+  fi
   # A start-open-dialog case starts with no document and opens it from there.
   launch_file=$doc
-  [ "$(case_value action)" = start-open-dialog ] && launch_file=""
+  case $(case_value action) in start-open-dialog|start-probe) launch_file="" ;; esac
   app_log=$(first_app_log "$dir")
   if ! pid=$(launch_first "$launch_file" "$app_log"); then
     OBSERVED=launch-failed
     pid=$(app_pids | head -1)
+  elif [ "$(case_value action)" = start-probe ]; then
+    probe_start_screen "$dir" "$app_log"
   elif [ -n "$launch_file" ] || open_with_dialog "$pid" "$doc" "$app_log"; then
     state=$(wait_open "$app_log" 120)
     case $state in
@@ -1107,6 +1491,10 @@ run_case() {
     local closed
     closed=$(close_app "$pid" "$(close_wait)")
     [ "$closed" = closed ] || note "app close: $closed"
+  fi
+  if case_uses_portal; then
+    stop_portal
+    put_back_user_files "$dir"
   fi
   clear_new_recovery
   record_case "$name" "$ok" "$expected" "$shot" $(( SECONDS - started ))
@@ -1152,7 +1540,10 @@ main() {
   [ -n "$PREVIOUS_DEB" ] && unpack_previous "$PREVIOUS_DEB"
   log_pdftotext
   log_pdf_structure_tools
-  $KEEP_DISPLAY || trap stop_display EXIT
+  log_portal_tools
+  # A run that stops in the middle of a case leaves no fake portal behind.
+  trap stop_portal EXIT
+  $KEEP_DISPLAY || trap 'stop_portal; stop_display' EXIT
   start_display
   local name
   for name in $(selected_cases); do
