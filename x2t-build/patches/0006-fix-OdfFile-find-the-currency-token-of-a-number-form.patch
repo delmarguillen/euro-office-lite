@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Fri, 27 Nov 2026 17:12:06 +0100
+Subject: [PATCH 06/12] fix(OdfFile): find the currency token of a number
+ format by plain search (#458)
+
+Converting a spreadsheet to ODS stopped when a custom number format code
+held a long run of "[$" without a closing bracket. detect_format() looked
+for the currency token with the regex \[\$[^\]]*\]; for every unclosed
+"[$" the regex scans to the end of the code again, so the work grows with
+the square of the code length. On long codes Boost gives up and throws,
+and nothing on the conversion path catches it.
+
+The token is now found with two string searches: the first "[$", then the
+next "]" after it. That is the same token the regex matched (its leftmost
+match), so every format code with a closed token is classified as before.
+
+Tests: test_odf NumberFormatDetectionLongCode.UnclosedCurrencyTokensAreNoCurrency
+classifies a code of 50000 unclosed "[$" tokens as a plain number; it
+fails with the regex. The existing NumberFormatDetection cases pass
+unchanged.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+Origin: Euro-Office/core#458 b61f03257c9a0632f2e058f3ae4630907b493bc7
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ .../Format/odf_number_styles_context.cpp       | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/OdfFile/Writer/Format/odf_number_styles_context.cpp b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+index df24eb842..a9ecb499b 100644
+--- a/OdfFile/Writer/Format/odf_number_styles_context.cpp
++++ b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+@@ -948,14 +948,20 @@ void odf_number_styles_context::detect_format(number_format_state & state)
+ 	
+ 	std::wstring strFormatCode = boost::regex_replace(state.format_code[0], re_unwanted, &replace_unwanted,	boost::match_any | boost::format_all);
+ 
+-	// The locale suffix is optional, e.g. [$€] and [$€-407].
+-	boost::wregex re(L"(\\[\\$[^\\]]*\\])");
+-	
++	// The locale suffix is optional, e.g. [$€] and [$€-407]. The token runs from the first "[$" to the next "]".
++	// Searched by hand: a regex rescans the rest of the code for every unclosed "[$" and gives up on long codes.
+ 	std::vector<std::wstring> result;
+-	std::wstring tmp = strFormatCode;
+-	bool b = boost::regex_split(std::back_inserter(result), tmp, re);
++	std::wstring tmp;
++
++	size_t token_start = strFormatCode.find(L"[$");
++	if (token_start != std::wstring::npos)
++	{
++		size_t token_end = strFormatCode.find(L']', token_start + 2);
++		if (token_end != std::wstring::npos)
++			result.push_back(strFormatCode.substr(token_start, token_end - token_start + 1));
++	}
+ 
+-	if (b && result.size() > 0)
++	if (result.size() > 0)
+ 	{//split Currency String		
+ 		tmp = result[0].substr(1, result[0].size() - 2);
+ 		size_t sep = tmp.find(L"-");

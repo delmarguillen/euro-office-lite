@@ -1,0 +1,21 @@
+# x2t executables this build is known to give. The build is reproducible: the same
+# sources and the same toolchain give the same bytes, on any host.
+# On Linux the toolchain is pinned. On macOS it is the Xcode of the runner, named
+# in each line: another Xcode can give another x2t. On Windows it is the MSVC
+# toolset and the Windows SDK of the runner, named in the line; x2t.exe also holds
+# the path of the work folder (C:\workspace\oo_release_v10.0.0) and the year 2026.
+# One line per result: PLATFORM  TREE-OF-CORE  SHA256-OF-X2T  # where it was seen
+# TREE-OF-CORE is what apply-patches.sh prints: git rev-parse 'HEAD^{tree}' in core.
+# check-known.sh fails when a build differs from its line, and asks for a new line
+# when the tree has none (after adding or changing a patch).
+linux_64  5cde7787d5006af8f135a2b1a7066208b3dfeb00  b62ad64ff3cf8d9c927dcdec8dd8bcce885841fb40a9ac23ab34c4e25887ce3d  # patches 0001-0012, full route, run 46926556717
+linux_64  0813542967a533fc763a89e9d25a87d1d5855d69  cad7d70ead64c50d93116bfe3c5ce66f8528851e2286b0404b349f50330f0477  # patches 0001-0013, short route, run 47122420569
+linux_arm64  0813542967a533fc763a89e9d25a87d1d5855d69  42f19e06df58c5ead34d6aabd9e81ff04c2c4780b62e263e0067b325b600af3e  # patches 0001-0013, short route, run 47122420569
+mac_arm64  0813542967a533fc763a89e9d25a87d1d5855d69  dbd0a024cfe305fa56becc431c31de4262e390ffe947b7568207fe2be7178764  # patches 0001-0013, Xcode 26.2 (17C52), run 47189573197, two runners
+mac_64  0813542967a533fc763a89e9d25a87d1d5855d69  bbaa15fb54cec67a7e5c463424b8fdbe6b5656a12ad61ab56f0040f356456ab5  # patches 0001-0013, Xcode 26.2 (17C52), run 47189573197, two runners
+win_64  0813542967a533fc763a89e9d25a87d1d5855d69  eaede99e5bd89e944a569e879f2d03f9661c2e7ecc13f8aeffdf8d2b6910c3ae  # patches 0001-0013, MSVC 14.29.30133, Windows SDK 10.0.19041.0, /Brepro, run 47357819471, two runners
+linux_64  0d023e590d17e352f87ed92a45d3c3b75b37d229  7c119a33f722307879f62bedfb1c07f1f7d55627427529a7390b1ad6abcc7d77  # patches 0001-0014, short route, a 4 vCPU container and run 47540414258
+linux_arm64  0d023e590d17e352f87ed92a45d3c3b75b37d229  cb26d36e36e9291e347d9995326bb32808152ced2d6fc82f0559188b12e4e1ab  # patches 0001-0014, short route, run 47540414258
+mac_arm64  0d023e590d17e352f87ed92a45d3c3b75b37d229  9ec5c05dca4980bd73b5769cef95ff244b63c1797cdd2ceeff69f72dd098c28e  # patches 0001-0014, Xcode 26.2 (17C52), run 47540414144, two runners
+mac_64  0d023e590d17e352f87ed92a45d3c3b75b37d229  f34f4ba440dc694fa2cb4e307b261dc9633995dc046b2472d0c2f97b3413550d  # patches 0001-0014, Xcode 26.2 (17C52), run 47540414144, two runners
+win_64  0d023e590d17e352f87ed92a45d3c3b75b37d229  5c343150e03cf6b2493c50d5371926af9b91725eab254361e955c71b320efacc  # patches 0001-0014, MSVC 14.29.30133, Windows SDK 10.0.19041.0, /Brepro, run 47540414197, two runners

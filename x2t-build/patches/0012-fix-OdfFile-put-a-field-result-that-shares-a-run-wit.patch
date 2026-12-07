@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Wed, 2 Dec 2026 15:31:55 +0000
+Subject: [PATCH 12/12] fix(OdfFile): put a field result that shares a run with
+ the field separator inside the field
+
+DOCX to ODT. The ODF element of a complex field (w:fldChar) was opened by
+the run that follows the separator, or by the end of the field when no
+run came in between. A result in the run of the separator itself was
+converted before that, so it became plain text in front of an empty
+field element:
+
+    <w:r><w:fldChar w:fldCharType="begin"/><w:instrText> PAGE </w:instrText>
+         <w:fldChar w:fldCharType="separate"/><w:t>1</w:t>
+         <w:fldChar w:fldCharType="end"/></w:r>
+
+    <text:span>1<text:page-number text:select-page="current"/></text:span>
+
+A reader shows the stale text next to the live field: "page 11" on page
+1, "page 12" on page 2. The same happened to every field that becomes an
+element: NUMPAGES, TIME, SEQ, REF, and HYPERLINK, whose link ended up
+empty next to its text. Word writes each piece of a field in a run of
+its own, which is why its files were not affected; an editor that merges
+runs with equal formatting writes the form above.
+
+The element is now also opened when the first text of the result
+arrives, if the separator has been read and nothing has opened it yet.
+The code that opens it existed twice (start_run and end_field) and moves
+to start_field_element(), which the three places call. Nothing changes
+for a field whose result starts in a later run, for a field without a
+separator, or for a field that has no ODF element (its result stays
+text).
+
+Origin: own
+---
+ .../Writer/Format/odt_conversion_context.cpp  | 51 ++++++++++---------
+ .../Writer/Format/odt_conversion_context.h    |  1 +
+ 2 files changed, 28 insertions(+), 24 deletions(-)
+
+diff --git a/OdfFile/Writer/Format/odt_conversion_context.cpp b/OdfFile/Writer/Format/odt_conversion_context.cpp
+index 205d42518..13f0172e9 100644
+--- a/OdfFile/Writer/Format/odt_conversion_context.cpp
++++ b/OdfFile/Writer/Format/odt_conversion_context.cpp
+@@ -225,6 +225,15 @@ bool odt_conversion_context::is_child_text_context()
+ }
+ void odt_conversion_context::add_text_content(const std::wstring & text)
+ {
++	// The element of a field is opened by the run that follows the field separator. A result in the run of the
++	// separator itself comes before that: without this it is written as text in front of an empty field element,
++	// and a reader shows both ("page 11" on page 1).
++	if (false == current_fields.empty() && current_fields.back().status == 1 && current_fields.back().result
++		&& false == current_fields.back().in_span && current_fields.back().type < 0xff)
++	{
++		start_field_element();
++	}
++
+ 	if (drop_cap_state_.enabled)
+ 	{
+         int count = (int)text.length();
+@@ -1233,6 +1242,22 @@ void odt_conversion_context::add_section_column(std::vector<std::pair<double, do
+ 
+ 	}
+ }
++// Opens the ODF element of the current field, whose instruction has been read.
++void odt_conversion_context::start_field_element()
++{
++	current_fields.back().status = 2;
++
++	if (current_fields.back().type == fieldHyperlink)
++	{
++		std::wstring location;
++		start_hyperlink(current_fields.back().value, location);
++	}
++	else if (current_fields.back().type == fieldSeq)		start_sequence();
++	else if (current_fields.back().type == fieldDropDown)	start_drop_down();
++	else if (current_fields.back().type == fieldUserDefined)start_user_defined();
++	else
++		current_fields.back().elm = text_context()->start_field(current_fields.back().type, current_fields.back().value, current_fields.back().format);
++}
+ void odt_conversion_context::end_field()
+ {
+ 	if (current_fields.empty()) return;
+@@ -1243,18 +1268,7 @@ void odt_conversion_context::end_field()
+ 	}
+ 	if (current_fields.back().status == 1 && false == current_fields.back().in_span && current_fields.back().type < 0xff)
+ 	{
+-		current_fields.back().status = 2;
+-
+-		if (current_fields.back().type == fieldHyperlink)
+-		{
+-			std::wstring location;
+-			start_hyperlink(current_fields.back().value, location);
+-		}
+-		else if (current_fields.back().type == fieldSeq)		start_sequence();
+-		else if (current_fields.back().type == fieldDropDown)	start_drop_down();
+-		else if (current_fields.back().type == fieldUserDefined)start_user_defined();
+-		else
+-			current_fields.back().elm = text_context()->start_field(current_fields.back().type, current_fields.back().value, current_fields.back().format);
++		start_field_element();
+ 	}
+ 	if (current_fields.back().status == 2)
+ 	{
+@@ -1404,18 +1418,7 @@ void odt_conversion_context::start_run(bool styled)
+ {
+ 	if (!current_fields.empty() && current_fields.back().status == 1 && false == current_fields.back().in_span && current_fields.back().type < 0xff)
+ 	{
+-		current_fields.back().status = 2;
+-
+-		if (current_fields.back().type == fieldHyperlink)
+-		{
+-			std::wstring location;
+-			start_hyperlink(current_fields.back().value, location);
+-		}
+-		else if (current_fields.back().type == fieldSeq)		start_sequence();
+-		else if (current_fields.back().type == fieldDropDown)	start_drop_down();
+-		else if (current_fields.back().type == fieldUserDefined)start_user_defined();
+-		else
+-			current_fields.back().elm = text_context()->start_field(current_fields.back().type, current_fields.back().value, current_fields.back().format);
++		start_field_element();
+ 	}	
+ 	
+ 	text_context()->start_span(styled);
+diff --git a/OdfFile/Writer/Format/odt_conversion_context.h b/OdfFile/Writer/Format/odt_conversion_context.h
+index f943e1b06..8228e0c2c 100644
+--- a/OdfFile/Writer/Format/odt_conversion_context.h
++++ b/OdfFile/Writer/Format/odt_conversion_context.h
+@@ -269,6 +269,7 @@ private:
+ 	};
+ 
+ 	std::vector<_field_state> current_fields;
++	void start_field_element();
+ 	
+ 	struct _text_changes_state
+ 	{
