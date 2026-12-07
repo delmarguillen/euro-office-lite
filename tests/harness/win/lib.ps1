@@ -578,7 +578,7 @@ function Test-ShellPanelClosed {
 # keys of a case. The harness does not use WSL: such a process is ended.
 function Stop-WslPrompt {
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" -ErrorAction SilentlyContinue)) {
-        Write-Log ('a console of WSL is open, ending wsl.exe (pid {0}), started by {1}' -f $process.ProcessId, (Get-ProcessOrigin $process.ParentProcessId))
+        Write-Log ('a console of WSL is open, ending {0} (pid {1}), started by {2}' -f $process.CommandLine, $process.ProcessId, (Get-ProcessOrigin $process.ParentProcessId))
         Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
 }
