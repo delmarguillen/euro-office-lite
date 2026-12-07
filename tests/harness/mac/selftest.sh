@@ -122,6 +122,10 @@ case "$*" in
   *press.applescript*)
     [ -z "$FAKE_NOTHING_NAMED" ] || exit 1
     ;;
+  *save-name.applescript*)
+    [ -z "$FAKE_NO_SAVE_NAME" ] || exit 1
+    echo "$3"
+    ;;
   *center.applescript*)
     echo "${FAKE_CENTER-512 384}"
     ;;
@@ -408,11 +412,31 @@ case_dialog_of() {
 # dialog without the text of the case is passed over.
 test_dialog_is_known_by_its_text() {
   local panel='Save As: / Tags: / Where: / Cancel / Save'
-  [ "$(FAKE_DIALOG=$panel case_dialog_of docx-export-pdf)" = "2 $panel" ] || return 1
+  [ "$(FAKE_DIALOG=$panel case_dialog_of docx-export-pdf)" = "$$-2 $panel" ] || return 1
   ! FAKE_DIALOG='Could not open file / OK' case_dialog_of docx-export-pdf >/dev/null || return 1
-  [ "$(FAKE_DIALOG='Cancel / Open' case_dialog_of docx-open-dialog)" = "2 Cancel / Open" ] || return 1
+  [ "$(FAKE_DIALOG='Cancel / Open' case_dialog_of docx-open-dialog)" = "$$-2 Cancel / Open" ] || return 1
   local elsewhere='Could not open file / This file is already open in another window. / OK'
-  [ "$(FAKE_DIALOG=$elsewhere case_dialog_of open-twice)" = "2 $elsewhere" ]
+  [ "$(FAKE_DIALOG=$elsewhere case_dialog_of open-twice)" = "$$-2 $elsewhere" ]
+}
+
+# save_path_log: what type_save_path sent for a dialog of this shell.
+save_path_log() {
+  (
+    . "$MAC/run.sh"
+    : > "$FAKE_LOG"
+    type_save_path "$$-2" "$T/case/exported.pdf" 2>/dev/null
+  )
+}
+
+# The name goes into the field of the save panel of the pid of the dialog,
+# and is typed over a Cmd+A only when it cannot be written there.
+test_save_name_is_written() {
+  save_path_log || return 1
+  grep -q "save-name\.applescript $$ exported\.pdf$" "$FAKE_LOG" || return 1
+  ! grep -q 'keystroke (item 1 of argv).* exported\.pdf$' "$FAKE_LOG" || return 1
+  FAKE_NO_SAVE_NAME=1 save_path_log || return 1
+  grep -q 'keystroke "a" using {command down}' "$FAKE_LOG" || return 1
+  grep -q 'keystroke (item 1 of argv).* exported\.pdf$' "$FAKE_LOG"
 }
 
 test_rejection_with_dialog() {
@@ -488,6 +512,7 @@ check "a case for Linux is skipped by mac/run.sh without starting the app" test_
 check "a failed codesign --verify stops the run" test_bad_signature_stops
 check "a refused file with a dialog" test_rejection_with_dialog
 check "a dialog is known by its text, and another one is passed over" test_dialog_is_known_by_its_text
+check "the name of a Save As goes into the field of its panel" test_save_name_is_written
 check "a failed case gets a screenshot and exit 1" test_failure_takes_screenshot
 check "an app that ignores quit is killed" test_close_falls_back_to_kill
 check "the run refuses to start while the app runs" test_refuses_while_running

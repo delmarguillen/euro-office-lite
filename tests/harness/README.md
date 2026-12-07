@@ -284,9 +284,13 @@ Exit status as in run.sh.
   often has no name: its text is then the values of its static texts and the
   names of its buttons, as "Could not open file / This file is already open
   in another window. … / OK", down to three levels of groups.
-- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and the
-  name into the name field: a `/` typed into the name field opens Go to
-  Folder by itself.
+- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and
+  writes the name into the name field through System Events
+  (`mac/save-name.applescript`): a `/` typed into the name field opens Go to
+  Folder by itself, and after Go to Folder Cmd+A does not reach the field,
+  which then takes the typed name over the old one without its extension
+  (`exported.pdf.docx`). When the field cannot be written, the name is typed
+  over a Cmd+A and the log says so.
 - The app is closed with `quit` through AppleScript, then `kill` and
   `kill -9` when it is still there after 20 s and 10 s. `edit-kill-recover`
   kills it with `kill -9` as on Linux.

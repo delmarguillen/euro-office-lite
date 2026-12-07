@@ -88,15 +88,16 @@ window_lines() { osascript "$MAC_DIR/windows.applescript" "$1" 2>/dev/null; }
 
 has_main_window() { window_lines "$1" | grep -q '^AXStandardWindow'; }
 
-# dialogs_of PID: "N TITLE" per window that is not a standard window:
-# alerts, sheets and save panels.
+# dialogs_of PID: "PID-N TITLE" per window that is not a standard window:
+# alerts, sheets and save panels. The id carries the pid for the scripts that
+# act on the dialog (type_save_path).
 dialogs_of() {
   local n=0 subrole title
   while IFS=$'\t' read -r subrole title; do
     [ -n "$subrole$title" ] || continue
     n=$(( n + 1 ))
     [ "$subrole" = AXStandardWindow ] && continue
-    echo "$n ${title:-$subrole}"
+    echo "$1-$n ${title:-$subrole}"
   done < <(window_lines "$1")
 }
 
@@ -289,17 +290,34 @@ type_open_path() {
   send_keys Return
 }
 
+# set_save_name PID NAME: writes NAME into the name field of the save panel
+# (save-name.applescript) and fails unless the field then holds it.
+set_save_name() {
+  local held
+  held=$(osascript "$MAC_DIR/save-name.applescript" "$1" "$2") || return 1
+  [ "$held" = "$2" ]
+}
+
 # type_save_path DIALOG PATH: the save panel takes the folder from Go to
-# Folder (Cmd+Shift+G) and the name from its name field.
+# Folder (Cmd+Shift+G) and the name from its name field, written there through
+# System Events. When that cannot be done, the name is typed over a Cmd+A.
+# DIALOG is the id dialogs_of gives, PID-N.
 type_save_path() {
-  local target=$2
+  local target=$2 pid=${1%%-*} name
+  name=$(basename "$target")
   send_keys super+shift+g
   sleep 1
   send_text "$(dirname "$target")"
   send_keys Return
   sleep 1
-  send_keys super+a
-  send_text "$(basename "$target")"
+  if set_save_name "$pid" "$name"; then
+    log "the name field of the save panel holds $name"
+  else
+    log "could not write $name into the name field of the save panel: typing it"
+    send_keys super+a
+    send_text "$name"
+  fi
+  sleep 0.5
   send_keys Return
 }
 
