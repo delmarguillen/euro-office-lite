@@ -1,11 +1,13 @@
 # Builds the loose folder an MSIX is packed from: the app executable plus the
 # resources of tauri.windows.conf.json, laid out as the NSIS installer lays
-# them out in its install folder.
+# them out in its install folder, and the V8 code caches of the sdkjs bundles.
 param(
     [Parameter(Mandatory)][string]$Target,
     [Parameter(Mandatory)][string]$OutDir,
     # Where tauri.conf.json, the resources and target/ are.
-    [string]$TauriDir = (Join-Path (Join-Path $PSScriptRoot "..") "src-tauri")
+    [string]$TauriDir = (Join-Path (Join-Path $PSScriptRoot "..") "src-tauri"),
+    # Leaves the V8 caches out, for a machine that cannot run x2t.exe.
+    [switch]$SkipJsCache
 )
 $ErrorActionPreference = "Stop"
 
@@ -28,6 +30,26 @@ function Copy-ResourcePattern([string]$Pattern, [string]$Source, [string]$Destin
     foreach ($file in $files) {
         Copy-ResourceFile $file.FullName (Join-Path $Destination $file.Name)
     }
+}
+
+# x2t compiles each sdkjs bundle and writes its cache next to it. The app
+# cannot write them later, and without them every PDF export compiles again.
+function New-JsCaches([string]$Layout) {
+    $binaries = Join-Path $Layout "binaries"
+    Push-Location $binaries
+    try {
+        & (Join-Path $binaries "x2t.exe") -create-js-cache
+        if ($LASTEXITCODE -ne 0) { throw "x2t -create-js-cache exited $LASTEXITCODE" }
+    } finally { Pop-Location }
+    $caches = @(Get-ChildItem -LiteralPath (Join-Path $Layout "editors/sdkjs") -Recurse -File -Filter *.cache)
+    foreach ($editor in "word", "cell", "slide") {
+        if (-not ($caches | Where-Object { $_.Directory.Name -eq $editor })) {
+            throw "x2t -create-js-cache wrote no cache for $editor"
+        }
+    }
+    $empty = @($caches | Where-Object { $_.Length -eq 0 })
+    if ($empty.Count -gt 0) { throw "empty V8 caches: $($empty.FullName -join ', ')" }
+    Write-Host "V8 caches: $(($caches | ForEach-Object { "$($_.Directory.Name)/$($_.Name) $($_.Length)" }) -join ', ')"
 }
 
 $tauri = (Resolve-Path -LiteralPath $TauriDir).Path
@@ -62,6 +84,8 @@ if ($stray.Count -gt 0) { throw "run-time files in the layout: $($stray.FullName
 foreach ($needed in "binaries/x2t.exe", "binaries/DoctRenderer.config") {
     if (-not (Test-Path -LiteralPath (Join-Path $OutDir $needed) -PathType Leaf)) { throw "$needed is missing from the layout" }
 }
+
+if (-not $SkipJsCache) { New-JsCaches $OutDir }
 
 $files = @(Get-ChildItem -LiteralPath $OutDir -Recurse -File)
 $sizeMb = [math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)
