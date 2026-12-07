@@ -76,6 +76,28 @@ Artifacts: `x2t-own-linux-x64` (the zip), `x2t-logs-thirdparty` and
 `x2t-logs-core` (logs, `stages.csv`, `monitor.csv`, `summary.md`, `report.md`).
 `ci/` holds the helpers of the workflow.
 
+## What the first run showed (2026-12-02)
+
+Run 46926556717 of the public repository, `ubuntu-24.04`, 4 vCPU, 16 GB:
+
+| Job | Time | Peak memory | Disk written |
+|---|---|---|---|
+| `thirdparty`, cold | 48 min of build steps (V8 40 min, the rest 7 min), 53 min in all | 5.3 GB | 24 GB, 19 GB of them V8 |
+| `core` | 18 min of build steps (core 16 min), 20 min in all | 8.3 GB | 5 GB |
+
+The pack kept in the cache is 248 MB.
+
+- The build is the official one. Without the patches it gives an `x2t` that is
+  byte for byte the official one once the `.comment` section of GCC is removed
+  (`objcopy --remove-section .comment`), and so are 14 of the 17 libraries,
+  `libdoctrenderer.so` with its V8 among them. `libgraphics.so` differs because
+  `build_tools` takes the hyphen library at its head.
+- So the patched `x2t` is the official one plus the patches, and it can replace
+  the executable in the official zip: the ODF round trip gives the same result
+  with our libraries and with the official ones.
+- Linking the patched `x2t` against the official libraries gives the same
+  executable as linking it against ours: V8 does not have to be built to get it.
+
 ## Licence
 
 x2t is AGPL-3.0 (ONLYOFFICE, with changes by Euro-Office contributors). The

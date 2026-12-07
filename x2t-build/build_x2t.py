@@ -162,6 +162,12 @@ def main():
             print("------------------------------------------", flush=True)
             print("PROJECT: " + project, flush=True)
             print("------------------------------------------", flush=True)
+            if project.endswith("X2tConverter.pro"):
+                # The makefile of x2t does not depend on the static libraries: without
+                # this, x2t is not linked again when only one of them has changed.
+                x2t = work + "/core/build/bin/linux_64/x2t"
+                if os.path.isfile(x2t):
+                    os.remove(x2t)
             qmake.make("linux_64", work + "/" + project)
 
 
