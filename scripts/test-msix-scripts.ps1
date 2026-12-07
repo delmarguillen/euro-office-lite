@@ -57,6 +57,17 @@ $pending = @(Get-PendingIdentity $halfManifest)
 Assert-Equal 1 $pending.Count "one value pending"
 Assert-Equal "__PUBLISHER__ (Partner Center > Product identity > Package/Identity/Publisher)" $pending[0] "the pending value is named"
 
+# --- sideload test identity -------------------------------------------------
+$test = ([xml](ConvertTo-SideloadTestManifest $manifestText)).Package
+Assert-Equal "EOLite.SideloadTest" $test.Identity.Name "test package name"
+Assert-Equal "CN=EOLite Sideload Test" $test.Identity.Publisher "test package publisher"
+Assert-Equal "EOLite sideload test (not for distribution)" $test.Properties.PublisherDisplayName "test publisher display name"
+Assert-Equal "EOLite (sideload test)" $test.Properties.DisplayName "test package display name"
+Assert-Equal "EOLite (sideload test)" $test.Applications.Application.VisualElements.DisplayName "test tile name"
+$testManifest = Join-Path $scratch "test/Package.appxmanifest"
+New-TextFile $testManifest (ConvertTo-SideloadTestManifest $manifestText)
+Assert-Equal 0 @(Get-PendingIdentity $testManifest).Count "the test identity leaves nothing pending"
+
 # --- per-architecture manifests ----------------------------------------------
 foreach ($architecture in "x64", "arm64") {
     $package = ([xml](New-PackageManifest $filled "1.0.1809.3" $architecture)).Package
@@ -147,7 +158,11 @@ Assert-Fails { & $stage -Target arm64 -OutDir $layout -TauriDir $tauri -SkipJsCa
 # --- package-msix.ps1 ------------------------------------------------------
 $package = Join-Path $PSScriptRoot "package-msix.ps1"
 if (@(Get-PendingIdentity $repoManifest).Count -gt 0) {
-    Assert-Fails { & $package -X64Dir $layout -Arm64Dir $layout -OutDir (Join-Path $scratch "out") } "lacks the Partner Center identity: __IDENTITY_NAME__" "packing without the Partner Center values is refused"
+    Assert-Fails { & $package -Kind Store -X64Dir $layout -Arm64Dir $layout -OutDir (Join-Path $scratch "out") } "lacks the Partner Center identity: __IDENTITY_NAME__" "the Store bundle without the Partner Center values is refused"
+}
+# The test bundle needs no Partner Center value: without winapp it stops at the CLI.
+if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
+    Assert-Fails { & $package -Kind SideloadTest -X64Dir $layout -Arm64Dir $layout -OutDir (Join-Path $scratch "out") } "winapp CLI is not on PATH" "the test bundle goes past the identity check"
 }
 
 Remove-Item -LiteralPath $scratch -Recurse -Force

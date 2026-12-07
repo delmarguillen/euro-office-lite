@@ -1,14 +1,16 @@
-# Packs the x64 and ARM64 layouts of stage-msix.ps1 into one .msixbundle,
-# unsigned for the Microsoft Store, and checks what came out. Each
-# architecture is its own .msix, packed with the winapp CLI from a manifest
-# with its own minimum Windows, and makeappx joins them.
-# -TestSign adds a second bundle signed with a certificate made for this run,
-# for Add-AppxPackage on a test machine.
+# Packs the x64 and ARM64 layouts of stage-msix.ps1 into one .msixbundle and
+# checks what came out. Each architecture is its own .msix, packed with the
+# winapp CLI from a manifest with its own minimum Windows, and makeappx joins
+# them.
+# -Kind Store: unsigned, for the Microsoft Store, which signs it itself. It
+# needs the Partner Center identity in the manifest.
+# -Kind SideloadTest: with the fixed identity of a test package, signed with a
+# certificate made for this run, for Add-AppxPackage on a test machine.
 param(
     [Parameter(Mandatory)][string]$X64Dir,
     [Parameter(Mandatory)][string]$Arm64Dir,
     [Parameter(Mandatory)][string]$OutDir,
-    [switch]$TestSign,
+    [Parameter(Mandatory)][ValidateSet("Store", "SideloadTest")][string]$Kind,
     # Fourth part of the test bundle's version: a higher one installs over a
     # lower one. The Store bundle always has 0 there, as the Store requires.
     [ValidateRange(1, 65535)][int]$TestRevision = 1
@@ -21,7 +23,7 @@ $tauri = Join-Path $root "src-tauri"
 $sourceManifest = Join-Path $tauri "msix/Package.appxmanifest"
 
 $pending = @(Get-PendingIdentity $sourceManifest)
-if ($pending.Count -gt 0) {
+if ($Kind -eq "Store" -and $pending.Count -gt 0) {
     throw "Package.appxmanifest lacks the Partner Center identity: $($pending -join '; ')"
 }
 if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
@@ -32,6 +34,7 @@ $conf = Get-Content -LiteralPath (Join-Path $tauri "tauri.conf.json") -Raw | Con
 $versionPrefix = Get-StoreVersionPrefix $conf.version
 $exeName = "$($conf.mainBinaryName).exe"
 $manifestText = Get-Content -LiteralPath $sourceManifest -Raw
+if ($Kind -eq "SideloadTest") { $manifestText = ConvertTo-SideloadTestManifest $manifestText }
 $publisher = (Read-XmlText $manifestText).Package.Identity.Publisher
 $layouts = [ordered]@{ x64 = $X64Dir; arm64 = $Arm64Dir }
 
@@ -39,7 +42,7 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 # RUNNER_TEMP only exists on a GitHub runner.
 $tempRoot = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
-$work = Join-Path $tempRoot "msix-work"
+$work = Join-Path $tempRoot "msix-work-$($Kind.ToLowerInvariant())"
 if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 
@@ -138,11 +141,11 @@ function Test-Bundle([string]$Path, [string]$Version, [bool]$ExpectSigned) {
 
 # One unsigned .msix per architecture, each from its own manifest, joined
 # with makeappx. The bundle takes `Version`, as its packages do.
-function New-Bundle([string]$Name, [string]$Version, [string]$Path) {
-    $packages = Join-Path $work "$Name-packages"
+function New-Bundle([string]$Version, [string]$Path) {
+    $packages = Join-Path $work "packages"
     New-Item -ItemType Directory -Path $packages -Force | Out-Null
     foreach ($architecture in $layouts.Keys) {
-        $manifest = Write-PackageManifest (Join-Path $work "$Name-$architecture") $Version $architecture
+        $manifest = Write-PackageManifest (Join-Path $work $architecture) $Version $architecture
         $msix = Join-Path $packages "EOLite_${Version}_$architecture.msix"
         Invoke-Winapp @("pack", $layouts[$architecture], "--manifest", $manifest, "--output", $msix, "--no-sign")
         Test-Package $msix $Version $architecture
@@ -153,7 +156,7 @@ function New-Bundle([string]$Name, [string]$Version, [string]$Path) {
 # The certificate subject must equal the manifest Publisher. The key never
 # leaves this run: only the public .cer is kept.
 function Set-TestSignature([string]$Path) {
-    $certificate = New-SelfSignedCertificate -Type Custom -KeyUsage DigitalSignature -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}") -Subject $publisher -FriendlyName "EOLite sideload test" -NotAfter (Get-Date).AddDays(30)
+    $certificate = New-SelfSignedCertificate -Type Custom -KeyUsage DigitalSignature -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}") -Subject $publisher -FriendlyName $SideloadTestIdentity.DisplayName -NotAfter (Get-Date).AddDays(30)
     $pfx = Join-Path $work "sideload-test.pfx"
     $password = [guid]::NewGuid().ToString("N")
     try {
@@ -166,18 +169,14 @@ function Set-TestSignature([string]$Path) {
     }
 }
 
-$storeVersion = "$versionPrefix.0"
-Add-Logos (Write-PackageManifest (Join-Path $work "logos") $storeVersion "x64")
-$storeBundle = Join-Path $OutDir "EOLite_${storeVersion}_x64_arm64_store-unsigned.msixbundle"
-New-Bundle "store" $storeVersion $storeBundle
-Test-Bundle $storeBundle $storeVersion $false
-
-if ($TestSign) {
-    $testVersion = "$versionPrefix.$TestRevision"
-    $testBundle = Join-Path $OutDir "EOLite_${testVersion}_x64_arm64_sideload-test.msixbundle"
-    New-Bundle "test" $testVersion $testBundle
-    Set-TestSignature $testBundle
-    Test-Bundle $testBundle $testVersion $true
-}
+$isTest = $Kind -eq "SideloadTest"
+$revision = if ($isTest) { $TestRevision } else { 0 }
+$version = "$versionPrefix.$revision"
+$suffix = if ($isTest) { "sideload-test" } else { "store-unsigned" }
+$bundle = Join-Path $OutDir "EOLite_${version}_x64_arm64_$suffix.msixbundle"
+Add-Logos (Write-PackageManifest (Join-Path $work "logos") $version "x64")
+New-Bundle $version $bundle
+if ($isTest) { Set-TestSignature $bundle }
+Test-Bundle $bundle $version $isTest
 
 Get-ChildItem -LiteralPath $OutDir -File | Select-Object Name, @{N='Size(MB)';E={[math]::Round($_.Length/1MB,2)}}
