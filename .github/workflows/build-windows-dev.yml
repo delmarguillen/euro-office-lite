@@ -190,12 +190,12 @@ jobs:
             ${{ runner.temp }}/euro-office-lite/prepare-dist.log
             ${{ runner.temp }}/tauri-build.log
 
-  # One .msixbundle with both architectures, one .msix each with its own
-  # minimum Windows. The sideload test bundle, with a fixed test identity and
-  # signed with a certificate made for this run, is made in every build; the
-  # Harness (Windows) workflow installs it. The unsigned Store bundle needs
-  # the Partner Center values in the manifest: until they are there, it is
-  # skipped with a warning that names them. Nothing is sent anywhere: both are
+  # One .msix per architecture, each with its own minimum Windows. The
+  # sideload test packages, with a fixed test identity and signed with a
+  # certificate made for this run, are made in every build; the Harness
+  # (Windows) workflow installs them. The unsigned Store bundle needs the
+  # Partner Center values in the manifest: until they are there, it is skipped
+  # with a warning that names them. Nothing is sent anywhere: all are
   # artifacts of the run.
   package-msix:
     needs: build-windows
@@ -223,7 +223,7 @@ jobs:
 
       # The run number is the revision, so a later run installs over an
       # earlier one.
-      - name: Pack the sideload test bundle
+      - name: Pack the sideload test packages
         shell: pwsh
         run: |
           $layouts = Join-Path $env:RUNNER_TEMP "msix-layout"
@@ -233,12 +233,12 @@ jobs:
             -OutDir (Join-Path $env:RUNNER_TEMP "msix-test") `
             -TestRevision ([int]$env:GITHUB_RUN_NUMBER % 65535 + 1)
 
-      - name: Upload sideload test bundle
+      - name: Upload sideload test packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: msix-sideload-test
           path: |
-            ${{ runner.temp }}/msix-test/*sideload-test.msixbundle
+            ${{ runner.temp }}/msix-test/*sideload-test.msix
             ${{ runner.temp }}/msix-test/*.cer
           if-no-files-found: error
 

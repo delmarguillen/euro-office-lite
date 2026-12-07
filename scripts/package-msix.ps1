@@ -1,17 +1,19 @@
-# Packs the x64 and ARM64 layouts of stage-msix.ps1 into one .msixbundle and
-# checks what came out. Each architecture is its own .msix, packed with the
-# winapp CLI from a manifest with its own minimum Windows, and makeappx joins
-# them.
-# -Kind Store: unsigned, for the Microsoft Store, which signs it itself. It
-# needs the Partner Center identity in the manifest.
-# -Kind SideloadTest: with the fixed identity of a test package, signed with a
-# certificate made for this run, for Add-AppxPackage on a test machine.
+# Packs the x64 and ARM64 layouts of stage-msix.ps1 and checks what came out.
+# Each architecture is its own .msix, packed with the winapp CLI from a
+# manifest with its own minimum Windows.
+# -Kind Store: the two joined with makeappx into one unsigned .msixbundle, for
+# the Microsoft Store, which signs it itself. It needs the Partner Center
+# identity in the manifest. makeappx refuses a bundle whose packages declare
+# different Dependencies, so this fails until the Store format is decided.
+# -Kind SideloadTest: the two .msix, not bundled, with the fixed identity of a
+# test package and signed with a certificate made for this run, for
+# Add-AppxPackage on a test machine.
 param(
     [Parameter(Mandatory)][string]$X64Dir,
     [Parameter(Mandatory)][string]$Arm64Dir,
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][ValidateSet("Store", "SideloadTest")][string]$Kind,
-    # Fourth part of the test bundle's version: a higher one installs over a
+    # Fourth part of the test packages' version: a higher one installs over a
     # lower one. The Store bundle always has 0 there, as the Store requires.
     [ValidateRange(1, 65535)][int]$TestRevision = 1
 )
@@ -139,44 +141,69 @@ function Test-Bundle([string]$Path, [string]$Version, [bool]$ExpectSigned) {
     }
 }
 
-# One unsigned .msix per architecture, each from its own manifest, joined
-# with makeappx. The bundle takes `Version`, as its packages do.
-function New-Bundle([string]$Version, [string]$Path) {
-    $packages = Join-Path $work "packages"
-    New-Item -ItemType Directory -Path $packages -Force | Out-Null
+# One unsigned .msix per architecture in `Folder`, each from its own
+# manifest, named EOLite_<version>_<architecture><Suffix>.msix.
+function New-Packages([string]$Version, [string]$Folder, [string]$Suffix) {
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
     foreach ($architecture in $layouts.Keys) {
         $manifest = Write-PackageManifest (Join-Path $work $architecture) $Version $architecture
-        $msix = Join-Path $packages "EOLite_${Version}_$architecture.msix"
+        $msix = Join-Path $Folder "EOLite_${Version}_$architecture$Suffix.msix"
         Invoke-Winapp @("pack", $layouts[$architecture], "--manifest", $manifest, "--output", $msix, "--no-sign")
         Test-Package $msix $Version $architecture
     }
+}
+
+# The packages joined with makeappx. The bundle takes `Version`, as its
+# packages do.
+function New-Bundle([string]$Version, [string]$Path) {
+    $packages = Join-Path $work "packages"
+    New-Packages $Version $packages ""
     Invoke-Winapp @("tool", "makeappx", "bundle", "/o", "/bv", $Version, "/d", $packages, "/p", $Path)
+}
+
+function Test-Signed([string]$Path) {
+    $archive = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $signed = @($archive.Entries | ForEach-Object FullName) -contains "AppxSignature.p7x"
+    } finally { $archive.Dispose() }
+    if (-not $signed) { throw "$(Split-Path $Path -Leaf) is not signed" }
 }
 
 # The certificate subject must equal the manifest Publisher. The key never
 # leaves this run: only the public .cer is kept.
-function Set-TestSignature([string]$Path) {
+function Set-TestSignature([string[]]$Paths) {
     $certificate = New-SelfSignedCertificate -Type Custom -KeyUsage DigitalSignature -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}") -Subject $publisher -FriendlyName $SideloadTestIdentity.DisplayName -NotAfter (Get-Date).AddDays(30)
     $pfx = Join-Path $work "sideload-test.pfx"
     $password = [guid]::NewGuid().ToString("N")
     try {
         Export-PfxCertificate -Cert $certificate -FilePath $pfx -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
         Export-Certificate -Cert $certificate -FilePath (Join-Path $OutDir "EOLite-sideload-test.cer") | Out-Null
-        Invoke-Winapp @("tool", "signtool", "sign", "/fd", "SHA256", "/f", $pfx, "/p", $password, $Path)
+        Invoke-Winapp (@("tool", "signtool", "sign", "/fd", "SHA256", "/f", $pfx, "/p", $password) + $Paths)
     } finally {
         Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath ("Cert:\CurrentUser\My\" + $certificate.Thumbprint) -Force -ErrorAction SilentlyContinue
     }
 }
 
-$isTest = $Kind -eq "SideloadTest"
-$revision = if ($isTest) { $TestRevision } else { 0 }
-$version = "$versionPrefix.$revision"
-$suffix = if ($isTest) { "sideload-test" } else { "store-unsigned" }
-$bundle = Join-Path $OutDir "EOLite_${version}_x64_arm64_$suffix.msixbundle"
-Add-Logos (Write-PackageManifest (Join-Path $work "logos") $version "x64")
-New-Bundle $version $bundle
-if ($isTest) { Set-TestSignature $bundle }
-Test-Bundle $bundle $version $isTest
+# The Store bundle: unsigned, revision 0.
+function New-StoreBundle {
+    $version = "$versionPrefix.0"
+    Add-Logos (Write-PackageManifest (Join-Path $work "logos") $version "x64")
+    $bundle = Join-Path $OutDir "EOLite_${version}_x64_arm64_store-unsigned.msixbundle"
+    New-Bundle $version $bundle
+    Test-Bundle $bundle $version $false
+}
+
+# The test packages, signed, straight in the output folder.
+function New-SideloadTestPackages {
+    $version = "$versionPrefix.$TestRevision"
+    Add-Logos (Write-PackageManifest (Join-Path $work "logos") $version "x64")
+    New-Packages $version $OutDir "_sideload-test"
+    $packages = @(Get-ChildItem -LiteralPath $OutDir -Filter "*_sideload-test.msix" | ForEach-Object FullName)
+    Set-TestSignature $packages
+    foreach ($package in $packages) { Test-Signed $package }
+}
+
+if ($Kind -eq "Store") { New-StoreBundle } else { New-SideloadTestPackages }
 
 Get-ChildItem -LiteralPath $OutDir -File | Select-Object Name, @{N='Size(MB)';E={[math]::Round($_.Length/1MB,2)}}

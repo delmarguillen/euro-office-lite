@@ -146,9 +146,10 @@ harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
 opens instead of being refused. The cases stay as they are.
 
 The job `msix-windows` takes the artifact `msix-sideload-test` of the same
-build run instead: the sideload test bundle, with a fixed test identity, and
-the `.cer` of the certificate it was signed with. `win\msix.ps1` trusts that
-certificate for the machine, installs the bundle with `Add-AppxPackage` and
+build run instead: the sideload test packages, one `.msix` per architecture
+with a fixed test identity, and the `.cer` of the certificate they were
+signed with. `win\msix.ps1` trusts that certificate for the machine,
+installs the package of the machine's architecture with `Add-AppxPackage` and
 runs some cases with `run.ps1` against the installed package: with
 `HARNESS_PACKAGE` set to its family name, the harness starts the app with
 the package identity (`IApplicationActivationManager`), and reads its

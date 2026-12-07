@@ -34,8 +34,9 @@ name: Harness (Windows)
 # installs and must see it missing. upgrade.json of each round is uploaded on
 # every run; the output of upgrade.ps1 and the logs only when the job fails.
 #
-# A third job, msix-windows, installs the sideload test bundle of the build
-# (msix-sideload-test) and runs some cases against the installed package with
+# A third job, msix-windows, installs the sideload test package of the build
+# (msix-sideload-test) for the runner's architecture and runs some cases
+# against the installed package with
 # tests/harness/win/msix.ps1, which then checks the package identity in the
 # app log, that nothing was written in the install folder, and that the app's
 # data is in its folder of %LOCALAPPDATA%\Packages and nowhere else.
@@ -383,9 +384,8 @@ jobs:
           # token in .git/config.
           persist-credentials: false
 
-      # One bundle for both architectures: Windows installs the package of
-      # the machine's.
-      - name: Download the sideload test bundle from the build run
+      # One .msix per architecture: msix.ps1 installs the machine's.
+      - name: Download the sideload test packages from the build run
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: msix-sideload-test
@@ -419,10 +419,9 @@ jobs:
         timeout-minutes: 35
         shell: pwsh
         run: |
-          $bundle = @(Get-ChildItem -LiteralPath msix -Recurse -Filter '*.msixbundle')
           $certificate = @(Get-ChildItem -LiteralPath msix -Recurse -Filter '*.cer')
-          if ($bundle.Count -ne 1 -or $certificate.Count -ne 1) {
-            Write-Output "ERROR: the artifact must hold one .msixbundle and one .cer, it holds $($bundle.Count) and $($certificate.Count)"
+          if ($certificate.Count -ne 1) {
+            Write-Output "ERROR: the artifact must hold one .cer, it holds $($certificate.Count)"
             Get-ChildItem -LiteralPath msix -Recurse | Format-Table -AutoSize FullName, Length
             exit 1
           }
@@ -433,7 +432,7 @@ jobs:
           $stderr = Join-Path $env:RUNNER_TEMP 'msix.err.log'
           # As in harness-windows: a child process with both streams in files,
           # whose exit status is the step's.
-          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Bundle "{1}" -Certificate "{2}" -Inputs "{3}" -Out "{4}" -Cases "{5}" -ClearDesktop' -f $script, $bundle[0].FullName, $certificate[0].FullName, $inputs, $out, $env:MSIX_CASES
+          $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Packages "{1}" -Certificate "{2}" -Inputs "{3}" -Out "{4}" -Cases "{5}" -ClearDesktop' -f $script, (Resolve-Path msix).Path, $certificate[0].FullName, $inputs, $out, $env:MSIX_CASES
           $child = Start-Process powershell -ArgumentList $arguments -PassThru `
             -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           # Reading the handle now keeps the exit code readable after the end.
