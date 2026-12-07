@@ -49,6 +49,11 @@ x2t-build/package.sh WORK OUT [OFFICIAL]   # x2t, its 17 libraries, ICU; laid ou
 x2t-build/verify.sh OUT OFFICIAL REPORT    # version, PAGE test, ODF round trip against the official x2t
 ```
 
+- `fetch-sources.sh` takes the sysroot and qmake from the packages ONLYOFFICE
+  publishes for `build_tools` (pinned by sha256). When one of them cannot be
+  downloaded it builds the sysroot from the Ubuntu archive with ONLYOFFICE's
+  own recipe (`make-sysroot.sh`, needs `debootstrap` and root) or uses the qmake
+  of the host (`qt5-qmake`, `qtbase5-dev-tools`), and says so in its log.
 - `build_x2t.py` runs the modules of `build_tools` for boost, ICU, OpenSSL, V8 and
   the sources that core compiles itself (libxml2, gumbo, katana, md4c, libetonyek,
   harfbuzz, hyphen, brotli, libheif, socket.io), then qmake and make for 31 of

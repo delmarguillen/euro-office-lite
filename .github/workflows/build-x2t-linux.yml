@@ -106,6 +106,7 @@ jobs:
         run: |
           pkill -f x2t-build/ci/monitor.sh || true
           {
+            echo "- Sysroot: $(cat "$WORK/sysroot-source.txt" 2> /dev/null || echo "not fetched"); qmake: $(cat "$WORK/qmake-source.txt" 2> /dev/null || echo "not fetched")"
             echo "- Third-party pack restored from the cache: ${CACHE_HIT:-false}"
             if [ -f "$RUNNER_TEMP/x2t-thirdparty.tar.zst" ]; then
               echo "- Third-party pack (what the cache holds): $(du -h "$RUNNER_TEMP/x2t-thirdparty.tar.zst" | cut -f1), sha256 $(sha256sum "$RUNNER_TEMP/x2t-thirdparty.tar.zst" | cut -c1-16)…"
@@ -194,9 +195,11 @@ jobs:
 
       - name: Install what the checks need
         run: |
+          # Without LibreOffice the check leaves out the three files it writes.
           x2t-build/ci/stage.sh "$LOGS" check-tools bash -c '
             pip install --quiet --break-system-packages python-docx openpyxl python-pptx Pillow lxml &&
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-calc'
+            { sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-calc ||
+              echo "WARNING: LibreOffice could not be installed"; }'
 
       - name: Check the result against the official x2t
         run: |
@@ -206,6 +209,7 @@ jobs:
         if: always()
         run: |
           pkill -f x2t-build/ci/monitor.sh || true
+          echo "- Sysroot: $(cat "$WORK/sysroot-source.txt" 2> /dev/null || echo "not fetched"); qmake: $(cat "$WORK/qmake-source.txt" 2> /dev/null || echo "not fetched")" >> "$LOGS/facts.md"
           x2t-build/ci/summary.sh "Job core" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$WORK/verify/report.md" ]; then
             cp "$WORK/verify/report.md" "$LOGS/report.md"

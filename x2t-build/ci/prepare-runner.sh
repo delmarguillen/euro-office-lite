@@ -50,7 +50,9 @@ echo "Work folder: $WORK"
 echo "::group::Packages"
 sudo apt-get update -qq
 # From build_tools/tools/linux/deps.py, without what only the desktop and server modules need.
+# qt5-qmake, qtbase5-dev-tools and debootstrap are for the replacements in fetch-sources.sh.
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     build-essential git curl perl p7zip-full zstd autoconf libtool pkg-config \
-    libglib2.0-dev python3-pip
+    libglib2.0-dev python3-pip \
+    qt5-qmake qtbase5-dev-tools debootstrap
 echo "::endgroup::"
