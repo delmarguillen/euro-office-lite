@@ -1,0 +1,23 @@
+# docx-fonts-glyphs on Windows. The editor lists the fonts of the package and
+# gives a family to A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is
+# not asked for: on Windows the app scans it only when no font of the system
+# has the emoji, and Segoe UI Emoji has them (scanned_first and still_needed
+# in src-tauri/src/fallback_fonts.rs).
+# "drawn=yes" means only that the font picker named a family.
+description = "DOCX on Windows: the editor lists the fonts of the package and gives a family to A, U+263A, U+2192, U+2713 and U+1F44D"
+generate = "mkdocx.py 1"
+input = "paragraph.docx"
+platforms = "windows"
+action = "open-probe"
+probe = "fonts.js U+0041 U+263A U+2192 U+2713 U+1F44D"
+match_1 = '^font=Liberation Sans$'
+match_2 = '^font=Liberation Serif$'
+match_3 = '^font=Liberation Mono$'
+match_4 = '^font=Carlito$'
+match_5 = '^drawn\.U\+41=yes$'
+match_6 = '^drawn\.U\+263A=yes$'
+match_7 = '^drawn\.U\+2192=yes$'
+match_8 = '^drawn\.U\+2713=yes$'
+match_9 = '^drawn\.U\+1F44D=yes$'
+expect = "state-as-expected"
+screenshot = "on-failure"

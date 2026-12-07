@@ -15,7 +15,7 @@
 description = "DOCX: the editor lists the fonts of the package and gives a family to A, U+263A, U+2192, U+2713 and U+1F44D; EOLite Emoji is listed"
 generate = "mkdocx.py 1"
 input = "paragraph.docx"
-platforms = "linux windows"
+platforms = "linux"
 action = "open-probe"
 probe = "fonts.js U+0041 U+263A U+2192 U+2713 U+1F44D family:EOLite+Emoji"
 match_1 = '^font=Liberation Sans$'

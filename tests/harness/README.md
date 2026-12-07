@@ -509,7 +509,7 @@ for it, and only a case with a `probe` is started that way. The case is
 judged by lines of text the page gives, not by the bytes of a saved file and
 not by a screenshot. On Windows the same functions go through the debugging
 channel of WebView2 (see [The debugging channel](#the-debugging-channel-windows)).
-macOS has no such channel: these cases have `platforms = "linux windows"`.
+macOS has no such channel: these cases are for `linux`, `windows` or both.
 
 | key | meaning |
 |---|---|
@@ -658,7 +658,8 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
-| `docx-fonts-glyphs` (Linux, Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-fonts-glyphs-windows` (Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is not asked for: Windows scans it only when no font of the system has the emoji |
 | `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
