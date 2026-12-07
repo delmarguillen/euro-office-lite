@@ -141,9 +141,9 @@ output of run.ps1 and, per case, the `app.log`, `app-restart.log`,
 `exported.txt` and `screen.png` it has. The output of run.ps1 says which
 `pdftotext` the `pdf-text` cases used.
 
-The jobs are red today because of known defects of the app, not of the
-harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
-opens instead of being refused. The cases stay as they are.
+The jobs are red today because of a known defect of the app, not of the
+harness: `docx-xlsx-content` opens instead of being refused. The case stays
+as it is.
 
 ## Windows
 
@@ -220,9 +220,8 @@ case ok, 1 some case failed, 2 the harness could not run.
 - The 17 TXT, CSV, `docx-edit-save` and `xlsx-save` cases take under
   4 minutes: about 13 s per save, 2-3 s per refused file.
   The other cases have not been timed.
-- `csv-html-emoji` fails today on Windows: the app does not open the file,
-  a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
-  `run.ps1 all` exits 1.
+- `docx-xlsx-content` (see [Cases](#cases)) fails today, so `run.ps1 all`
+  exits 1.
 
 ## macOS
 

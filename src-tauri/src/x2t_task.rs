@@ -1592,13 +1592,35 @@ fn xml_signature(head: &[u8]) -> Option<&'static str> {
 //
 // libxml2 does not decode UTF-32 without a BOM, so iXmlFile never reads such a
 // copy. It decodes UTF-16 after a BOM, and reads an element or not depending
-// on all the markup of its first block: that copy, only made for a CSV, is told
-// apart by the type of the Editor.bin x2t writes from it.
+// on all the markup of its first block: that copy, only made for a CSV, is
+// taken for XML when its text starts with "<", and the type of the Editor.bin
+// x2t writes from it is still checked.
 pub fn text_copy_signature(content: &ContentSample, own_bom: &[u8]) -> Option<&'static str> {
     bom_of_another_encoding(&content.head, own_bom)
         .or_else(|| container_signature(content))
         .or_else(|| head_signature(content))
         .or_else(|| xml_signature(&content.head))
+        .or_else(|| utf16_bom_xml_signature(&content.head, own_bom))
+}
+
+// The blank characters XML allows before its first element.
+fn is_xml_space(unit: u16) -> bool {
+    matches!(unit, 0x20 | 0x09 | 0x0D | 0x0A)
+}
+
+// A copy written with a UTF-16 LE BOM whose text starts with "<", past blank
+// space: libxml2 may read an element from it, and x2t then reads the copy as
+// XML, HTML or SVG instead of the CSV it is.
+fn utf16_bom_xml_signature(head: &[u8], own_bom: &[u8]) -> Option<&'static str> {
+    if own_bom != UTF16_LE_BOM {
+        return None;
+    }
+    let text = head.strip_prefix(UTF16_LE_BOM)?;
+    let first = text
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .find(|&unit| !is_xml_space(unit))?;
+    (first == u16::from(b'<')).then_some("XML")
 }
 
 // The Office documents in a single XML isOOXFlatFormatFile finds
@@ -3791,6 +3813,22 @@ xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\">\n\
         let copy = ContentSample::of(&utf16le_with_bom("a,\u{1F600}\n\u{20000},1"));
         assert_eq!(text_copy_signature(&copy, UTF16_LE_BOM), None);
         assert_eq!(text_copy_signature(&copy, &[]), Some("UTF-16 LE"));
+    }
+
+    #[test]
+    fn a_utf16_copy_with_a_bom_that_starts_with_markup_may_be_read_as_xml() {
+        for text in ["<html>,x\nsmile,\u{1F600}", " \r\n<a>,\u{1F600}", "<5,\u{1F600}"] {
+            let copy = ContentSample::of(&utf16le_with_bom(text));
+            assert_eq!(text_copy_signature(&copy, UTF16_LE_BOM), Some("XML"), "{text:?}");
+        }
+        let later = ContentSample::of(&utf16le_with_bom("a,<html>\n\u{1F600},1"));
+        assert_eq!(text_copy_signature(&later, UTF16_LE_BOM), None);
+    }
+
+    // libxml2 takes UTF-16 LE without a BOM only when it starts with "<?".
+    #[test]
+    fn a_utf16_copy_without_a_bom_that_starts_with_an_element_is_read_as_text() {
+        assert_eq!(signature(&utf16le("<html>,x\nsmile,\u{1F600}")), None);
     }
 
     #[test]
