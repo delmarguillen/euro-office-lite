@@ -347,9 +347,48 @@ function Test-InstanceLogs {
     Remove-Item -LiteralPath $old, $own -Force
 }
 
+# The JavaScript of a probe, and how a case is judged by what it answers.
+function Test-ProbeParts {
+    $expression = Get-ProbeExpression 'sheet-cells.js A1 B1'
+    Assert-Equal 'probe: the arguments of the call' $expression.Contains('    )(["A1", "B1"], editor, win, need);') $true
+    Assert-Equal 'probe: the function of the file' $expression.Contains('sheet-cells.js') $true
+    Assert-Equal 'probe: a file that is not there' (Get-ProbeExpression 'none.js') ''
+    $fakeAnswer = @{ Text = '' }
+    function Invoke-PageFunction($run, [string]$spec) { return $fakeAnswer.Text }
+    $run = New-Run 'probe'
+    $run.Dir = $Work
+    $run.Case = @{ probe = 'word-text.js'; probe_seconds = '0'; match_1 = '^text=a$'; match_2 = '^pages=1$' }
+    $fakeAnswer.Text = 'pages=1' + [char]10 + 'text=a'
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: every match' $run.Observed 'state-as-expected'
+    Assert-Equal 'probe: the state is kept' ([System.IO.File]::ReadAllText((Join-Path $Work 'state.txt'))) ('pages=1' + [char]10 + 'text=a' + [char]10)
+    $run = New-Run 'probe'
+    $run.Dir = $Work
+    $run.Case = @{ probe = 'word-text.js'; probe_seconds = '0'; match_1 = '^text=b$' }
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: a match missing' ($run.Observed + ' ' + $run.Detail.Contains('not found: ^text=b$')) 'state-mismatch True'
+    $fakeAnswer.Text = 'PROBE-ERROR no Asc.editor in the page'
+    $run.Detail = ''
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: an error of the page' ($run.Observed + ' ' + $run.Detail) 'probe-failed probe: PROBE-ERROR no Asc.editor in the page'
+    $run = New-Run 'probe'
+    $run.Case = @{ probe = 'word-text.js' }
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: a case without match_N' $run.Observed 'bad-case-file'
+    $fakeAnswer.Text = 'no asc_setBorderSide in the editor'
+    $run = New-Run 'do'
+    $run.Case = @{ do = 'sheet-style-border.js Totals left Medium 00B050' }
+    Assert-Equal 'do: an answer that is not OK' ((Invoke-CaseDo $run 'do').ToString() + ' ' + $run.Observed) 'False do-failed'
+    $fakeAnswer.Text = 'OK updated'
+    $run = New-Run 'do'
+    $run.Case = @{ do = 'word-update-fields.js' }
+    Assert-Equal 'do: OK' ((Invoke-CaseDo $run 'do').ToString() + ' ' + $run.Detail) 'True do: OK updated'
+    Assert-Equal 'do: a case without one goes on' (Invoke-CaseDo (New-Run 'none') 'do') $true
+}
+
 # --- a stand-in for the app -----------------------------------------------------
 
-$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true }
+$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true; Scripts = @() }
 
 function Start-Sleep { }
 function Test-Windows { return $true }
@@ -364,6 +403,29 @@ function Click-WindowCenter([IntPtr]$window) { }
 function Click-YesButton([IntPtr]$dialog) { return $false }
 function Stop-ProcessTree([int]$processId) { $Fake.Alive = $false }
 function Get-Dialogs([int]$processId) { return $Fake.Dialogs }
+
+# The lines a probe of the case answers on a fixed build: each match_N made
+# into a line it matches.
+function Get-FakeState($case) {
+    $lines = @()
+    foreach ($pattern in (Get-CaseMatches $case)) {
+        $line = $pattern.TrimStart('^').TrimEnd('$').Replace('[0-9]+', '1')
+        $lines += [regex]::Replace($line, '\\(.)', '$1')
+    }
+    return ($lines -join [string][char]10)
+}
+
+# The page through the debugging channel: a `do` acts and answers OK, and
+# start-click.js opens the recovered document; a probe answers the state.
+function Invoke-PageFunction($run, [string]$spec) {
+    $name = @($spec -split '\s+')[0]
+    $Fake.Scripts += $name
+    if ($name -eq 'start-click.js') {
+        [System.IO.File]::AppendAllLines((Find-InstanceLog $run.ProcessId), [string[]]@('[RECOVER] load session=1', '[EO] Document ready: docType=word'))
+    }
+    if ('start-click.js', 'word-update-fields.js', 'sheet-style-border.js' -contains $name) { return ('OK ' + $name) }
+    return (Get-FakeState $run.Case)
+}
 
 function Remove-FakeSession {
     if (-not $Fake.Session) { return }
@@ -498,7 +560,7 @@ function Save-FakeDocument {
         return
     }
     if ($name -like '*.docx') {
-        New-Zip $Fake.File @{ 'word/document.xml' = '<w:t>Paragraph 0: the quick brown fox</w:t><w:t>Paragraph 2: the quick brown fox' + $Fake.Typed + '</w:t>' }
+        New-Zip $Fake.File @{ 'word/document.xml' = '<w:t>Paragraph 0: the quick brown fox</w:t><w:t>Paragraph 1: the quick brown fox</w:t><w:t>Paragraph 2: the quick brown fox' + $Fake.Typed + '</w:t>' }
         return
     }
     if ($name -like '*.pptx') {
@@ -576,7 +638,7 @@ function Test-FullRun([string]$inputs) {
     # The cases that ask the page for its state or read the structure of a PDF are for Linux.
     $skipped = @($result.cases | Where-Object { $_.observed -eq 'skipped' } | ForEach-Object { $_.case })
     Assert-Equal 'all: cases skipped on Windows' ($skipped -join ' ') ((Get-ExpectedCaseCounts).Skipped -join ' ')
-    Assert-Equal 'all: a skipped case has no folder' (Test-Path -LiteralPath (Join-Path $options.Out 'docx-toc-fields')) $false
+    Assert-Equal 'all: a skipped case has no folder' (Test-Path -LiteralPath (Join-Path $options.Out 'docx-symbols-export-pdf')) $false
     $export = Join-Path (Join-Path $options.Out 'docx-export-pdf') 'exported.pdf'
     Assert-Equal 'all: the export of a case is a PDF' (Test-PdfHeader $export) $true
     Assert-Equal 'all: cases not ok' ($notOk -join ' ') $wantedNotOk
@@ -589,6 +651,12 @@ function Test-FullRun([string]$inputs) {
     Assert-Equal 'all: no screenshot for a case that is ok' ($null -eq $first.screenshot) $true
     Assert-Equal 'all: the log of a case is kept' (Test-Path -LiteralPath (Join-Path (Join-Path $options.Out 'csv-bmp') 'app.log')) $true
     Assert-Equal 'all: the app of the last case was closed' $Fake.Alive $false
+    $byName = @{}
+    foreach ($case in $result.cases) { $byName[$case.case] = $case.observed }
+    Assert-Equal 'all: a probe after Recover' $byName['docx-recover-text'] 'state-as-expected'
+    Assert-Equal 'all: a probe after a refused open' $byName['docx-refused-start'] 'state-as-expected'
+    Assert-Equal 'all: a do and a probe' $byName['xlsx-cell-style-border-side'] 'state-as-expected'
+    Assert-Equal 'all: the probe of a case is kept' (Test-Path -LiteralPath (Join-Path (Join-Path $options.Out 'docx-toc-fields') 'state.txt')) $true
 }
 
 function Test-KeysOfACase([string]$inputs) {
@@ -840,6 +908,7 @@ Test-PdfChecks
 Test-RecoverySignals
 Test-Json
 Test-InstanceLogs
+Test-ProbeParts
 Test-OpenSignals
 Test-FullRun $TestInputs
 Test-KeysOfACase $TestInputs

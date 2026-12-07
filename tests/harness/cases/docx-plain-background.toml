@@ -6,7 +6,7 @@
 description = "DOCX open: with the editor shown, the page background has no gradient"
 generate = "mkdocx.py 1"
 input = "paragraph.docx"
-platforms = "linux"
+platforms = "linux windows"
 action = "open-probe"
 probe = "start-screen.js"
 match_1 = '^start=hidden$'

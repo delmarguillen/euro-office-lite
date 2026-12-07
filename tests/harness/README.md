@@ -141,9 +141,8 @@ output of run.ps1 and, per case, the `app.log`, `app-restart.log`,
 `exported.txt` and `screen.png` it has. The output of run.ps1 says which
 `pdftotext` the `pdf-text` cases used.
 
-The jobs are red today because of known defects of the app, not of the
-harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
-opens instead of being refused. The cases stay as they are.
+The jobs are red today because of a known defect of the app, not of the
+harness: `csv-html-emoji` fails to open on Windows. The case stays as it is.
 
 Before the harness, a step runs `win\cdp-check.ps1` (see
 [The debugging channel](#the-debugging-channel-windows)).
@@ -224,8 +223,7 @@ case ok, 1 some case failed, 2 the harness could not run.
   4 minutes: about 13 s per save, 2-3 s per refused file.
   The other cases have not been timed.
 - `csv-html-emoji` fails today on Windows: the app does not open the file,
-  a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
-  `run.ps1 all` exits 1.
+  a known defect of the app, and `run.ps1 all` exits 1.
 - The log of an app is `js-debug-<start ms>-<pid>.log`. Windows gives the
   pid of an app that ended to a later process, so a log counts only when it
   began after run.ps1 started that pid (one second of margin).
@@ -243,6 +241,9 @@ every case: the browser process of WebView2 can outlive its app for a
 moment, and an app started on the same data folder with other arguments
 would not get its view.
 
+- The cases with a probe run as on Linux (see
+  [The state of the page](#the-state-of-the-page-linux-and-windows)), with
+  the same files of `probes/`.
 - WebView2 ignores the variable in an elevated process.
   `win\cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]` starts the
   app once with no document and prints `/json/version`, `/json/list`, the
@@ -341,14 +342,14 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
 | `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
 | `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure` and for a `probe`: `REGEX`, an extended regex a line of the state must contain. A case judged by a state needs at least one |
-| `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux)) |
+| `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux and Windows: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `platforms` | optional: the systems the case is for, among `linux`, `windows` and `macos`, separated by spaces. Without it the case is for every system. On another system the case is skipped: `"ok": true`, `"observed": "skipped"`, `"skipped": true`, with the reason in `detail`, and the app is not started |
 | `expect` | the outcome that makes the case ok |
 | `control_expect` | optional: the outcome with `--control`, for a build without the fix. A case written with the result of today, because its fix is in a branch that is not merged, has there the outcome of a build with the fix, and its comment says what to change when the branch is merged |
@@ -437,7 +438,7 @@ It kills the app (`kill -9`, `Stop-Process -Force`) and starts it again with
 no document; the log of that second start is `app-restart.log`. The case is
 judged by the `[RECOVER] candidates=N` line the start screen leaves there.
 Without a `probe` it does not press Recover, so it does not show that the
-typed text comes back; with one, on Linux, it does (see below). The second
+typed text comes back; with one, on Linux and Windows, it does (see below). The second
 app is closed and the recovery folder is emptied, as after every case.
 
 ### A second window on the same file
@@ -479,7 +480,7 @@ window, as for `open`.
   the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
   and a second Return opens it.
 
-### The state of the page (Linux)
+### The state of the page (Linux and Windows)
 
 A case with a `probe` asks the page of the app what it holds, through the
 remote inspector of WebKitGTK: the app is started with
@@ -489,8 +490,9 @@ interface (ports `$HARNESS_INSPECT_SOCKET_PORT` and `$HARNESS_INSPECT_PORT`,
 page with the protocol code of `ci/eo-inspect.py`. The app needs no change
 for it, and only a case with a `probe` is started that way. The case is
 judged by lines of text the page gives, not by the bytes of a saved file and
-not by a screenshot. Windows and macOS have no such channel: these cases
-have `platforms = "linux"`.
+not by a screenshot. On Windows the same functions go through the debugging
+channel of WebView2 (see [The debugging channel](#the-debugging-channel-windows)).
+macOS has no such channel: these cases have `platforms = "linux windows"`.
 
 | key | meaning |
 |---|---|
@@ -638,15 +640,15 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
-| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
-| `docx-plain-background` (Linux) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
+| `docx-fonts-glyphs` (Linux, Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
 | `docx-recover` | DOCX with two paragraphs | after typing and a kill, the next start gets the document to offer for recovery |
-| `docx-recover-text` (Linux) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
-| `docx-refused-start` (Linux) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown with its gradients, takes clicks, holds no editor and offers nothing to recover |
+| `docx-recover-text` (Linux, Windows) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
+| `docx-refused-start` (Linux, Windows) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown with its gradients, takes clicks, holds no editor and offers nothing to recover |
 | `docx-symbols-export-pdf` (Linux) | DOCX in Liberation Sans with U+263A, U+2192, U+2713 and two emoji (`gen/mkdocxsymbols.py`) | the exported PDF embeds Liberation Sans as a subset that maps to Unicode, leaves no font out, has no glyph 0 and has U+263A and U+2192 in its text |
-| `docx-toc-fields` (Linux) | DOCX with a table of contents, two numbered headings in sections numbered in roman and arabic, and a caption `STYLEREF 1 \s`-`SEQ` (`gen/mkdocxtoc.py`) | after the fields are updated the headings are numbered 1 and 2, the second is on page 1 and the caption reads `Figure 2-1`. Today: the contents give the page of the first heading as `2`, not `ii` |
+| `docx-toc-fields` (Linux, Windows) | DOCX with a table of contents, two numbered headings in sections numbered in roman and arabic, and a caption `STYLEREF 1 \s`-`SEQ` (`gen/mkdocxtoc.py`) | after the fields are updated the headings are numbered 1 and 2, the second is on page 1 and the caption reads `Figure 2-1`. Today: the contents give the page of the first heading as `2`, not `ii` |
 | `docx-truncated-zip` | the first half of a DOCX: a ZIP without its central directory | refused with the open error dialog, file unchanged |
 | `docx-xlsx-content` | `.docx` that is an XLSX | refused with the open error dialog, file unchanged |
 | `dotx-open` | DOTX template with one paragraph | opens |
@@ -657,7 +659,7 @@ arrives, and the comment of its file says what to change then. Its
 | `md-utf8` | UTF-8 Markdown, no BOM | saved with the `Z`, byte for byte |
 | `md-utf8-bom` | the same Markdown with a UTF-8 BOM | saved with the `Z`, BOM kept |
 | `odp-open` | ODP with one page covered by a text box | the saved `content.xml` has the typed word and the text |
-| `ods-column-width` (Linux) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
+| `ods-column-width` (Linux, Windows) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
@@ -680,8 +682,8 @@ arrives, and the comment of its file says what to change then. Its
 | `txt-utf16be-nobom` | UTF-16 BE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `txt-utf16le-nobom` | UTF-16 LE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `xlsx-cell-style-roundtrip` | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, `styles.xml` keeps the four styles with their fonts, borders, number format and alignment, and row 1 keeps its values |
-| `xlsx-cell-style-border-side` (Linux) | the same XLSX | the left side of the style Totals gets a medium green line, and its cell keeps its other sides. Today: the editor cannot set one side of a cell style (`do-failed`) |
-| `xlsx-cell-style-state` (Linux) | the same XLSX | the editor holds each cell style with its font, number format, fill and the border of each side with its style and colour |
+| `xlsx-cell-style-border-side` (Linux, Windows) | the same XLSX | the left side of the style Totals gets a medium green line, and its cell keeps its other sides. Today: the editor cannot set one side of a cell style (`do-failed`) |
+| `xlsx-cell-style-state` (Linux, Windows) | the same XLSX | the editor holds each cell style with its font, number format, fill and the border of each side with its style and colour |
 | `xlsx-export-pdf` | the XLSX of `xlsx-save` | the text of the exported PDF has 1234.5 as `#,##0.00` shows it, with the separators of any locale |
 | `xlsx-save` | XLSX with a number, a formatted number and a date | after typing in A2, row 1 keeps its values |
 | `xltx-open` | XLTX template with a number and a text | opens |

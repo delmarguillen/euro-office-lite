@@ -6,14 +6,13 @@ name: Harness (Windows)
 # A job is red when a case is not ok (run.ps1 exits 1) or the harness could
 # not run (exit 2).
 #
-# Known red, because of defects of the app, not of the harness:
-# csv-html-emoji fails to open on Windows (both architectures), and
-# docx-xlsx-content, an XLSX named .docx, opens instead of being refused. The
-# cases are run as they are; the jobs stay red until the app is fixed.
+# Known red, because of a defect of the app, not of the harness:
+# csv-html-emoji fails to open on Windows (both architectures). The case is
+# run as it is; the jobs stay red until the app is fixed.
 #
 # run.ps1 starts the app with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set to
 # --remote-debugging-port=9222: the page answers the debugging protocol on
-# 127.0.0.1.
+# 127.0.0.1, and the cases with a probe ask it for its state, as on Linux.
 # A step before the harness (tests/harness/win/cdp-check.ps1) says whether the
 # channel answers on this runner and on which address.
 #
@@ -239,6 +238,7 @@ jobs:
             ${{ runner.temp }}/harness/*/app-restart.log
             ${{ runner.temp }}/harness/*/app-second.log
             ${{ runner.temp }}/harness/*/exported.txt
+            ${{ runner.temp }}/harness/*/state.txt
             ${{ runner.temp }}/harness/*/screen.png
           if-no-files-found: warn
           retention-days: 7

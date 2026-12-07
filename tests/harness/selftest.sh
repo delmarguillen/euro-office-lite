@@ -157,13 +157,13 @@ test_probes_parse() {
   done
 }
 
-# Every case with a probe or the pdf-structure check is for Linux alone, and
-# names a probe that exists.
+# Every case with a probe or the pdf-structure check is for Linux, and for
+# Windows at most: macOS has no channel to the page. It names a probe that exists.
 test_probe_cases_are_for_linux() {
   local file
   for file in "$HARNESS"/cases/*.toml; do
     grep -Eq '^(probe|do|do_after_restart) = |^check = "pdf-structure"' "$file" || continue
-    grep -q '^platforms = "linux"$' "$file" || { echo "     $file: not for linux alone"; return 1; }
+    grep -Eq '^platforms = "linux( windows)?"$' "$file" || { echo "     $file: not for linux, or for macos"; return 1; }
     probe_files_exist "$file" || return 1
   done
 }

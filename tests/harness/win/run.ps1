@@ -26,6 +26,7 @@ $ErrorActionPreference = 'Stop'
 $HarnessDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'cdp.ps1')
+. (Join-Path $PSScriptRoot 'probe.ps1')
 
 $Usage = 'usage: run.ps1 CASE|all [-Installer FILE] [-Inputs DIR] [-Control] [-Screenshots] [-ClearDesktop] [-Out DIR]'
 
@@ -712,7 +713,9 @@ function Recover-AfterKill($options, $run) {
     $run.Observed = 'recovery-not-offered'
     if (-not $offered) { return }
     Add-Note $run ('log: [RECOVER] candidates=' + $offered)
-    if ([int]$offered -ge 1) { $run.Observed = 'recovery-offered' }
+    if ([int]$offered -lt 1) { return }
+    $run.Observed = 'recovery-offered'
+    Recover-AndProbe $run
 }
 
 # --- the same file in a second window ------------------------------------------------
@@ -899,6 +902,14 @@ function Observe-OpenDocument($options, $run) {
         Recover-AfterKill $options $run
         return
     }
+    if ($action -eq 'open-probe') {
+        Probe-Document $run
+        return
+    }
+    if ($action -eq 'refused-probe') {
+        $run.Observed = 'opens'
+        return
+    }
     if ($action -eq 'open-edit-save' -and -not (Edit-Document $run)) {
         $run.Observed = 'not-in-foreground'
         return
@@ -942,7 +953,11 @@ function Observe-Case($options, $run) {
     $fromStart = ((Get-CaseValue $run.Case 'action') -eq 'start-open-dialog')
     if ($fromStart -and -not (Open-WithDialog $run)) { return }
     $state = Wait-Open $run 120
-    if ($state -eq 'failed') { Observe-Rejection $run; return }
+    if ($state -eq 'failed') {
+        Observe-Rejection $run
+        Probe-AfterRejection $run
+        return
+    }
     if ($state -eq 'ready') { Observe-OpenDocument $options $run; return }
     $run.Observed = 'open-timeout'
 }
