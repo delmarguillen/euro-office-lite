@@ -381,6 +381,15 @@ function Test-CdpKeys {
     Assert-Equal 'cdp text: a letter and a character of another script' ($sentEvents -join ', ') 'keyDown Z 0 text=Z, keyUp Z 0, Input.insertText'
     Assert-Equal 'cdp: the port and its argument' (Get-CdpBrowserArguments) '--remote-debugging-port=9222'
     Assert-Equal 'page input: keys unless told' (Get-PageInput) 'keys'
+    $env:HARNESS_PAGE_INPUT = 'cdp'
+    Assert-Equal 'page input: keys without the channel' (Get-PageInput) 'keys'
+    $Cdp.Enabled = $true
+    Assert-Equal 'page input: cdp with the channel' (Get-PageInput) 'cdp'
+    $Cdp.Broken = $true
+    Assert-Equal 'page input: keys once the channel is broken' (Get-PageInput) 'keys'
+    $Cdp.Enabled = $false
+    $Cdp.Broken = $false
+    Remove-Item -Path Env:HARNESS_PAGE_INPUT
 }
 
 # The JavaScript of a probe, and how a case is judged by what it answers.

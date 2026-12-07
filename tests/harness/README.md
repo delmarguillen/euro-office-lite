@@ -146,8 +146,9 @@ harness: `csv-html-emoji` fails to open on Windows. The case stays as it is.
 
 Before the harness, a step runs `win\cdp-check.ps1` (see
 [The debugging channel](#the-debugging-channel-windows)).
-By hand the workflow also takes `page_input`: `keys` (the default) or
-`cdp`, which it gives run.ps1 as `HARNESS_PAGE_INPUT`.
+The workflow gives run.ps1 `HARNESS_PAGE_INPUT=cdp`; by hand it also takes
+`page_input` `keys`. A run of each can go at once: each has its own
+concurrency group.
 The job `selftest-windows` runs `selftest.ps1` in Windows PowerShell.
 
 ## Windows
@@ -259,7 +260,10 @@ would not get its view.
 - `HARNESS_PAGE_INPUT=cdp`: the click, the keys and the text of a case go
   to the page through the `Input` domain, not to the foreground window, and
   need no foreground. Native dialogs still get keys and window messages.
-  Without it (`keys`) nothing changes.
+  Without it (`keys`, the default of run.ps1), or once the channel is found
+  broken, keys go to the foreground window. The workflow uses `cdp`: a
+  window that takes the foreground in the middle of a case, as the console
+  of `wsl.exe` on windows-11-arm, no longer takes its keys.
 - With the channel, every edit and every Ctrl+S notes in the detail of the
   case, and in the output of run.ps1, how many keydown events were sent,
   how many the page and its editor got (a listener of the capture phase),

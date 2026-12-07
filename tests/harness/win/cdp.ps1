@@ -219,11 +219,13 @@ function Invoke-PageScript($run, [string]$expression) {
 # These events go to the renderer of the page, not to the input queue of the
 # system, so they do not need the window in the foreground.
 
-# HARNESS_PAGE_INPUT=cdp types through the page; anything else, through keys
-# sent to the foreground window (keybd_event).
+# HARNESS_PAGE_INPUT=cdp types through the page while the channel works;
+# anything else, or a channel found broken, through keys sent to the
+# foreground window (keybd_event).
 function Get-PageInput {
-    if ($env:HARNESS_PAGE_INPUT -eq 'cdp') { return 'cdp' }
-    return 'keys'
+    if ($env:HARNESS_PAGE_INPUT -ne 'cdp') { return 'keys' }
+    if (-not (Test-PageChannel)) { return 'keys' }
+    return 'cdp'
 }
 
 # The modifiers of the Input domain: Alt 1, Ctrl 2, Meta 4, Shift 8.

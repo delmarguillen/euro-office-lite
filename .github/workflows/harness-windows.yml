@@ -15,8 +15,10 @@ name: Harness (Windows)
 # 127.0.0.1, and the cases with a probe ask it for its state, as on Linux.
 # A step before the harness (tests/harness/win/cdp-check.ps1) says whether the
 # channel answers on this runner and on which address. The page_input input
-# chooses how the cases type into the page: keys sent to the foreground
-# window, or the Input domain of that channel (cdp).
+# chooses how the cases type into the page: the Input domain of that channel
+# (cdp, the default), which needs no foreground, or keys sent to the
+# foreground window. On windows-11-arm a console of wsl.exe can take the
+# foreground in the middle of a case.
 #
 # The pdf-text cases read the PDF with the pdftotext of Git for Windows; the
 # standard error of run.ps1, in the log of the harness step, says which one.
@@ -71,9 +73,9 @@ on:
       page_input:
         description: "How the cases type into the page: keys or cdp"
         required: false
-        default: keys
+        default: cdp
         type: choice
-        options: [keys, cdp]
+        options: [cdp, keys]
 
   # After every Windows Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -92,8 +94,9 @@ permissions:
 
 concurrency:
   # On workflow_run github.ref is the default branch; the branch that was
-  # built is head_branch.
-  group: harness-windows-${{ github.event.workflow_run.head_branch || github.ref }}
+  # built is head_branch. A run by hand with the other page_input does not
+  # cancel this one.
+  group: harness-windows-${{ github.event.workflow_run.head_branch || github.ref }}-${{ inputs.page_input || 'cdp' }}
   cancel-in-progress: true
 
 jobs:
@@ -179,7 +182,7 @@ jobs:
         shell: pwsh
         env:
           CASES: ${{ inputs.cases || 'all' }}
-          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'keys' }}
+          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $exe = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
           if ($exe.Count -ne 1) {
