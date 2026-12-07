@@ -1,21 +1,39 @@
-name: Build x2t Linux x64 from source (measurement)
+name: Build x2t for Linux from source
 
-# Builds x2t and the libraries it loads from ONLYOFFICE core v10.0.0.169 plus the
-# patches of x2t-build/patches, to measure what the build costs (time, disk,
-# memory) and whether the result fixes the ODF defects of the official x2t.
+# Builds our x2t for Linux x64 and arm64: ONLYOFFICE core v10.0.0.169 plus the
+# patches of x2t-build/patches. See x2t-build/README.md for the steps and for what
+# to do when a job fails.
 # It publishes nothing: no release, no environment, no secrets. The results are
 # artifacts and the job summaries.
 #
-# Two jobs, because a job may run for six hours at most:
+# The short route, always:
+#   build    on x64, once per platform (arm64 is cross-compiled): the static
+#            libraries and x2t, linked against the libraries of the official zip.
+#            First at the tag, to check that the result is the official x2t byte
+#            for byte; then with the patches. Artifact: the official zip with our x2t.
+#   verify   on a runner of the platform: version, PAGE test and ODF round trip
+#            against the official x2t.
+#   compare  the round trip of the platforms must be the same.
+# The full route, only when asked for (full_route), x64 only, because V8 takes 40 min:
 #   thirdparty  boost, ICU, OpenSSL and V8, packed and kept in the Actions cache;
-#   core        the core projects and x2t, the package and the checks.
-# The cache belongs to the branch the workflow runs on: run it again on the same
-# branch to reuse it. Change THIRDPARTY_KEY to build the third-party part again.
+#   core        the 17 libraries and x2t, the package and the checks.
+# The cache belongs to the branch the workflow runs on. Change THIRDPARTY_KEY to
+# build the third-party part again.
 
 on:
   workflow_dispatch:
-  # A manual run needs the workflow on the default branch, which this one is
-  # not on yet: until then, a push to its branch starts it.
+    inputs:
+      platforms:
+        description: Platforms of the short route
+        type: choice
+        options: [both, linux_64, linux_arm64]
+        default: both
+      full_route:
+        description: Also build the 17 libraries and V8 (x64, about 75 min without cache)
+        type: boolean
+        default: false
+  # workflow_dispatch only works from the default branch: a push to this branch
+  # runs the short route for both platforms.
   push:
     branches: [feat/132-x2t-own-linux]
 
@@ -28,14 +46,266 @@ concurrency:
 
 env:
   THIRDPARTY_KEY: x2t-thirdparty-linux-x64-v10.0.0.169-1
-  OFFICIAL_ZIP: x2t-binaries-linux-x64-10.0.0.169.zip
-  OFFICIAL_ZIP_SHA256: 5443749c7ce3df9353551570976f3487479d0ca5bb43e05553837d24e9d4e077
-  # The public repository, whose 'dependencies' release holds the official zip.
+  # The public repository, whose 'dependencies' release holds the official zips.
   OFFICIAL_ZIP_REPO: delmarguillen/euro-office-lite
+  # linux_64 is built once more with only the first patches, for which
+  # known-results.txt has the x2t of the full route. Empty to skip.
+  CHECKPOINT_PATCHES: "12"
 
 jobs:
+  plan:
+    name: Platforms to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      platforms: ${{ steps.pick.outputs.platforms }}
+    steps:
+      - name: Pick the platforms
+        id: pick
+        env:
+          WANTED: ${{ inputs.platforms || 'both' }}
+        run: |
+          case "$WANTED" in
+            linux_64 | linux_arm64) echo "platforms=[\"$WANTED\"]" >> "$GITHUB_OUTPUT" ;;
+            *) echo 'platforms=["linux_64","linux_arm64"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  build:
+    name: x2t for ${{ matrix.platform }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        env:
+          X2T_FREE_DISK: "0"
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          x2t-build/ci/platform.sh "$PLATFORM"
+          x2t-build/ci/prepare-runner.sh "$RUNNER_TEMP/x2t-logs"
+
+      - name: Start the memory and disk monitor
+        run: |
+          nohup x2t-build/ci/monitor.sh "$LOGS/monitor.csv" "$WORK" > /dev/null 2>&1 &
+          disown
+
+      - name: Download the official x2t
+        run: x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$RUNNER_TEMP" "$WORK/official"
+
+      - name: Fetch sources and toolchain
+        env:
+          X2T_PATCHES: "0"
+        run: x2t-build/ci/stage.sh "$LOGS" fetch-sources x2t-build/fetch-sources.sh "$WORK" "$X2T_PLATFORM"
+
+      - name: Build boost and fetch the ICU headers
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" official-libs x2t-build/use-official-libs.sh "$WORK" "$WORK/official" "$X2T_PLATFORM"
+          x2t-build/ci/stage.sh "$LOGS" deps python3 x2t-build/build_x2t.py "$WORK" deps
+          echo "- Third-party folder (boost and the ICU headers): $(du -sh "$WORK/core/Common/3dParty" | cut -f1), of which boost $(du -sh "$WORK/core/Common/3dParty/boost" | cut -f1)" >> "$LOGS/facts.md"
+
+      - name: Build x2t at the tag
+        run: x2t-build/ci/stage.sh "$LOGS" x2t-at-tag python3 x2t-build/build_x2t.py "$WORK" x2t
+
+      - name: Check that x2t at the tag is the official one
+        id: identity
+        continue-on-error: true
+        run: |
+          STATUS=0
+          x2t-build/ci/stage.sh "$LOGS" identity x2t-build/identity.sh "$WORK" "$WORK/official" "$X2T_PLATFORM" || STATUS=$?
+          cat "$LOGS/identity.log"
+          echo "- Identity at the tag: $(tail -1 "$LOGS/identity.log")" >> "$LOGS/facts.md"
+          exit "$STATUS"
+
+      - name: Build x2t with the first patches and compare with the known result
+        id: checkpoint
+        if: env.CHECKPOINT_PATCHES != '' && matrix.platform == 'linux_64'
+        continue-on-error: true
+        run: |
+          x2t-build/apply-patches.sh "$WORK" "$CHECKPOINT_PATCHES"
+          x2t-build/ci/stage.sh "$LOGS" x2t-checkpoint python3 x2t-build/build_x2t.py "$WORK" x2t
+          STATUS=0
+          x2t-build/ci/stage.sh "$LOGS" known-checkpoint x2t-build/check-known.sh "$WORK" "$X2T_PLATFORM" || STATUS=$?
+          cat "$LOGS/known-checkpoint.log"
+          echo "- With patches 1 to $CHECKPOINT_PATCHES: $(tail -1 "$LOGS/known-checkpoint.log")" >> "$LOGS/facts.md"
+          exit "$STATUS"
+
+      - name: Build x2t with all the patches
+        run: |
+          x2t-build/apply-patches.sh "$WORK"
+          x2t-build/ci/stage.sh "$LOGS" x2t-patched python3 x2t-build/build_x2t.py "$WORK" x2t
+
+      - name: Compare with the known result
+        id: known
+        continue-on-error: true
+        run: |
+          STATUS=0
+          x2t-build/ci/stage.sh "$LOGS" known x2t-build/check-known.sh "$WORK" "$X2T_PLATFORM" || STATUS=$?
+          cat "$LOGS/known.log"
+          echo "- With all the patches: $(tail -1 "$LOGS/known.log")" >> "$LOGS/facts.md"
+          exit "$STATUS"
+
+      - name: Package
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" package x2t-build/package-x2t.sh "$RUNNER_TEMP/$OFFICIAL_ZIP" "$WORK/core/build/bin/$X2T_PLATFORM/x2t" "$RUNNER_TEMP/dist/$OWN_ZIP"
+          cat "$LOGS/package.log"
+          {
+            echo "- core/build after the build: $(du -sh "$WORK/core/build" | cut -f1); whole core folder: $(du -sh "$WORK/core" | cut -f1)"
+            echo "- Sysroots, Qt, Python and CMake: $(du -shc "$WORK/build_tools/tools/linux" "$WORK/tools" | tail -1 | cut -f1)"
+            echo "- Core: $(git -C "$WORK/core" rev-list --count 76af764fcb777291098c73728044249b6893af6a..HEAD) patches, tree $(git -C "$WORK/core" rev-parse 'HEAD^{tree}')"
+            sed 's/^/- /' "$LOGS/package.log"
+          } >> "$LOGS/facts.md"
+
+      - name: Upload x2t
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-own-linux-${{ env.ARCH }}
+          path: |
+            ${{ runner.temp }}/dist/${{ env.OWN_ZIP }}
+            ${{ runner.temp }}/dist/${{ env.OWN_ZIP }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          echo "- Sysroot: $(cat "$WORK/sysroot-source.txt" 2> /dev/null || echo "not fetched"); qmake: $(cat "$WORK/qmake-source.txt" 2> /dev/null || echo "not fetched")" >> "$LOGS/facts.md"
+          x2t-build/ci/summary.sh "Job build, $X2T_PLATFORM" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-build-${{ env.ARCH }}
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14
+
+      - name: Fail when a comparison did not match
+        if: steps.identity.outcome == 'failure' || steps.checkpoint.outcome == 'failure' || steps.known.outcome == 'failure'
+        run: |
+          echo "::error::identity: ${{ steps.identity.outcome }}, first patches: ${{ steps.checkpoint.outcome }}, all patches: ${{ steps.known.outcome }}. See x2t-build/README.md."
+          exit 1
+
+  verify:
+    name: Check x2t for ${{ matrix.platform }}
+    needs: [plan, build]
+    runs-on: ${{ matrix.platform == 'linux_arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          x2t-build/ci/platform.sh "$PLATFORM"
+          mkdir -p "$RUNNER_TEMP/x2t-logs" "$RUNNER_TEMP/x2t-work"
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/x2t-work" >> "$GITHUB_ENV"
+          nohup x2t-build/ci/monitor.sh "$RUNNER_TEMP/x2t-logs/monitor.csv" "$RUNNER_TEMP/x2t-work" > /dev/null 2>&1 &
+          disown
+
+      - name: Download our x2t
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: x2t-own-linux-${{ env.ARCH }}
+          path: ${{ runner.temp }}/dist
+
+      - name: Unpack our x2t and the official one
+        run: |
+          (cd "$RUNNER_TEMP/dist" && sha256sum -c "$OWN_ZIP.sha256")
+          mkdir -p "$WORK/own"
+          unzip -q "$RUNNER_TEMP/dist/$OWN_ZIP" -d "$WORK/own"
+          x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$RUNNER_TEMP" "$WORK/official"
+          echo "- Runner: $(uname -m); x2t: $(file -b "$WORK/own/x2t" | cut -d, -f1-2), sha256 $(sha256sum "$WORK/own/x2t" | cut -d' ' -f1)" >> "$LOGS/facts.md"
+
+      - name: Install what the checks need
+        run: |
+          # Without LibreOffice the check leaves out the three files it writes.
+          x2t-build/ci/stage.sh "$LOGS" check-tools bash -c '
+            pip install --quiet --break-system-packages python-docx openpyxl python-pptx Pillow lxml &&
+            { sudo apt-get update -qq &&
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libreoffice-writer libreoffice-calc ||
+              echo "WARNING: LibreOffice could not be installed"; }'
+
+      - name: Check the result against the official x2t
+        run: x2t-build/ci/stage.sh "$LOGS" verify x2t-build/verify.sh "$WORK/own" "$WORK/official" "$WORK/verify"
+
+      - name: Summary
+        if: always()
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          x2t-build/ci/summary.sh "Job verify, $X2T_PLATFORM" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          for name in report.md roundtrip.md; do
+            [ ! -f "$WORK/verify/$name" ] || cp "$WORK/verify/$name" "$LOGS/$name"
+          done
+          [ ! -f "$LOGS/report.md" ] || cat "$LOGS/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs and report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-verify-${{ env.ARCH }}
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14
+
+  compare:
+    name: Same round trip on both platforms
+    needs: [plan, verify]
+    if: needs.plan.outputs.platforms == '["linux_64","linux_arm64"]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Download the reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: x2t-logs-verify-*
+          path: ${{ runner.temp }}/reports
+
+      - name: Compare the round trip of x64 and arm64
+        run: |
+          cd "$RUNNER_TEMP/reports"
+          if diff -u x2t-logs-verify-x64/roundtrip.md x2t-logs-verify-arm64/roundtrip.md > roundtrip.diff; then
+            echo "The ODF round trip gives the same on x64 and arm64 ($(wc -l < x2t-logs-verify-x64/roundtrip.md) lines)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "The ODF round trip differs between x64 and arm64:"
+            echo '```diff'
+            cat roundtrip.diff
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
   thirdparty:
-    name: Third-party libraries and V8
+    name: Third-party libraries and V8 (full route)
+    if: github.event_name == 'workflow_dispatch' && inputs.full_route
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -127,7 +397,7 @@ jobs:
           retention-days: 14
 
   core:
-    name: core, x2t and checks
+    name: core, x2t and checks (full route)
     needs: thirdparty
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -142,6 +412,7 @@ jobs:
       - name: Prepare the runner
         run: |
           echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          x2t-build/ci/platform.sh linux_64
           x2t-build/ci/prepare-runner.sh "$RUNNER_TEMP/x2t-logs"
 
       - name: Start the memory and disk monitor
@@ -167,32 +438,24 @@ jobs:
         run: x2t-build/ci/stage.sh "$LOGS" core python3 x2t-build/build_x2t.py "$WORK" core
 
       - name: Download the official x2t
-        run: |
-          curl -fL --retry 3 -o "$RUNNER_TEMP/$OFFICIAL_ZIP" "https://github.com/$OFFICIAL_ZIP_REPO/releases/download/dependencies/$OFFICIAL_ZIP"
-          ACTUAL="$(sha256sum "$RUNNER_TEMP/$OFFICIAL_ZIP" | cut -d' ' -f1)"
-          if [ "$ACTUAL" != "$OFFICIAL_ZIP_SHA256" ]; then
-            echo "ERROR: sha256 of $OFFICIAL_ZIP is $ACTUAL, expected $OFFICIAL_ZIP_SHA256"
-            exit 1
-          fi
-          mkdir -p "$WORK/official"
-          unzip -q "$RUNNER_TEMP/$OFFICIAL_ZIP" -d "$WORK/official"
+        run: x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$RUNNER_TEMP" "$WORK/official"
 
       - name: Package
         run: |
           x2t-build/ci/stage.sh "$LOGS" package x2t-build/package.sh "$WORK" "$WORK/out/x2t-own" "$WORK/official"
           mkdir -p "$RUNNER_TEMP/dist"
-          (cd "$WORK/out/x2t-own" && zip -qr "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" .)
+          (cd "$WORK/out/x2t-own" && zip -qr "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-full.zip" .)
           {
             echo "- core/build after the build: $(du -sh "$WORK/core/build" | cut -f1); whole core folder: $(du -sh "$WORK/core" | cut -f1)"
             echo "- x2t: $(stat -c %s "$WORK/out/x2t-own/x2t") bytes, sha256 $(sha256sum "$WORK/out/x2t-own/x2t" | cut -d' ' -f1)"
-            echo "- Zip: $(du -h "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" | cut -f1), sha256 $(sha256sum "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip" | cut -d' ' -f1)"
+            echo "- Zip: $(du -h "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-full.zip" | cut -f1), sha256 $(sha256sum "$RUNNER_TEMP/dist/x2t-binaries-linux-x64-10.0.0.169-full.zip" | cut -d' ' -f1)"
           } >> "$LOGS/facts.md"
 
       - name: Upload x2t
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: x2t-own-linux-x64
-          path: ${{ runner.temp }}/dist/x2t-binaries-linux-x64-10.0.0.169-own.zip
+          name: x2t-full-linux-x64
+          path: ${{ runner.temp }}/dist/x2t-binaries-linux-x64-10.0.0.169-full.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14

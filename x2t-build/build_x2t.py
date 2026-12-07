@@ -7,10 +7,16 @@ code (same sysroot, same qmake options), but only for what x2t links.
 
 Usage: build_x2t.py WORK STAGE...
   WORK   folder with build_tools/ and core/ (see fetch-sources.sh)
-  STAGE  thirdparty  boost, ICU, OpenSSL and the sources other projects compile
+  STAGE  the short route, which builds only the x2t executable:
+         deps        boost and the ICU headers, all the third-party code x2t compiles with
+         x2t         the 13 static libraries and x2t, linked against the shared
+                     libraries of the official zip (see use-official-libs.sh)
+         the full route, linux_64 only, which builds the 17 shared libraries too:
+         thirdparty  boost, ICU, OpenSSL and the sources other projects compile
          v8          V8 8.9 from source (depot_tools, gn, ninja)
          core        the core projects, up to x2t
 Environment:
+  X2T_PLATFORM    linux_64 (default) or linux_arm64, cross-compiled on an x64 host
   X2T_SYSROOT=0   build with the compilers of the host instead of the Ubuntu
                   16.04 sysroot of the official builds
   X2T_PROJECTS    build only the core projects whose path holds one of these
@@ -18,11 +24,19 @@ Environment:
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
 VERSION = "10.0.0"
 BUILD = "169"
+
+PLATFORMS = ("linux_64", "linux_arm64")
+SHORT_STAGES = ("deps", "x2t")
+FULL_STAGES = ("thirdparty", "v8", "core")
+
+ICU_URL = "https://github.com/unicode-org/icu.git"
+ICU_TAG = "release-74-2"
 
 DEPOT_TOOLS_URL = "https://chromium.googlesource.com/chromium/tools/depot_tools.git"
 DEPOT_TOOLS_COMMIT = "86011d70c60391310543781d747e06f8010b30aa"  # 2026-09-07
@@ -63,15 +77,69 @@ PROJECTS = [
     "core/X2tConverter/build/Qt/X2tConverter.pro",
 ]
 
+# The projects of PROJECTS that end up inside the x2t executable: the static
+# libraries and x2t itself. The other 17 are the shared libraries x2t loads.
+STATIC_WORDS = ("cryptopp", "cfcpp", "FormatLib", "BinDocument", "X2tConverter")
+
+
+def is_static(project):
+    return any(word in project for word in STATIC_WORDS)
+
+
+def install_icu_headers(work, platform):
+    """Puts the ICU headers where icu.pri looks for them, without building ICU.
+
+    They are the headers 'make install' of ICU copies: the unicode/ folders of
+    common and i18n. The ICU libraries themselves come from the official zip.
+    """
+    icu_dir = work + "/core/Common/3dParty/icu"
+    include = icu_dir + "/" + platform + "/build/include/unicode"
+    if os.path.isdir(include):
+        return
+    source = icu_dir + "/icu-headers"
+    if not os.path.isdir(source):
+        subprocess.check_call(["git", "clone", "-q", "--depth", "1", "--branch", ICU_TAG, ICU_URL, source])
+    os.makedirs(include)
+    for part in ("common", "i18n"):
+        folder = source + "/icu4c/source/" + part + "/unicode"
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".h"):
+                shutil.copy(folder + "/" + name, include + "/" + name)
+    print("ICU headers: " + str(len(os.listdir(include))) + " files in " + include, flush=True)
+
+
+def build_projects(work, platform, projects):
+    import qmake
+    only = os.environ.get("X2T_PROJECTS", "").split()
+    for project in projects:
+        if only and not any(word in project for word in only):
+            continue
+        print("------------------------------------------", flush=True)
+        print("PROJECT: " + project, flush=True)
+        print("------------------------------------------", flush=True)
+        if project.endswith("X2tConverter.pro"):
+            # The makefile of x2t does not depend on the static libraries: without
+            # this, x2t is not linked again when only one of them has changed.
+            x2t = work + "/core/build/bin/" + platform + "/x2t"
+            if os.path.isfile(x2t):
+                os.remove(x2t)
+        qmake.make(platform, work + "/" + project)
+
 
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     work = os.path.abspath(sys.argv[1])
     stages = sys.argv[2:]
-    unknown = [s for s in stages if s not in ("thirdparty", "v8", "core")]
+    unknown = [s for s in stages if s not in SHORT_STAGES + FULL_STAGES]
     if unknown:
         sys.exit("unknown stage: " + " ".join(unknown))
+    platform = os.environ.get("X2T_PLATFORM", "linux_64")
+    if platform not in PLATFORMS:
+        sys.exit("unknown platform: " + platform)
+    full = [s for s in stages if s in FULL_STAGES]
+    if full and platform != "linux_64":
+        sys.exit("the full route (" + " ".join(full) + ") is only set up for linux_64")
     build_tools = work + "/build_tools"
     use_sysroot = os.environ.get("X2T_SYSROOT", "1") != "0"
     qt_dir = build_tools + "/tools/linux/" + ("qt_build/Qt-5.9.9" if use_sysroot else "system_qt")
@@ -81,7 +149,7 @@ def main():
     os.chdir(build_tools)
     subprocess.check_call([sys.executable, "configure.py",
                            "--update", "0", "--clean", "0",
-                           "--module", "core", "--platform", "linux_64",
+                           "--module", "core", "--platform", platform,
                            "--sysroot", "1" if use_sysroot else "0",
                            "--qt-dir", qt_dir])
     for sub in ("", "/core_common", "/core_common/modules", "/core_common/modules/android"):
@@ -99,6 +167,14 @@ def main():
     base.check_build_version(build_tools)
     base.set_env("BUILD_PLATFORM", config.option("platform"))
     base.configure_common_apps()
+
+    if "deps" in stages:
+        import boost
+        boost.make()
+        install_icu_headers(work, platform)
+
+    if "x2t" in stages:
+        build_projects(work, platform, [p for p in PROJECTS if is_static(p)])
 
     if "thirdparty" in stages:
         import boost
@@ -154,21 +230,7 @@ def main():
         v8.make()
 
     if "core" in stages:
-        import qmake
-        only = os.environ.get("X2T_PROJECTS", "").split()
-        for project in PROJECTS:
-            if only and not any(word in project for word in only):
-                continue
-            print("------------------------------------------", flush=True)
-            print("PROJECT: " + project, flush=True)
-            print("------------------------------------------", flush=True)
-            if project.endswith("X2tConverter.pro"):
-                # The makefile of x2t does not depend on the static libraries: without
-                # this, x2t is not linked again when only one of them has changed.
-                x2t = work + "/core/build/bin/linux_64/x2t"
-                if os.path.isfile(x2t):
-                    os.remove(x2t)
-            qmake.make("linux_64", work + "/" + project)
+        build_projects(work, platform, PROJECTS)
 
 
 if __name__ == "__main__":

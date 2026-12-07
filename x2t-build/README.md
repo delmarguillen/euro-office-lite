@@ -1,4 +1,4 @@
-# Own x2t build (Linux x64)
+# Own x2t build (Linux x64 and arm64)
 
 Builds x2t from `ONLYOFFICE/core` at tag `v10.0.0.169` (the x2t the app ships),
 with a small patch series on top: ODF fixes ported from `Euro-Office/core` and a
@@ -7,6 +7,103 @@ with these fixes, so we compile them ourselves.
 
 This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
+
+What comes out, per platform, is **the official zip with only its `x2t` replaced
+by ours**: `x2t-binaries-linux-<x64|arm64>-10.0.0.169-own.zip` and its `.sha256`.
+The patches touch `OdfFile/` only, which is linked statically into the `x2t`
+executable, so the 17 libraries of the official zip stay as they are.
+
+## How to rebuild (GitHub Actions)
+
+Follow the steps in order. Nothing here publishes anything.
+
+1. **Start the run.** The workflow is `.github/workflows/build-x2t-linux.yml`.
+   It runs in the public repository (`delmarguillen/euro-office-lite`), where
+   Actions minutes are free. Either:
+   - push the branch to `feat/132-x2t-own-linux` of the public repository, or
+   - when the workflow is on the default branch: *Actions → Build x2t for Linux
+     from source → Run workflow*.
+2. **Wait** about 25 minutes. The jobs are:
+   | Job | Runner | What it does |
+   |---|---|---|
+   | `plan` | x64 | picks the platforms |
+   | `build` (`linux_64`, `linux_arm64`) | x64 | builds x2t, first at the tag, then with the patches |
+   | `verify` (`linux_64`, `linux_arm64`) | x64, arm64 | runs our x2t against the official one |
+   | `compare` | x64 | the round trip of x64 and arm64 must be the same |
+3. **Check** the summary page of the run. Every job must be green, and:
+   - `build`: the line `Identity at the tag: IDENTICAL…`. It means that our
+     toolchain gives the official `x2t` byte for byte when there are no patches.
+   - `build`: the line `With all the patches: KNOWN…`. It means that the patched
+     `x2t` is the one of `known-results.txt`. `NEW…` is right only after adding
+     or changing a patch: see "Add or change a patch".
+   - `verify`: `version line` is `Version: 10.0.0.169` in both columns; the
+     `PAGE field test: own` and `Header drawing test: own` sections end in
+     `all passed`.
+   - `compare`: `The ODF round trip gives the same on x64 and arm64`.
+4. **Take the result.** Artifacts `x2t-own-linux-x64` and `x2t-own-linux-arm64`
+   hold the zip and its `.sha256`. `sha256sum -c *.sha256` must say `OK`. The
+   same sha256 is in the summary of `build` (`zip: … sha256 …`).
+
+### When a job fails
+
+| What you see | What it means | What to do |
+|---|---|---|
+| `fetch-sources` fails with `sha256 of … is …, expected …` | ONLYOFFICE changed a file of `ONLYOFFICE-data/build_tools_data` | Stop. Do not change the sha256 in `fetch-sources.sh` without asking: the toolchain is no longer the one of the official build |
+| `fetch-sources` or `official` fails with `could not download` or a curl error | GitHub or the network | Run the failed jobs again |
+| `deps` fails while cloning boost or ICU | GitHub or the network | Run the failed jobs again |
+| `Fail when a comparison did not match`, identity `failure` | x2t built at the tag is not the official one: the toolchain or the sources changed | Stop and report. Read `identity.log` in the artifact `x2t-logs-build-<arch>`. Do not ship the zip |
+| `Fail when a comparison did not match`, first patches or all patches `failure` | The patched x2t is not the one of `known-results.txt` | If a patch changed, replace its line (see below). If nothing changed, stop and report |
+| `x2t-at-tag`, `x2t-checkpoint` or `x2t-patched` fails | A compile or link error; the end of the log is in the job output | With a new patch: the patch does not compile with GCC 5.4 (C++14). Otherwise stop and report |
+| `apply-patches.sh` fails | A patch does not apply on the ones before it | Fix the patch (see below) |
+| `verify` fails with `ERROR: … fails with our x2t` | A test of a patch fails | Read `report.md` in `x2t-logs-verify-<arch>`. Do not ship the zip |
+| `compare` fails | x64 and arm64 convert differently | Read the diff in the job summary. Do not ship the zip |
+
+A run that failed for the network can be run again as it is. Any other failure
+needs a change in this folder first.
+
+## How to rebuild (on a machine)
+
+An x64 Linux host with `build-essential git curl perl p7zip-full zip unzip
+python3 binutils binutils-aarch64-linux-gnu`. Ubuntu 24.04 is what the official
+build uses. arm64 is cross-compiled
+on the same host. About 4 GB of disk and 8 GB of memory.
+
+```
+PLATFORM=linux_arm64                       # or linux_64
+ZIP=x2t-binaries-linux-arm64-10.0.0.169.zip   # the official zip of that platform
+mkdir official && unzip -q $ZIP -d official
+
+X2T_PATCHES=0 x2t-build/fetch-sources.sh WORK $PLATFORM
+x2t-build/use-official-libs.sh WORK official $PLATFORM
+export X2T_PLATFORM=$PLATFORM
+python3 x2t-build/build_x2t.py WORK deps    # boost and the ICU headers
+python3 x2t-build/build_x2t.py WORK x2t     # x2t at the tag
+x2t-build/identity.sh WORK official $PLATFORM   # must end in IDENTICAL
+x2t-build/apply-patches.sh WORK
+python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
+x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own.zip
+
+mkdir own && unzip -q out/${ZIP%.zip}-own.zip -d own
+x2t-build/verify.sh own official REPORT_DIR     # on a host of the platform
+```
+
+`verify.sh` runs x2t, so it needs a host of the platform. On x64 an arm64 x2t
+runs with `qemu-user-static`:
+`X2T_EMULATOR="qemu-aarch64-static -L WORK/build_tools/tools/linux/sysroot/ubuntu16-arm64-sysroot"`.
+
+## Add or change a patch
+
+1. Put the patch in `patches/` with the next number (`git format-patch`
+   format, with an `Origin:` trailer). It must apply with `git am` after the
+   ones before it.
+2. Rebuild. `build` ends with `With all the patches: NEW…` and prints a line
+   `PLATFORM  TREE  SHA256` for each platform.
+3. Add both lines to `known-results.txt`. The next run says `KNOWN`.
+
+`CHECKPOINT_PATCHES` in the workflow builds `linux_64` once more with only the
+first patches, for which `known-results.txt` has a result of the full route. It
+can be left empty.
 
 ## Patches
 
@@ -27,76 +124,119 @@ is not touched: nothing here is used by `npm` or by Tauri.
 | 0010 | Euro-Office/core#429 `1e550dc92` | ODS → XLSX: keep the number part of formats with a text part |
 | 0011 | Euro-Office/core#447 `11f9aa177` | ODS → XLSX: red and cyan number format colours |
 | 0012 | own | DOCX → ODT: a field result in the run of the field separator goes inside the field element |
+| 0013 | Euro-Office/core `5932875ce` | DOCX → ODT: a header drawing keeps its anchor when the section starts with a table |
 
 The Euro-Office commits are taken without their tests and build files
-(`OdfFile/Test/`, `CMakeLists.txt`, `REUSE.toml`), which only exist there. Two of
-them needed a hand: `Backport-Note:` in the patch says what was done. All of them
-touch `OdfFile/` only, which is linked statically into the `x2t` executable.
+(`OdfFile/Test/`, `CMakeLists.txt`, `REUSE.toml`), which only exist there. Three
+of them needed a hand: `Backport-Note:` in the patch says what was done. All of
+them touch `OdfFile/` only.
 
-`tests/test_page_field.py X2T_DIR` is the test of patch 0012: it fails with the
-official x2t and passes with the patched one.
+Tests, both `SCRIPT X2T_DIR`, both run by `verify.sh`:
+- `tests/test_page_field.py` (patch 0012): 8 of 18 cases fail with the official
+  x2t, none with ours.
+- `tests/test_header_drawing.py` (patch 0013), with the fixture of the fix:
+  1 of 3 checks fails with the official x2t, none with ours.
 
-## Build
+## The two routes
 
-The build is the one of ONLYOFFICE `build_tools`, restricted to what x2t links,
-with the toolchain of the official Linux packages: an Ubuntu 16.04 sysroot
-(gcc 5.4, glibc 2.23), qmake of Qt 5.9.9 and V8 8.9 built from source.
+**The short route** is what the workflow runs. It builds what ends up inside the
+`x2t` executable and nothing else:
 
-```
-x2t-build/fetch-sources.sh WORK            # core + patches, build_tools, sysroot, Qt, CMake, Python
-python3 x2t-build/build_x2t.py WORK thirdparty v8 core
-x2t-build/package.sh WORK OUT [OFFICIAL]   # x2t, its 17 libraries, ICU; laid out like the official zip
-x2t-build/verify.sh OUT OFFICIAL REPORT    # version, PAGE test, ODF round trip against the official x2t
-```
+- `fetch-sources.sh` gets `core` and `build_tools` at the tag and the toolchain
+  of the official Linux builds: the Ubuntu 16.04 sysroots (gcc 5.4, glibc 2.23)
+  and qmake of Qt 5.9.9, from the packages ONLYOFFICE publishes for
+  `build_tools`, pinned by sha256. For arm64 the compiler is the
+  `aarch64-linux-gnu-g++` of the amd64 sysroot, the libraries are the ones of
+  the arm64 sysroot and qmake is the one of the host, as in `build_tools`.
+- `use-official-libs.sh` puts the 17 libraries and ICU of the official zip
+  where the makefile of x2t looks for them. The two ICU libraries are copied
+  the way they were before ONLYOFFICE packaged them: without the
+  `.gnu_debuglink` section, and `libicuuc` with a `.comment` section. Only the
+  link sees these copies; the zip keeps the official files. See "Why ICU is
+  copied as built".
+- `build_x2t.py WORK deps` builds boost (headers and four static libraries) and
+  copies the ICU headers. That is all the third-party code x2t compiles with.
+- `build_x2t.py WORK x2t` runs qmake and make, through `build_tools`, for the
+  13 static libraries and x2t.
 
-- `fetch-sources.sh` takes the sysroot and qmake from the packages ONLYOFFICE
-  publishes for `build_tools` (pinned by sha256). When one of them cannot be
-  downloaded it builds the sysroot from the Ubuntu archive with ONLYOFFICE's
-  own recipe (`make-sysroot.sh`, needs `debootstrap` and root) or uses the qmake
-  of the host (`qt5-qmake`, `qtbase5-dev-tools`), and says so in its log.
-- `build_x2t.py` runs the modules of `build_tools` for boost, ICU, OpenSSL, V8 and
-  the sources that core compiles itself (libxml2, gumbo, katana, md4c, libetonyek,
-  harfbuzz, hyphen, brotli, libheif, socket.io), then qmake and make for 31 of
-  the projects of the `core` module: the 17 shared libraries x2t loads, the 13
-  static ones and x2t. It pins `depot_tools`, which `build_tools` takes at its
-  head: see the comments in the script.
-- After a change in `OdfFile/` only two projects need a rebuild:
-  `X2T_PROJECTS="OdfFormatLib X2tConverter" python3 x2t-build/build_x2t.py WORK core`.
-- The host needs `build-essential git curl perl p7zip-full zstd autoconf libtool
-  pkg-config python3`. Ubuntu 24.04 x64 is what the official build uses and what
-  this was tried on.
+No V8, no ICU build, no OpenSSL: they are only inside the libraries, which come
+from the official zip.
 
-## Workflow
+**The full route** (`full_route` in the workflow, x64 only) also builds the 17
+libraries, with V8 from source: `build_x2t.py WORK thirdparty v8 core`, then
+`package.sh`. It is how the first run showed that our build is the official
+one, library by library. It is not needed for a release.
 
-`.github/workflows/build-x2t-linux.yml` (manual, publishes nothing) runs the
-steps above in two jobs and measures time, memory and disk in each:
-`thirdparty` builds and packs the third-party libraries and V8 and keeps the
-pack in the Actions cache; `core` builds core and x2t, packages and verifies.
-Artifacts: `x2t-own-linux-x64` (the zip), `x2t-logs-thirdparty` and
-`x2t-logs-core` (logs, `stages.csv`, `monitor.csv`, `summary.md`, `report.md`).
-`ci/` holds the helpers of the workflow.
+For x64 there is a replacement when a package of ONLYOFFICE cannot be
+downloaded: `fetch-sources.sh` builds the sysroot from the Ubuntu archive with
+ONLYOFFICE's own recipe (`make-sysroot.sh`, needs `debootstrap` and root) or
+uses the qmake of the host (`qt5-qmake`, `qtbase5-dev-tools`), and says so in
+its log. arm64 needs the official packages.
 
-## What the first run showed (2026-12-02)
+`ci/` holds the helpers of the workflow: each stage keeps its log and its time,
+and a monitor samples memory and disk.
 
-Run 46926556717 of the public repository, `ubuntu-24.04`, 4 vCPU, 16 GB:
+## What the runs showed
+
+### The full route, run 46926556717 (2026-12-02)
+
+`ubuntu-24.04`, 4 vCPU, 16 GB, patches 0001 to 0012:
 
 | Job | Time | Peak memory | Disk written |
 |---|---|---|---|
 | `thirdparty`, cold | 48 min of build steps (V8 40 min, the rest 7 min), 53 min in all | 5.3 GB | 24 GB, 19 GB of them V8 |
 | `core` | 18 min of build steps (core 16 min), 20 min in all | 8.3 GB | 5 GB |
 
-The pack kept in the cache is 248 MB.
-
-- The build is the official one. Without the patches it gives an `x2t` that is
-  byte for byte the official one once the `.comment` section of GCC is removed
-  (`objcopy --remove-section .comment`), and so are 14 of the 17 libraries,
-  `libdoctrenderer.so` with its V8 among them. `libgraphics.so` differs because
-  `build_tools` takes the hyphen library at its head.
-- So the patched `x2t` is the official one plus the patches, and it can replace
-  the executable in the official zip: the ODF round trip gives the same result
-  with our libraries and with the official ones.
+- Without the patches the build gives an `x2t` that is byte for byte the
+  official one once the `.comment` section of GCC is removed, and so are 14 of
+  the 17 libraries, `libdoctrenderer.so` with its V8 among them.
 - Linking the patched `x2t` against the official libraries gives the same
-  executable as linking it against ours: V8 does not have to be built to get it.
+  executable as linking it against ours (`b62ad64f…`). That is why the short
+  route is enough.
+
+### The short route
+
+Before the first run in Actions, on a 4 vCPU, 15 GB x64 container (arm64 x2t
+run with `qemu-user-static`):
+
+| | linux_64 | linux_arm64 |
+|---|---|---|
+| x2t at the tag, without `.comment` | the official one, `f581243d…` | the official one, `46434668…` |
+| x2t with patches 0001 to 0012 | `b62ad64f…`, the one of the full route | not built |
+| x2t with the 13 patches | `cad7d70e…` | `42f19e06…` |
+| zip, sha256 | `d1f545c0…` | `c8f315e1…` |
+| `test_page_field.py` | 18 of 18 | 18 of 18 |
+| `test_header_drawing.py` | 3 of 3 | 3 of 3 |
+| round trip of the 19 files | better than the official one in the patched features, nothing worse | the same 342 lines as x64 |
+
+- Third-party code the short route needs: boost and the headers of ICU. Fetching
+  and building them took 3 min 24 s (x64) and 3 min 44 s (arm64); the folder is
+  2.7 GB, nearly all of it the boost checkout.
+- The 13 static libraries and x2t took 12 min 26 s (x64) and 14 min 35 s
+  (arm64) at the tag; about 2 min 30 s more after applying the patches.
+- Disk: 1.1 GB of toolchain, 2.7 GB of third-party code, 0.3 GB of `core/build`.
+
+## Why ICU is copied as built
+
+On arm64 the linker (binutils 2.26.1) adds a few pieces of code of its own,
+"veneers", for erratum 843419 of the Cortex-A53. It lays them out in the order
+of a hash of their names, and a name holds two counters of the linker: the
+files and the sections it has read so far (`e843419@00ae_0002c867_2ca534`). So
+the bytes of `x2t` depend on how many sections the libraries listed before
+x2t's own objects have. Those are the two of ICU.
+
+The ICU libraries of the official zip have a `.gnu_debuglink` section, which a
+linker does not write, and no `.comment`: they were stripped after the build.
+Linked against them as they are, x2t at the tag differs from the official one
+in 31 bytes: two of four veneers of one object change places (12 bytes) and the
+build id follows (19 bytes). With one section fewer before x2t's objects it is
+the official `x2t` byte for byte. `use-official-libs.sh` gets there by undoing
+the stripping: `.gnu_debuglink` out of both libraries, `.comment` back in
+`libicuuc` (`libicudata` is data only and never had one).
+
+That the libraries were exactly like this on ONLYOFFICE's build machine is a
+guess. That it gives the official bytes is a fact, and `identity.sh` checks it
+in every run. x64 has no such veneers and gives the same `x2t` either way.
 
 ## Licence
 
