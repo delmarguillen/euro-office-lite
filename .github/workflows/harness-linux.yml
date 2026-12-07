@@ -20,6 +20,15 @@ name: Harness (Linux)
 # result.json is uploaded on every run; the package install log, the app logs,
 # the states the cases read and the screenshots only when the job fails.
 #
+# The cases with dialog = "portal-mock" run the app on a bus of their own with
+# a fake desktop portal (tests/harness/portal/fake_portal.py) that answers the
+# file dialogs and the print dialog by itself. It needs python3-gi; the self-
+# test also opens a GTK file chooser against it (gir1.2-gtk-3.0). The log of
+# the harness step says which GTK, python3-gi and dbus they used.
+#
+# By hand, `release` takes the .deb of a release of the public repository
+# instead of a build run: what the users of that release have.
+#
 # The cases that run two versions at once take the .deb of an earlier release
 # from the public repository (tests/harness/fetch_release.py); when it cannot
 # be downloaded they are skipped.
@@ -35,8 +44,12 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Linux Dev Build run id to take deb-<target> from"
-        required: true
+        description: "Linux Dev Build run id to take deb-<target> from (or give release)"
+        required: false
+        type: string
+      release:
+        description: "Instead of run_id: the tag of a release of the public repository whose .deb to test"
+        required: false
         type: string
       build_repository:
         description: "Repository of that run (owner/name), when it is not this one"
@@ -116,6 +129,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the .deb from the build run
+        if: ${{ !inputs.release }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: deb-${{ matrix.target }}
@@ -123,6 +137,15 @@ jobs:
           repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release.
+      - name: Download the .deb of the release
+        if: ${{ inputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: python3 tests/harness/fetch_release.py "$RELEASE" "_${DEB_ARCH}\.deb\$" deb
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py
@@ -141,10 +164,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools
+            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools \
+            python3-gi gir1.2-gtk-3.0
 
       # The checks of the harness itself, without the app: the inspector, the
-      # probes and the reading of a PDF. A failed check stops the job here.
+      # probes, the reading of a PDF and the fake portal. A failed check stops
+      # the job here.
       - name: Harness self-test
         run: bash tests/harness/selftest.sh
 
@@ -208,6 +233,9 @@ jobs:
             ${{ runner.temp }}/harness/*/state.txt
             ${{ runner.temp }}/harness/*/probe.err
             ${{ runner.temp }}/harness/*/screen.png
+            ${{ runner.temp }}/harness/*/portal.log
+            ${{ runner.temp }}/harness/*/portal.log.err
+            ${{ runner.temp }}/harness/*/printed.txt
           if-no-files-found: warn
           retention-days: 7
 
