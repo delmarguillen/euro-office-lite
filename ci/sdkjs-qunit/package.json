@@ -1,0 +1,11 @@
+{
+  "name": "sdkjs-qunit-ci",
+  "private": true,
+  "description": "What scripts/sdkjs-qunit.mjs needs to run the QUnit pages of src/sdkjs/tests: the runner, and the scripts the pages take from cdnjs, served from here.",
+  "dependencies": {
+    "jquery": "3.6.0",
+    "node-qunit-puppeteer": "2.2.1",
+    "qunit": "2.16.0",
+    "xregexp": "3.2.0"
+  }
+}
