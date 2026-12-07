@@ -11,6 +11,9 @@ pub const DIR_NAME: &str = "dictionaries";
 pub struct UserDictionaries {
     pub valid: Vec<String>,
     pub skipped: Vec<String>,
+    // Folders with no spelling pair that still carry hyph_<folder>.dic: the
+    // handler serves them for hyphenation only.
+    pub hyphenation_only: Vec<String>,
 }
 
 // A dictionary folder name as the dictionaries repo spells it: a locale like
@@ -124,6 +127,14 @@ pub fn classify(folders: &[(String, Vec<String>)]) -> (Vec<String>, Vec<String>)
     valid.sort();
     skipped.sort();
     (valid, skipped)
+}
+
+fn is_hyphenation_only(folders: &[(String, Vec<String>)], name: &str) -> bool {
+    let patterns = format!("hyph_{}.dic", name);
+    is_folder_name(name)
+        && folders
+            .iter()
+            .any(|(folder, files)| folder == name && files.contains(&patterns))
 }
 
 // Tauri's asset resolver does not answer "no such asset": when a path is
@@ -260,11 +271,20 @@ pub async fn list_user_dictionaries(app: AppHandle) -> UserDictionaries {
             return UserDictionaries {
                 valid: Vec::new(),
                 skipped: Vec::new(),
+                hyphenation_only: Vec::new(),
             }
         }
     };
-    let (valid, skipped) = classify(&scan(&dir));
-    UserDictionaries { valid, skipped }
+    let folders = scan(&dir);
+    let (valid, skipped) = classify(&folders);
+    let (hyphenation_only, skipped) = skipped
+        .into_iter()
+        .partition(|name| is_hyphenation_only(&folders, name));
+    UserDictionaries {
+        valid,
+        skipped,
+        hyphenation_only,
+    }
 }
 
 #[cfg(test)]
@@ -379,6 +399,20 @@ mod tests {
         ]);
         assert_eq!(valid, vec!["uk_UA"]);
         assert_eq!(skipped, vec!["de_DE", "empty", "fr_FR"]);
+    }
+
+    #[test]
+    fn a_folder_with_only_hyphenation_patterns_is_not_a_skipped_one() {
+        let folders = [
+            folder("xx_YY", &["hyph_xx_YY.dic"]),
+            folder("de_DE", &["de_DE.aff"]),
+            folder("fr_FR", &["hyph_de_DE.dic"]),
+            folder("../evil", &["hyph_../evil.dic"]),
+        ];
+        assert!(is_hyphenation_only(&folders, "xx_YY"));
+        assert!(!is_hyphenation_only(&folders, "de_DE"));
+        assert!(!is_hyphenation_only(&folders, "fr_FR"));
+        assert!(!is_hyphenation_only(&folders, "../evil"));
     }
 
     #[test]
