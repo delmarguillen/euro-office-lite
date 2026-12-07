@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Sat, 5 Dec 2026 15:26:19 +0000
+Subject: [PATCH 14/14] fix(OdfFile): give a continuous section its own page when its
+ page changes
+
+DOCX to ODT. A continuous section break keeps the current page when the
+column count and the orientation stay the same and the section brings no
+headers, footers, title page or page numbering of its own. Its section
+conversion is then skipped: only its left and right margins are kept, as
+the indents of a text section.
+
+That conversion also writes the paper size, the top and bottom margins,
+the header and footer distances, the gutter, the page borders, the column
+gap, separator and widths, and the line numbering settings. A continuous
+section that changed one of them lost the change:
+
+    <w:sectPr><w:pgSz w:w="12240" w:h="15840"/>...</w:sectPr>   (Letter)
+    <w:p>...</w:p>
+    <w:sectPr><w:type w:val="continuous"/>
+              <w:pgSz w:w="11906" w:h="16838"/>...</w:sectPr> (A4)
+
+was converted to one page style, Letter, for the whole text, and saved
+back to DOCX as one section. The same section with a page break before
+its first paragraph did start a new page, but with the page style of the
+previous section.
+
+Keep the page only when the paper size and orientation, the top and
+bottom margins, the header and footer distances, the gutter, the page
+borders and, for two or more columns, the column settings are the ones of
+the previous section, when line numbering, if the section has it, is the
+same as the previous section's, and when the first paragraph has no page
+break before it. Any other continuous section is converted as it was
+before the page was kept: it gets a master page of its own.
+
+A section with the same page and no page break still keeps the page, so
+a continuous break inside a page does not start a new one.
+
+Tested with four two-section documents whose second section starts at a
+continuous break: the same page, A4 after Letter, other top and bottom
+margins, and a page break before its first paragraph. The first keeps one
+page style, the other three start a page with a master page of their
+own, as without the kept page.
+
+Origin: own
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp | 72 ++++++++++++++++++++--
+ 1 file changed, 68 insertions(+), 4 deletions(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index f95001e..7cd7ae5 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -138,8 +138,69 @@ namespace Oox2Odf
+ 			? props->m_oPgNumType->m_oFmt->GetValue() : SimpleTypes::numberformatDecimal;
+ 	}
+ 
++	// Whether two optional lengths are both missing or the same.
++	template<typename T> bool same_length(const nullable<T>& a, const nullable<T>& b)
++	{
++		if (a.IsInit() != b.IsInit()) return false;
++		if (!a.IsInit()) return true;
++		return a->ToPoints() == b->ToPoints();
++	}
++
++	// Whether two optional elements with attributes only are both missing or the same.
++	template<typename T> bool same_attributes(const nullable<T>& a, const nullable<T>& b)
++	{
++		if (a.IsInit() != b.IsInit()) return false;
++		if (!a.IsInit()) return true;
++		return a->ToString() == b->ToString();
++	}
++
++	// Whether two optional elements are both missing or written the same.
++	template<typename T> bool same_xml(const nullable<T>& a, const nullable<T>& b)
++	{
++		if (a.IsInit() != b.IsInit()) return false;
++		if (!a.IsInit()) return true;
++		return a->toXML() == b->toXML();
++	}
++
++	// The margins that belong to the page: top, bottom, header, footer and gutter. The left and right margins of a
++	// section that keeps the page become the indents of a text section instead.
++	bool same_page_margins(OOX::Logic::CSectionProperty* prev, OOX::Logic::CSectionProperty* props)
++	{
++		if (prev->m_oPgMar.IsInit() != props->m_oPgMar.IsInit()) return false;
++		if (!props->m_oPgMar.IsInit()) return true;
++
++		ComplexTypes::Word::CPageMar* a = prev->m_oPgMar.GetPointer();
++		ComplexTypes::Word::CPageMar* b = props->m_oPgMar.GetPointer();
++		if (!same_length(a->m_oTop, b->m_oTop)) return false;
++		if (!same_length(a->m_oBottom, b->m_oBottom)) return false;
++		if (!same_length(a->m_oHeader, b->m_oHeader)) return false;
++		if (!same_length(a->m_oFooter, b->m_oFooter)) return false;
++		return same_length(a->m_oGutter, b->m_oGutter);
++	}
++
++	// compare() has already found the same number of columns. A single column has no gap, separator or widths, and
++	// a section without w:cols writes none.
++	bool same_columns(OOX::Logic::CSectionProperty* prev, OOX::Logic::CSectionProperty* props)
++	{
++		if (!props->m_oCols.IsInit()) return true;
++		const int count = props->m_oCols->m_oNum.IsInit() ? props->m_oCols->m_oNum->GetValue() : 1;
++		if (count < 2) return true;
++		return same_xml(prev->m_oCols, props->m_oCols);
++	}
++
++	// What the section conversion writes besides the left and right margins, headers, footers, line numbering and
++	// page numbers: paper size and orientation, the margins of the page, page borders and columns.
++	bool same_page(OOX::Logic::CSectionProperty* prev, OOX::Logic::CSectionProperty* props)
++	{
++		if (!same_attributes(prev->m_oPgSz, props->m_oPgSz)) return false;
++		if (!same_page_margins(prev, props)) return false;
++		if (!same_xml(prev->m_oPgBorders, props->m_oPgBorders)) return false;
++		return same_columns(prev, props);
++	}
++
+ 	// A continuous section break does not start a new page, unless the orientation changes (as in Word and
+-	// LibreOffice). Only sections without their own headers, footers or title page keep the page here.
++	// LibreOffice). Only sections without their own headers, footers or title page keep the page here, and only when
++	// nothing else of the page changes: the conversion of such a section is skipped.
+ 	bool keeps_page(OOX::Logic::CSectionProperty* prev, OOX::Logic::CSectionProperty* props)
+ 	{
+ 		if (!prev || !props) return false;
+@@ -149,13 +210,15 @@ namespace Oox2Odf
+ 		if (props->m_oTitlePg.IsInit() || !props->m_arrHeaderReference.empty() || !props->m_arrFooterReference.empty())
+ 			return false;
+ 		// The line numbering settings are written by the section conversion that is skipped here; the previous section
+-		// has already written them if it has line numbering too.
+-		if (props->m_oLnNumType.IsInit() && !prev->m_oLnNumType.IsInit())
++		// has already written them if it has the same line numbering.
++		if (props->m_oLnNumType.IsInit() && !same_attributes(prev->m_oLnNumType, props->m_oLnNumType))
+ 			return false;
+ 		// ODF restarts page numbers (style:page-number) and changes their format only with a new master page.
+ 		if ((props->m_oPgNumType.IsInit() && props->m_oPgNumType->m_oStart.IsInit())
+ 			|| page_number_format(prev) != page_number_format(props))
+ 			return false;
++		if (!same_page(prev, props))
++			return false;
+ 		return is_landscape(prev) == is_landscape(props);
+ 	}
+ 
+@@ -2111,7 +2174,8 @@ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool b
+ 							const std::wstring& master_name, bool bAlways, bool bPageStart)
+ {
+ 	if (oox_section_pr == NULL) return;
+-	const bool bKeepPage = current_section_properties && current_section_properties->bKeepPage;
++	// A page break before the first paragraph starts a page anyway: the section gets its own, as before.
++	const bool bKeepPage = current_section_properties && current_section_properties->bKeepPage && !bPageStart;
+ 	const bool first_section = current_section_properties && current_section_properties->bFirst;
+ 	const bool turns_page = current_section_properties && current_section_properties->bTurnsPage;
+ 	current_section_properties = NULL;
+-- 
+2.43.0
+
