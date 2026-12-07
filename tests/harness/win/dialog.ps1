@@ -1,5 +1,5 @@
-# dialog.ps1: the file name of the native Open and Save As dialogs, given
-# with window messages and not with keys, so a window that takes the
+# dialog.ps1: the file name of the native Open and Save As dialogs, typed
+# with window messages to its box and not with keys, so a window that takes the
 # foreground meanwhile does not get it. Dot-sourced by run.ps1, never run on
 # its own. Kept in ASCII, like lib.ps1.
 
@@ -17,6 +17,8 @@ public static class EolFileDialog
     static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, string lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, StringBuilder lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     static extern int GetDlgCtrlID(IntPtr window);
 
@@ -44,10 +46,15 @@ public static class EolFileDialog
         return GetDlgCtrlID(window);
     }
 
-    // WM_SETTEXT
-    public static void SetText(IntPtr window, string text)
+    // EM_SETSEL over all the text, then one WM_CHAR per character: the edit
+    // box tells the dialog of each change, which WM_SETTEXT alone does not.
+    public static void TypeText(IntPtr window, string text)
     {
-        SendMessage(window, 0x000C, IntPtr.Zero, text);
+        SendMessage(window, 0x00B1, IntPtr.Zero, new IntPtr(-1));
+        foreach (char character in text)
+        {
+            SendMessage(window, 0x0102, new IntPtr(character), IntPtr.Zero);
+        }
     }
 
     // WM_GETTEXT
@@ -79,15 +86,16 @@ function Find-FileNameEdit([IntPtr]$dialog) {
     return [IntPtr]::Zero
 }
 
-# Sets PATH as the file name of DIALOG and sends it the command of its
-# default button, as a click on it does. Returns what it did, or why not.
+# Types PATH into the file name box of DIALOG with window messages and sends
+# it the command of its default button, as a click on it does. Returns what
+# it did, or why not.
 function Submit-FileDialog([IntPtr]$dialog, [string]$path) {
     Initialize-FileDialogNative
     $edit = Find-FileNameEdit $dialog
     if ($edit -eq [IntPtr]::Zero) { return 'no visible Edit' }
     $button = [EolNative]::GetDlgItem($dialog, $DefaultButtonId)
     if ($button -eq [IntPtr]::Zero) { return 'no default button' }
-    [EolFileDialog]::SetText($edit, $path)
+    [EolFileDialog]::TypeText($edit, $path)
     $set = [EolFileDialog]::TextOf($edit)
     if ($set -ne $path) { return ('the Edit (id {0}) holds {1}' -f [EolFileDialog]::IdOf($edit), $set) }
     # WM_COMMAND with IDOK and BN_CLICKED: no activation needed, unlike BM_CLICK.
@@ -108,7 +116,8 @@ function Complete-FileDialog($run, [IntPtr]$dialog, [string]$path) {
     }
     if ($how.StartsWith('set:')) {
         Add-Note $run ('file name ' + $how)
-        return $true
+        if (Wait-Until 10 { -not (Test-Dialog $run.ProcessId) }) { return $true }
+        $how = 'the dialog stayed open'
     }
     Add-Note $run ('file name typed: ' + $how)
     if (-not (Set-Foreground $dialog)) { return $false }

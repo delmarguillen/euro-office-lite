@@ -503,8 +503,9 @@ window, as for `open`.
   seconds later gets a second one.
 - Windows: the click is near the top left corner, under the title bar: the
   bottom of the window can be under the taskbar. The path goes into the
-  name field of the dialog with window messages: `WM_SETTEXT` on its first
-  visible Edit, then `WM_COMMAND` with the id of its default button
+  name field of the dialog with window messages: one `WM_CHAR` per
+  character to its first visible Edit (with `WM_SETTEXT` alone the Save As
+  dialog keeps the name it offered), then `WM_COMMAND` with the id of its default button
   (IDOK), whatever its label. No key and no foreground are needed. Typed
   keys are the fallback, and the detail of the case says which was used.
   The Save As dialog of `open-export-pdf` gets its name the same way.
