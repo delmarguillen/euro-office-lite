@@ -102,8 +102,9 @@ runs with `qemu-user-static`:
 1. Put the patch in `patches/` with the next number (`git format-patch`
    format, with an `Origin:` trailer). It must apply with `git am` after the
    ones before it.
-2. Rebuild, Linux and macOS. `build` ends with `With all the patches: NEW…` and
-   prints a line `PLATFORM  TREE  SHA256` for each platform.
+2. Rebuild, Linux and macOS. `build` ends with `With all the patches: NEW…`, and
+   its step "Compare with the known result" prints a line
+   `PLATFORM  TREE  SHA256` for each platform.
 3. Add the four lines to `known-results.txt`. The next run says `KNOWN`.
 4. If the patch changes what the round trip gives, `verify` fails with
    `the round trip is not tests/roundtrip/expected.md`. Read `roundtrip.diff`:
@@ -215,7 +216,7 @@ The same short route, on a Mac of each architecture. What differs from Linux:
      Linux workflow starts too), or
    - when the workflow is on the default branch: *Actions → Build x2t for macOS
      from source → Run workflow*. Tick `twice` to build on two runners.
-2. **Wait.** The jobs are:
+2. **Wait** about 45 minutes; the Intel runner sets the pace. The jobs are:
    | Job | Runner | What it does |
    |---|---|---|
    | `plan` | Linux | picks the platforms and the copies |
@@ -230,8 +231,10 @@ The same short route, on a Mac of each architecture. What differs from Linux:
      and x2t prints its version from the unpacked zip.
    - `build`: the line `With all the patches: KNOWN…`. `NEW…` is right only
      after adding or changing a patch, or the first time on a new Xcode.
-   - `build`: the line `x2t at the tag against the official one:` is a report.
-     Compare it with the one in "What the runs showed"; it must not get longer.
+   - `build`: the line `x2t at the tag against the official one: DIFFERENT: 14
+     of 17…` is a report, and 14 is what it says today: see "macOS, run
+     47189573197" for why. More than 14, or a line under `library only in`
+     that is not about a version, is new: stop and report.
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; in
      `Libraries loaded at start` the row `own` says `17`, and `none` under
      `anything else`; both tests end in `all passed`; the last line is
@@ -336,6 +339,74 @@ six jobs, the two builds side by side:
   boost checkout. No job of its own and no cache.
 - Disk after the build: 3.7 GB of `core` (0.3 GB of it `core/build`), 1.2 GB of
   toolchain for x64 and 2.0 GB for arm64.
+
+### macOS, run 47189573197 (2026-12-03)
+
+`macos-15` (Apple M1, 3 vCPU, 7 GB, macOS 15.8.2) for `mac_arm64` and
+`macos-15-intel` (Core i7-8700B, 4 vCPU, 14 GB, macOS 15.7.9) for `mac_64`.
+Both have Xcode 16.0 to 16.4 and 26.0.1 to 26.3; none has the macOS SDK 26.5 of
+the official x2t, and the build took Xcode 26.2 (17C52, SDK 26.2, Apple clang
+17.0.0 `clang-1700.6.3.2`, `ld` 956.6). Each platform was built on two runners:
+
+| Job | Time of the stages | Peak memory | Disk written |
+|---|---|---|---|
+| `build`, `mac_arm64` | 19 min 27 s and 17 min 53 s: boost and ICU headers 5 min 57 s, x2t at the tag 10 min 17 s, with the 13 patches 2 min 14 s | 4.5 GB | 4.8 GB |
+| `build`, `mac_64` | 40 min 59 s and 23 min 46 s: boost and ICU headers 10 min 09 s, x2t at the tag 24 min 51 s, with the 13 patches 4 min 26 s | 7.9 GB | 6.9 GB |
+| `verify`, `mac_64` | 2 min 12 s | 4.1 GB | 0.8 GB |
+
+Memory is what the whole machine used; it was 4.0 GB (arm64) and 4.7 GB (x64)
+before the build started. The two Intel runners took 25 and 14 minutes for the
+same compilation: that is the runner, not the build.
+
+| | mac_arm64 | mac_64 |
+|---|---|---|
+| x2t with the 13 patches | `dbd0a024…`, 44 428 496 bytes | `bbaa15fb…`, 47 159 888 bytes |
+| zip, sha256 | `860a82d2…ba97`, 41 828 463 bytes | `f1205038…a975`, 45 352 723 bytes |
+| the same from the second runner | yes | yes |
+| minimum macOS (official) | 11.0 (11.0) | 10.11 (10.11) |
+| signature | ad hoc, `flags=0x2(adhoc)`, identifier `x2t` | the same |
+| `codesign --verify --strict` | x2t and the 17 frameworks | x2t and the 17 frameworks |
+| libraries loaded at start | not run yet: GitHub assigned no runner to the job | 17 frameworks of its folder, 592 of the system, nothing else; the same list as the official x2t |
+| `test_page_field.py` | not run yet: GitHub assigned no runner to the job | 18 of 18 (official: 10 of 18) |
+| `test_header_drawing.py` | not run yet: GitHub assigned no runner to the job | 3 of 3 (official: 2 of 3) |
+| round trip of the 19 files | not run yet: GitHub assigned no runner to the job | `expected.md`, the 340 lines of Linux |
+
+x2t at the tag against the official x2t (`compare-official.log`):
+
+| | mac_arm64 | mac_64 |
+|---|---|---|
+| size | 44 428 400 against 44 122 144 bytes (+0.69 %) | 47 147 344 against 46 717 136 (+0.92 %) |
+| of that, the signature | 362 512 against 105 344 bytes | 609 184 against 605 040 |
+| code, `__TEXT,__text` | +36 496 bytes (+0.12 %) | +397 376 bytes (+1.19 %) |
+| load commands, search paths, the 20 libraries | the same | the same |
+| versions recorded for the system libraries | libc++ 2000.67 against 2100.43, Security 61901.60.40 against 61901.120.67 | the same two |
+| imported symbols | the 849 of the official x2t and 5 more | the 857 of the official x2t and 4 more |
+| strings, `__TEXT,__cstring` | the 5 296 of the official x2t and `10.0.0.169` | the 5 113 of the official x2t and 186 more |
+
+- Fact: the two builds are not the same bytes, in any section with code or
+  data. Fact: the official x2t was linked against the SDK 26.5 and its libc++
+  2100.43, ours against the SDK 26.2 and libc++ 2000.67; the runners have no
+  Xcode with the SDK 26.5.
+- Fact: the extra imported symbols are all members of `std::basic_string` in
+  libc++ (`find`, `rfind`, `compare` and one constructor), which the official
+  x2t does not import. Guess: its newer libc++ headers compile them in place.
+- Fact: the 186 strings that only our x64 `__cstring` has are all in the
+  official file too, in its `__TEXT,__const`, which is 2 672 bytes larger than
+  ours. The same text, laid out by another compiler.
+- Fact: the mkspecs of Qt 5.9.9 and 5.15.19 (`common/*.conf` and
+  `macx-clang/qmake.conf`; the feature files were not compared) set the same
+  compiler flags for a release build with Clang on macOS: `-pipe -O2 -fPIC`
+  and `-fvisibility=hidden`. Guess: the compiler and the SDK explain all of the
+  difference; without ONLYOFFICE's build log it cannot be told apart from a
+  flag of theirs.
+- Fact: the signature of the official arm64 x2t hashes pages of 16 KB (2 687
+  hashes), `codesign --sign -` hashes pages of 4 KB (10 759). That is the
+  257 KB.
+- The link prints `ld: warning: -ld_classic is deprecated and will be removed
+  in a future release`. `base.pri` of core asks for that linker; an Xcode
+  without it will need a change there.
+- Third-party code: boost and the ICU headers, 2.6 GB, 1.9 GB of it the boost
+  checkout. qmake and its mkspecs are 8.8 MB. `core` is 3.4 GB after the build.
 
 ## Why ICU is copied as built
 
