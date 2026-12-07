@@ -45,6 +45,8 @@ EXE=""
 
 # What depends on the system: host_name, binary_rows, own_libraries_are_official,
 # library_notes and platform_checks.
+# The machine of the host; verify-windows.sh has its own.
+host_machine() { uname -m; }
 if [ "$(uname -s)" = "Darwin" ]; then
     . "$HERE/verify-macos.sh"
 elif is_windows; then
@@ -94,7 +96,7 @@ file_count() { find "$1" -type f | wc -l | tr -d ' '; }
 {
     echo "## x2t check"
     echo
-    echo "- Host: $(uname -m), $(host_name)${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
+    echo "- Host: $(host_machine), $(host_name)${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
     echo "- Libraries of own: $LIBRARIES"
     echo
     echo "| | official | own |"

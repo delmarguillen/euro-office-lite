@@ -462,10 +462,11 @@ natively. What differs from x64:
    - `build`: `Import libraries: OK: 17 import libraries for arm64…`.
    - `build`: `x2t.exe at the tag against the official one: SAME…`.
    - `build`: `With all the patches: KNOWN…` (`NEW…` only after adding or
-     changing a patch, or the first time).
+     changing a patch).
    - `build`: `Zip: OK: the zip is the official one with our x2t.exe (not
      started here)`.
-   - `verify` on `windows-11-arm`: the same lines as for x64.
+   - `verify` on `windows-11-arm`: the same lines as for x64, but with 21 DLLs
+     of the folder, not 22 (there is no `vcruntime140_1.dll` on arm64).
    - `compare`: `two runners gave the same zip` for arm64 too.
 3. **Take the result**: the artifact `x2t-own-windows-arm64` holds
    `x2t-binaries-windows-arm64-10.0.0.169-own2.zip` and its `.sha256`;
@@ -478,6 +479,7 @@ natively. What differs from x64:
 | A warning `no Visual Studio of the runner has the arm64 compiler of MSVC 14.29`, then `… could not be added` | The image lacks the arm64 tools of v142 and the Visual Studio installer could not add them | Read `runner.log` in `x2t-logs-build-windows-arm64`. Run the failed jobs again once; if it repeats, stop and report |
 | `official` fails with `sha256 of DesktopEditors_arm64.zip` | GitHub served another file | Stop and report: do not change the sha256 without asking |
 | `official` fails with `ERROR: … is for …, not for arm64` or `ERROR: …: neither in the zip nor in …` | The Desktop zip changed, or the runtime of the runner is not for arm64 | Stop and report |
+| `Fail when a check did not pass`, x2t at the tag `failure`, on arm64 | The arm64 `x2t.exe` at the tag is not the official one. Check the line `qmake:` of the summary: it must name Qt 6.5.3 and `win32-arm64-msvc` | Read `compare-official.log` in `x2t-logs-build-windows-arm64`. Stop and report. Do not ship the zip |
 | `verify` on `windows-11-arm` fails | As for x64 | As for x64 |
 
 ## What the runs showed
@@ -692,6 +694,38 @@ Reproducibility:
 machine whose policy (AppLocker, App Control) only lets signed programs run
 would refuse it, and an antivirus can treat an unsigned program with more
 suspicion than the official one.
+
+### Windows arm64, run 47920696376 (2026-12-07)
+
+Built on `windows-2022` (the image of the x64 run above), which has the arm64
+compilers of v142 (`bin/HostX64/arm64` of 14.29.30133) and the arm64 libraries
+of the Windows SDK 10.0.19041.0: nothing had to be installed. Checked on
+`windows-11-arm` (image `win11-vs2026-arm64` 20261127.230.1, Windows
+10.0.26200): 4 arm64 vCPU, 16 GB, Visual Studio 2026 and a native arm64 Python
+3.13; Git Bash there is an x64 program run by the emulator.
+
+- The official arm64 zip: 22 files of `converter/` of `DesktopEditors_arm64.zip`
+  (sha256 `02bb5cdf…0e1e`), all plain arm64, and `msvcp140.dll` and
+  `vcruntime140.dll` 14.44.35211 (ARM64X, signed by Microsoft) of the Visual
+  Studio of the runner: sha256 `b059878b…35b0`, the same on both runners.
+- `x2t.exe` at the tag: `SAME` as the official one, with the qmake of Qt 6.5.3.
+  With the qmake of Qt 5.15.2 (run 47911799746) it was `DIFFERENT`: the same
+  Rich header, but 614 KB less code and 96 bytes less of version resource.
+- With the 14 patches: `x2t.exe` sha256 `12ec4411…d17d`, the line `win_arm64` of
+  `known-results.txt`; zip `x2t-binaries-windows-arm64-10.0.0.169-own2.zip`,
+  sha256 `f413551f…2e16`, the same on both runners.
+- `verify` on `windows-11-arm`: `Version: 10.0.0.169`; our `x2t.exe` and the
+  official one load the 21 DLLs of their folder from it (no
+  `vcruntime140_1.dll` on arm64) and nothing from outside Windows; PAGE field
+  test 18 of 18 and header drawing 3 of 3 (the official one fails 8 and 1); the
+  round trip is `expected.md`; format swap OK.
+
+| Job | Time of the stages | Peak memory | Disk written |
+|---|---|---|---|
+| `build` arm64 | 22 min 01 s and 21 min 59 s: boost and ICU headers 7 min 16 s, x2t at the tag 10 min 11 s, with the 14 patches 2 min 42 s | 5.6 GB | 5.0 GB |
+| `build` x64, the same run | 20 min 35 s and 22 min 21 s | 6.1 GB | 4.6 GB |
+| `verify`, `windows-11-arm` | 5 min 36 s, of which 1 min 50 s to download and unpack | 3.6 GB | 0.7 GB |
+| `verify`, `windows-2022` and `windows-2025` | 2 min 52 s and 3 min 11 s | 2.5 and 3.0 GB | 0.8 and 0.9 GB |
 
 ## Why ICU is copied as built
 

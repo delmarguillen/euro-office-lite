@@ -10,6 +10,13 @@ host_name() {
     cmd //c ver | tr -d '\r' | grep -m1 . || echo "Windows"
 }
 
+# Git Bash is an x64 program, so uname -m says x86_64 on Windows arm64 too. This is
+# the machine of Windows itself.
+host_machine() {
+    powershell -NoProfile -Command '[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture' 2>/dev/null \
+        | tr -d '\r' | grep -m1 . || uname -m
+}
+
 # Rows of the table of the report: | what | official | own |
 binary_rows() { # OFFICIAL_DIR OWN_DIR
     "$PYTHON" "$WINDOWS_DIR/compare_official.py" --rows "$1/x2t.exe" "$2/x2t.exe"
