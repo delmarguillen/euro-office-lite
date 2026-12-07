@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
 Date: Wed, 25 Nov 2026 02:55:02 +0100
-Subject: [PATCH 09/11] fix(OdfFile): find ODS data styles in the automatic
+Subject: [PATCH 09/12] fix(OdfFile): find ODS data styles in the automatic
  styles of styles.xml (#430)
 
 * fix(OdfFile): find ODS data styles in the automatic styles of styles.xml

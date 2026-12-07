@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Gabriel Octavian Popa <gpopa@arsys.es>
 Date: Wed, 25 Nov 2026 17:41:40 +0100
-Subject: [PATCH 11/11] fix(OdfFile): write red and cyan number format colours
+Subject: [PATCH 11/12] fix(OdfFile): write red and cyan number format colours
  from ODS to XLSX (#447)
 
 RGBToString picks the closest of the eight Excel colours but only looked at the first six entries of its table, so red was never a candidate and became Black. Cyan was also declared as (0,0,0), so it became Green. Loop over the whole table and declare cyan as (0,255,255). Adds a colour test to odf_number_formats_test.

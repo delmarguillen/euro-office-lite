@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: fread04 <idbogdan2004@gmail.com>
 Date: Sun, 8 Nov 2026 17:40:59 +0200
-Subject: [PATCH 07/11] fix: scientific format matching and add regression
+Subject: [PATCH 07/12] fix: scientific format matching and add regression
  tests
 
 Signed-off-by: fread04 <idbogdan2004@gmail.com>
