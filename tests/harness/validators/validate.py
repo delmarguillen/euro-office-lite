@@ -32,6 +32,8 @@ ODF = ("odt", "ott", "ods", "ots", "odp", "otp")
 # The Office version OOXML-Validator checks against: the newest, which knows
 # the extensions x2t writes (w14, x14ac and the like).
 OFFICE_VERSION = "Microsoft365"
+# Every finding: without it OOXML-Validator stops at 1000 a file.
+ALL_FINDINGS = "--all"
 # Seconds a validator gets for one file.
 TOOL_SECONDS = 120
 # The rule of a file the validator could not read; no known entry covers it.
@@ -121,7 +123,7 @@ def ooxml_finding(error):
 
 
 def validate_ooxml(command, path):
-    done, why = run_tool(command, [path, OFFICE_VERSION])
+    done, why = run_tool(command, [path, OFFICE_VERSION, ALL_FINDINGS])
     if done is None:
         return unreadable("ooxml", why)
     try:

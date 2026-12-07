@@ -373,6 +373,7 @@ make_fake_validators() {
   mkdir -p "$T/validators/bin"
   cat > "$T/validators/bin/ooxml-validator" <<'EOF2'
 #!/bin/sh
+echo "$*" > "$FAKE_OOXML.args"
 cat "$FAKE_OOXML"
 EOF2
   cat > "$T/validators/bin/odfvalidator" <<'EOF2'
@@ -448,6 +449,16 @@ test_known_finding_passes() {
   outcome=$(FAKE_OOXML=$T/ooxml.json CASE_VALIDATE=ooxml CASE_MATCH_1='word/document.xml Harness75' in_check_sh saved_outcome "$doc")
   [ "$outcome" = "saved-as-expected | validate ooxml: x2t-app-empty-vector x1" ] || { echo "     $outcome"; return 1; }
   grep -q $'\tknown\tx2t-app-empty-vector\t' "$T/known/validate.txt"
+}
+
+# OOXML-Validator stops at 1000 findings a file unless asked for all.
+test_ooxml_asked_for_all() {
+  local doc=$T/all/edit.docx
+  mkdir -p "$T/all"
+  make_docx "$doc" || return 1
+  echo '[]' > "$T/all.json"
+  FAKE_OOXML=$T/all.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$doc" > /dev/null || return 1
+  [ "$(cat "$T/all.json.args")" = "$doc Microsoft365 --all" ] || { echo "     $(cat "$T/all.json.args")"; return 1; }
 }
 
 test_new_finding_fails() {
@@ -733,6 +744,7 @@ check_with "pdffonts mutool pdftotext" "pdf-structure: its outcomes" test_pdf_st
 check "the table of pdffonts reads from its right end" test_pdf_font_table
 check "validators: a known finding does not fail the case" test_known_finding_passes
 check "validators: a new finding fails the case, named" test_new_finding_fails
+check "validators: OOXML-Validator is asked for every finding" test_ooxml_asked_for_all
 check "validators: a known message on another part or format is new" test_known_entry_is_narrow
 check "validators: a cut or partless package is new" test_broken_package_fails
 check "validators: a Fatal of odfvalidator is new" test_odf_fatal_fails
