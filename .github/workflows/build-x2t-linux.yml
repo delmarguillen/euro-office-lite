@@ -14,6 +14,10 @@ name: Build x2t Linux x64 from source (measurement)
 
 on:
   workflow_dispatch:
+  # A manual run needs the workflow on the default branch, which this one is
+  # not on yet: until then, a push to its branch starts it.
+  push:
+    branches: [feat/132-x2t-own-linux]
 
 permissions:
   contents: read
