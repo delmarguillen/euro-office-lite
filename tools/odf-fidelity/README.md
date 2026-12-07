@@ -23,7 +23,7 @@ python3 tools/odf-fidelity/compare.py OUT/rt fidelity.docx fidelity.xlsx fidelit
 Needs python-docx, openpyxl, python-pptx, Pillow and lxml. x2t is looked up as
 `x2t-x86_64-unknown-linux-gnu` in the folder given.
 
-## Extra fixtures and cross reads (#113)
+## Extra fixtures and cross reads
 
 ```
 python3 tools/odf-fidelity/gen_extra.py OUT/src
