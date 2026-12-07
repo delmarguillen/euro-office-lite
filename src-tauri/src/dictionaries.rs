@@ -69,11 +69,8 @@ pub fn split_request(path: &str) -> Option<(String, String)> {
 // de_AT and de_CH ship the same hyphenation patterns as de_DE upstream; only the
 // two header comment lines naming the file and the language differ. nn_NO's
 // hyph_nn_NO.dic is byte-for-byte nb_NO's hyph_nb_NO.dic.
-const HYPHENATION_ALIASES: &[(&str, &str)] = &[
-    ("de_AT", "de_DE"),
-    ("de_CH", "de_DE"),
-    ("nn_NO", "nb_NO"),
-];
+const HYPHENATION_ALIASES: &[(&str, &str)] =
+    &[("de_AT", "de_DE"), ("de_CH", "de_DE"), ("nn_NO", "nb_NO")];
 
 // The folder whose patterns answer <folder>/hyph_<folder>.dic, when that is an
 // aliased language. Spellcheck files never match: their names do not start
@@ -354,7 +351,10 @@ mod tests {
     fn refuses_traversal_around_a_hyphenation_file() {
         assert_eq!(split_request("dictionaries/../hyph_de_CH.dic"), None);
         assert_eq!(split_request("dictionaries/de_CH/../hyph_de_CH.dic"), None);
-        assert_eq!(split_request("dictionaries/de_CH/../../hyph_de_CH.dic"), None);
+        assert_eq!(
+            split_request("dictionaries/de_CH/../../hyph_de_CH.dic"),
+            None
+        );
         assert_eq!(split_request("dictionaries/de_CH/..hyph_de_CH.dic"), None);
         assert_eq!(split_request("dictionaries/de_CH/hyph_de_CH.dic/.."), None);
     }
@@ -550,10 +550,14 @@ mod tests {
     #[test]
     fn a_file_without_an_encoding_line_is_not_hyphenation_patterns() {
         assert!(!is_hyphenation_dictionary(b""));
-        assert!(!is_hyphenation_dictionary(b"<!DOCTYPE html><html lang=\"es\">"));
+        assert!(!is_hyphenation_dictionary(
+            b"<!DOCTYPE html><html lang=\"es\">"
+        ));
         assert!(!is_hyphenation_dictionary(b"\x00\x01\x02UTF-8\n"));
         assert!(!is_hyphenation_dictionary(b"\xff\xfeU\x00T\x00F\x00"));
-        assert!(!is_hyphenation_dictionary(b"Hello world, this is not a dictionary"));
+        assert!(!is_hyphenation_dictionary(
+            b"Hello world, this is not a dictionary"
+        ));
     }
 
     #[test]
@@ -566,9 +570,15 @@ mod tests {
     #[test]
     fn a_broken_user_hyphenation_file_counts_as_absent() {
         assert_eq!(accept_user_bytes("hyph_de_CH.dic", Vec::new()), None);
-        assert_eq!(accept_user_bytes("hyph_de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
         assert_eq!(
-            accept_user_bytes("hyph_de_CH.dic", b"Hello world, this is not a dictionary".to_vec()),
+            accept_user_bytes("hyph_de_CH.dic", b"<!DOCTYPE html>".to_vec()),
+            None
+        );
+        assert_eq!(
+            accept_user_bytes(
+                "hyph_de_CH.dic",
+                b"Hello world, this is not a dictionary".to_vec()
+            ),
             None
         );
     }
@@ -576,7 +586,10 @@ mod tests {
     #[test]
     fn a_valid_user_file_is_served() {
         let patterns = b"UTF-8\nLEFTHYPHENMIN 2\n.ab1".to_vec();
-        assert_eq!(accept_user_bytes("hyph_de_CH.dic", patterns.clone()), Some(patterns));
+        assert_eq!(
+            accept_user_bytes("hyph_de_CH.dic", patterns.clone()),
+            Some(patterns)
+        );
         let aff = b"SET UTF-8\nTRY esiaonrtlc".to_vec();
         assert_eq!(accept_user_bytes("de_CH.aff", aff.clone()), Some(aff));
         let dic = b"49435\nabandon".to_vec();
@@ -585,7 +598,10 @@ mod tests {
 
     #[test]
     fn a_user_spellcheck_file_with_html_counts_as_absent() {
-        assert_eq!(accept_user_bytes("de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
+        assert_eq!(
+            accept_user_bytes("de_CH.dic", b"<!DOCTYPE html>".to_vec()),
+            None
+        );
     }
 
     // The bundle is judged by the requested name: de_DE's patterns answer
