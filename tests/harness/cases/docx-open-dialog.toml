@@ -6,5 +6,7 @@ generate = "mkdocx.py 1"
 input = "dialog.docx"
 action = "start-open-dialog"
 keys_before = "ctrl+o"
+# The path goes into the Open dialog, not into another window of the app.
+dialog_match = 'Open'
 expect = "opens"
 screenshot = "on-failure"

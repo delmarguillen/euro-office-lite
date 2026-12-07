@@ -202,6 +202,30 @@ generate_expected() {
   generate "$spec" "$(expected_file "$1")" "$(case_value expected_sha256)"
 }
 
+# case_dialog PID: "ID TEXT" of the first dialog of PID whose text has the
+# dialog_match of the case, an extended regex; the first dialog when the case
+# gives none. A window that is not the dialog the case waits for is passed over.
+case_dialog() {
+  local pattern id text
+  pattern=$(case_value dialog_match)
+  while read -r id text; do
+    [ -n "$pattern" ] && ! grep -Eq -- "$pattern" <<< "$text" && continue
+    echo "$id $text"
+    return 0
+  done < <(dialogs_of "$1")
+  return 1
+}
+
+has_case_dialog() { case_dialog "$1" >/dev/null; }
+
+# note_other_dialogs PID: the dialogs of PID, when none is the one of the case.
+note_other_dialogs() {
+  local others
+  others=$(dialogs_of "$1" | cut -d' ' -f2- | paste -sd ';' -)
+  [ -n "$others" ] && note "other dialogs: $others"
+  return 0
+}
+
 observe_rejection() {
   local pid=$1 doc=$2 sha_before=$3 log_file=$4 dialog
   note "log: $(grep -m1 -E '\[OPEN\] (markdown )?failed' "$log_file")"
@@ -357,11 +381,12 @@ save_as_pdf() {
   local pid=$1 pdf=$2 log_file=$3 dialog
   rm -f "$pdf"
   send_keys_to "$pid" ctrl+shift+s
-  if ! wait_for 20 has_dialog "$pid"; then
+  if ! wait_for 20 has_case_dialog "$pid"; then
     OBSERVED=export-no-dialog
+    note_other_dialogs "$pid"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
+  dialog=$(case_dialog "$pid")
   note "dialog: '${dialog#* }'"
   type_save_path "${dialog%% *}" "$pdf"
   # The first export of a fresh install builds the font cache before it writes.
@@ -369,6 +394,7 @@ save_as_pdf() {
   if ! has_content "$pdf"; then
     OBSERVED=export-not-written
     note "log: $(grep -m1 'SaveAs failed' "$log_file")"
+    note "windows: $(windows_report "$pid")"
     return 1
   fi
   wait_file_settled "$pdf"
@@ -889,12 +915,12 @@ observe_second() {
     return
   fi
   note "second: $(grep -m1 "$ELSEWHERE_LINE" "$log_file")"
-  if ! wait_for 20 has_dialog "$second"; then
+  if ! wait_for 20 has_case_dialog "$second"; then
     OBSERVED=second-refused-without-dialog
     note "windows of the second app: $(windows_report "$second")"
     return
   fi
-  dialog=$(dialogs_of "$second" | head -1)
+  dialog=$(case_dialog "$second")
   note "dialog: '${dialog#* }'"
   OBSERVED=second-refused-open-elsewhere
 }
@@ -953,14 +979,14 @@ open_twice() {
 start_screen_ready() { has_recovery_candidates "$1"; }
 
 # press_until_dialog PID KEYS: gives the start screen the focus and presses
-# KEYS, up to three times, until the app shows a dialog. A page that has just
-# loaded may not have the focus of the window yet.
+# KEYS, up to three times, until the app shows the dialog of the case. A page
+# that has just loaded may not have the focus of the window yet.
 press_until_dialog() {
   local pid=$1 keys=$2 try
   for try in 1 2 3; do
     focus_start_screen "$pid"
     send_keys "$keys"
-    wait_for 7 has_dialog "$pid" && return 0
+    wait_for 7 has_case_dialog "$pid" && return 0
   done
   return 1
 }
@@ -979,7 +1005,7 @@ open_with_dialog() {
     note "windows: $(windows_report "$pid")"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
+  dialog=$(case_dialog "$pid")
   note "dialog: '${dialog#* }'"
   type_open_path "${dialog%% *}" "$doc"
 }

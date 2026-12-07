@@ -394,6 +394,25 @@ test_bad_signature_stops() {
   [ $? -eq 2 ] && [ ! -f "$T/run-badsig/result.json" ]
 }
 
+# case_dialog CASE: the dialog of a live pid (this shell's) that the case
+# waits for, through mac/lib.sh and the fake windows.applescript.
+case_dialog_of() {
+  (
+    . "$MAC/run.sh"
+    read_case "$HARNESS/cases/$1.toml" || exit 1
+    case_dialog $$
+  )
+}
+
+# A sheet with no name is known by the text windows.applescript gives it; a
+# dialog without the text of the case is passed over.
+test_dialog_is_known_by_its_text() {
+  local panel='Save As: / Tags: / Where: / Cancel / Save'
+  [ "$(FAKE_DIALOG=$panel case_dialog_of docx-export-pdf)" = "2 $panel" ] || return 1
+  ! FAKE_DIALOG='Could not open file / OK' case_dialog_of docx-export-pdf >/dev/null || return 1
+  [ "$(FAKE_DIALOG='Cancel / Open' case_dialog_of docx-open-dialog)" = "2 Cancel / Open" ]
+}
+
 test_rejection_with_dialog() {
   FAKE_APP_MODE=fail FAKE_DIALOG="Cannot open" run_mac docx-encrypted --out "$T/run-reject" || return 1
   [ "$(result_value "$T/run-reject" docx-encrypted observed)" = rejected-with-dialog ] || return 1
@@ -466,6 +485,7 @@ check "install from .dmg, open, quit" test_install_and_open
 check "a case for Linux is skipped by mac/run.sh without starting the app" test_linux_case_is_skipped
 check "a failed codesign --verify stops the run" test_bad_signature_stops
 check "a refused file with a dialog" test_rejection_with_dialog
+check "a dialog is known by its text, and another one is passed over" test_dialog_is_known_by_its_text
 check "a failed case gets a screenshot and exit 1" test_failure_takes_screenshot
 check "an app that ignores quit is killed" test_close_falls_back_to_kill
 check "the run refuses to start while the app runs" test_refuses_while_running

@@ -248,6 +248,24 @@ test_do_without_page_is_a_probe_failure() {
   [[ $outcome == "probe-failed | do: the inspector on port "*" named no page" ]]
 }
 
+# --- the dialog a case waits for ------------------------------------------------------
+
+# Prints the dialog of the case named in CASE_DIALOG_MATCH among two windows.
+case_dialog_outcome() {
+  dialogs_of() { printf '%s\n' '7 Could not open file' '9 Save File'; }
+  CASE[dialog_match]=$CASE_DIALOG_MATCH
+  case_dialog 1 || echo none
+}
+
+# The match is an extended regex and case matters: Open is not the "open" of
+# a failed open.
+test_dialog_of_the_case() {
+  [ "$(CASE_DIALOG_MATCH=Save in_run_sh case_dialog_outcome)" = "9 Save File" ] || return 1
+  [ "$(CASE_DIALOG_MATCH= in_run_sh case_dialog_outcome)" = "7 Could not open file" ] || return 1
+  [ "$(CASE_DIALOG_MATCH=Open in_run_sh case_dialog_outcome)" = none ] || return 1
+  [ "$(CASE_DIALOG_MATCH='not open' in_run_sh case_dialog_outcome)" = "7 Could not open file" ]
+}
+
 # --- the tip of the presentation editor ----------------------------------------------
 
 # Prints what close_feature_tip logged, with OUT in the folder of the test.
@@ -551,6 +569,7 @@ check "a probe file that is not there: probe-failed" test_missing_probe_file
 check "a do that answers OK goes on" test_do_ok
 check "a do that throws: do-failed with its reason" test_do_error_fails
 check "a do the inspector never ran: probe-failed" test_do_without_page_is_a_probe_failure
+check "the dialog of the case is the first whose text has its dialog_match" test_dialog_of_the_case
 check_with node "the Got it of the tip of a presentation is pressed" test_tip_closed_in_a_presentation
 check_with node "no tip, or a tip with another button: nothing pressed, and said" test_no_tip_or_another_button
 check "a document that is not a presentation is not asked for the tip" test_no_tip_outside_a_presentation
