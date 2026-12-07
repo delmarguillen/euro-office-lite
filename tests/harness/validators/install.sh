@@ -24,8 +24,8 @@ die() { say "$*"; exit 1; }
 # The asset of OOXML_TAG for this machine and its sha256.
 ooxml_asset() {
   case $(uname -m) in
-    x86_64) echo 'linux-x64 ' ;;
-    aarch64) echo 'linux-arm64 ' ;;
+    x86_64) echo 'linux-x64\.zip$ 0000000000000000000000000000000000000000000000000000000000000000' ;;
+    aarch64) echo 'linux-arm64\.zip$ 0000000000000000000000000000000000000000000000000000000000000000' ;;
     *) die "no OOXML-Validator for $(uname -m)" ;;
   esac
 }
