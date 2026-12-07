@@ -685,12 +685,12 @@ function Save-FakeDocument {
     New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $row; 'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>' }
 }
 
-# The file name given to the Open or Save As dialog through UI Automation:
+# The file name given to the Open or Save As dialog with window messages:
 # the stand-in takes it as the name typed and Return.
 function Submit-FileDialog([IntPtr]$dialog, [string]$path) {
     $Fake.Typed = $path
     Send-KeyChord ([int[]]@(0x0D))
-    return $true
+    return 'set: Edit id 1001'
 }
 
 # Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns.

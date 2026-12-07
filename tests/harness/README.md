@@ -503,10 +503,11 @@ window, as for `open`.
   seconds later gets a second one.
 - Windows: the click is near the top left corner, under the title bar: the
   bottom of the window can be under the taskbar. The path goes into the
-  name field of the dialog through UI Automation (its AutomationId, 1148
-  in an Open dialog and 1001 in a Save As dialog), and its default button
-  (1) is invoked: no key, no foreground. Typed keys are the fallback. The
-  Save As dialog of `open-export-pdf` gets its name the same way.
+  name field of the dialog with window messages: `WM_SETTEXT` on its first
+  visible Edit, then `WM_COMMAND` with the id of its default button
+  (IDOK), whatever its label. No key and no foreground are needed. Typed
+  keys are the fallback, and the detail of the case says which was used.
+  The Save As dialog of `open-export-pdf` gets its name the same way.
 - macOS: the click is near the top left corner (`mac/corner.applescript`);
   the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
   and a second Return opens it.
