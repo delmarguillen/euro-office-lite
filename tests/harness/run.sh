@@ -652,6 +652,31 @@ case_has_edit() {
   [ -n "$(case_value keys_before)$(case_value type)$(case_value keys_after)$(case_value button)" ]
 }
 
+# A presentation the case types into: on Linux it starts with the inspector,
+# which presses the Got it of the tip of a fresh profile (close_feature_tip).
+is_presentation_edit() {
+  case_has_edit || return 1
+  [[ $(case_value input) =~ \.(pptx|ppsx|potx|ppt|pps|odp|otp)$ ]]
+}
+
+# The case needs the inspector: it asks the page, or edits a presentation.
+wants_inspector() { [ -n "$(case_value probe)" ] || is_presentation_edit; }
+
+# press_in_page SPEC: evaluates a function of probes/ that presses something
+# in the page and answers OK, a few times 2 s apart while it throws: the page
+# may not show it yet. Fails when it never answered OK.
+press_in_page() {
+  local file=$OUT/.press.js answer i
+  [ -f "$HARNESS_INSPECT" ] || return 1
+  write_probe "$1" "$file" || return 1
+  for (( i = 0; i < 3; i++ )); do
+    answer=$(evaluate_js "$file" 2>/dev/null)
+    [[ $answer == OK* ]] && return 0
+    sleep 2
+  done
+  return 1
+}
+
 # write_probe SPEC OUT: SPEC is "FILE ARGS", FILE a function in probes/.
 write_probe() {
   local name args
@@ -1071,9 +1096,9 @@ run_case() {
   fi
   cp "$source" "$doc"
   sha_before=$(sha256_of "$doc")
-  # Only a case with a probe starts the app with its inspector open.
+  # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
-  [ -n "$(case_value probe)" ] && mapfile -t LAUNCH_ENV < <(inspector_env)
+  wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
   # A start-open-dialog case starts with no document and opens it from there.
   launch_file=$doc
   [ "$(case_value action)" = start-open-dialog ] && launch_file=""

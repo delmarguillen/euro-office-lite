@@ -457,7 +457,8 @@ remote inspector of WebKitGTK: the app is started with
 interface (ports `$HARNESS_INSPECT_SOCKET_PORT` and `$HARNESS_INSPECT_PORT`,
 2999 and 3000 by default), and `evaluate.py` evaluates JavaScript in its
 page with the protocol code of `ci/eo-inspect.py`. The app needs no change
-for it, and only a case with a `probe` is started that way. The case is
+for it, and only a case with a `probe`, or one that types into a
+presentation, is started that way. The case is
 judged by lines of text the page gives, not by the bytes of a saved file and
 not by a screenshot. Windows and macOS have no such channel: these cases
 have `platforms = "linux"`.
@@ -477,6 +478,11 @@ have `platforms = "linux"`.
 - `edit-kill-recover` with a `probe`: once the start screen has the document
   to offer, `do_after_restart` presses Recover, the case waits for the
   editor and the probe asks it for the document.
+- A case that types into a presentation: the editor of a fresh profile shows
+  a "New: GIF playback in slideshow mode" tip over the slide, which takes the
+  click and the keys. Before the click in the middle of the window,
+  `focus_document` presses its "Got it" with `press-tip.js`, as the macOS
+  harness does by its accessible name.
 
 A probe reads names of sdkjs that are not a public API. It takes each of
 them with `need(ROOT, "a.b")`, which throws an error that names the first
@@ -525,6 +531,7 @@ start-screen.js            start=shown                      or hidden behind an 
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
+| `press-tip.js LABEL` | for the harness: presses the button of the tip shown over the editor, when its text is LABEL (`+` for a space) |
 
 ### The structure of a PDF (Linux)
 
