@@ -10,5 +10,6 @@ check = "zip-match"
 match_1 = 'word/document.xml Harness75edit'
 match_2 = 'word/document.xml Paragraph 0: the quick brown fox'
 match_3 = 'word/document.xml Paragraph 2: the quick brown fox'
+validate = "ooxml"
 expect = "saved-as-expected"
 screenshot = "on-failure"

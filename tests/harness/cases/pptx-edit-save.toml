@@ -11,5 +11,6 @@ type = " Harness75pptx"
 check = "zip-match"
 match_1 = 'ppt/slides/slide1.xml Harness75pptx'
 match_2 = 'ppt/slides/slide1.xml Harness slide text'
+validate = "ooxml"
 expect = "saved-as-expected"
 screenshot = "on-failure"

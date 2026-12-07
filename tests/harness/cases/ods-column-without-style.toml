@@ -12,6 +12,7 @@ keys_after = "Return"
 check = "zip-match"
 match_1 = 'content.xml office:value="1234.5"'
 match_2 = 'content.xml <table:table-row[^>]*><table:table-cell[^>]*><text:p>Harness98</text:p>'
+validate = "odf"
 expect = "saved-as-expected"
 control_expect = "saved-missing-content"
 screenshot = "on-failure"
