@@ -221,6 +221,20 @@ jobs:
           name: installer-${{ matrix.target }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
 
+      # The Store package is packed from the executable and the resources the
+      # installer was built from, as in the Windows dev build.
+      - name: Stage MSIX layout
+        shell: pwsh
+        run: .\scripts\stage-msix.ps1 -Target ${{ matrix.target }} -OutDir (Join-Path $env:RUNNER_TEMP "msix-layout")
+
+      - name: Upload MSIX layout
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-layout-${{ matrix.target }}
+          path: ${{ runner.temp }}/msix-layout
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -229,6 +243,65 @@ jobs:
           path: |
             ${{ runner.temp }}/doctrenderer-build.log
             ${{ runner.temp }}/tauri-build.log
+
+  # The unsigned Store bundle of the release, an artifact of the run to upload
+  # to Partner Center by hand. Without the Partner Center values in the
+  # manifest it is skipped with a warning that names them; the release does
+  # not wait for it.
+  package-msix:
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check Partner Center identity
+        id: identity
+        shell: pwsh
+        run: |
+          . .\scripts\msix-common.ps1
+          $pending = @(Get-PendingIdentity "src-tauri\msix\Package.appxmanifest")
+          foreach ($value in $pending) {
+            Write-Host "::warning::Store bundle skipped: Package.appxmanifest lacks $value"
+          }
+          "ready=$(($pending.Count -eq 0).ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - name: Download MSIX layouts
+        if: steps.identity.outputs.ready == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: msix-layout-*
+          path: ${{ runner.temp }}/msix-layout
+
+      - name: Setup winapp CLI
+        if: steps.identity.outputs.ready == 'true'
+        uses: microsoft/setup-WinAppCli@9288bd0729bd3f71e2ed1b9eb247dc91470b824e # v0.3
+        with:
+          version: v0.8.0
+
+      - name: Pack the Store bundle
+        if: steps.identity.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $layouts = Join-Path $env:RUNNER_TEMP "msix-layout"
+          .\scripts\package-msix.ps1 -Kind Store `
+            -X64Dir (Join-Path $layouts "msix-layout-x86_64-pc-windows-msvc") `
+            -Arm64Dir (Join-Path $layouts "msix-layout-aarch64-pc-windows-msvc") `
+            -OutDir (Join-Path $env:RUNNER_TEMP "msix-store")
+
+      - name: Upload Store bundle
+        if: steps.identity.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-store-unsigned
+          path: ${{ runner.temp }}/msix-store/*store-unsigned.msixbundle
+          if-no-files-found: error
 
   build-macos:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.frontend_only }}
