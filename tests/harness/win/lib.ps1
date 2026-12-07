@@ -423,6 +423,7 @@ function Set-Foreground([IntPtr]$window) {
     # what kept the foreground.
     if ($ClearsDesktop) {
         try {
+            Stop-WslPrompt
             Close-ShellPanels
         } catch {
             Write-Log ('the Start menu or the Search panel could not be closed: ' + $_.Exception.Message)
@@ -570,6 +571,16 @@ function Get-ForegroundShellPanel {
 
 function Test-ShellPanelClosed {
     return ($null -eq (Get-ForegroundShellPanel))
+}
+
+# The windows-11-arm image can open a console of wsl.exe at any moment ("must
+# be updated ... Press any key to install"), which takes the foreground and the
+# keys of a case. The harness does not use WSL: such a process is ended.
+function Stop-WslPrompt {
+    foreach ($process in @(Get-Process -Name 'wsl' -ErrorAction SilentlyContinue)) {
+        Write-Log ('a console of WSL is open, ending wsl.exe (pid {0})' -f $process.Id)
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # Closes the Start menu or the Search panel while it has the foreground, and

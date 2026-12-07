@@ -235,6 +235,10 @@ case ok, 1 some case failed, 2 the harness could not run.
   that follows. Before the click in the middle of the window and before
   Ctrl+S, run.ps1 presses its button through the page (`probes/close-tip.js`),
   by its class and not by its label.
+- On windows-11-arm a console of `wsl.exe` ("Windows Subsystem for Linux
+  must be updated ... Press any key") can open at any moment and take the
+  foreground and the keys of a case. With `-ClearDesktop`, before taking the
+  foreground for the app, run.ps1 and upgrade.ps1 end any `wsl.exe`.
 
 ### The debugging channel (Windows)
 
