@@ -43,6 +43,7 @@ mod save_images;
 mod save_space;
 mod save_target;
 mod staged_output;
+mod store_migration;
 mod temp_layout;
 #[cfg(test)]
 mod template_round_trip_tests;
@@ -373,14 +374,38 @@ fn copy_source(state: &AppState, src_path: &str) -> Result<std::path::PathBuf, S
     Ok(state.temp_dir.join("insert_tmp").join("media").join(name))
 }
 
+// On the first start as a Store package, copies the settings the installer
+// version left in its data folder. None when there is nothing to do.
+#[cfg(target_os = "windows")]
+fn migrate_installer_data(
+    installer_identifier: &str,
+    store_identifier: &str,
+) -> Option<store_migration::Outcome> {
+    if !packaged::is_packaged() {
+        return None;
+    }
+    let installer_dir = store_migration::roaming_dir(installer_identifier)?;
+    let store_dir = store_migration::roaming_dir(store_identifier)?;
+    let sources = store_migration::Sources {
+        files: &[recent::STORE_FILE, tauri_plugin_window_state::DEFAULT_FILENAME],
+        folder: dictionaries::DIR_NAME,
+    };
+    store_migration::run_once(&installer_dir, &store_dir, &sources)
+}
+
 fn main() {
     let mut context = tauri::generate_context!();
     // The Store package keeps its settings, web profile and caches apart from
     // the installer version's: Tauri names every data folder after this.
+    #[cfg(target_os = "windows")]
+    let installer_identifier = context.config().identifier.clone();
     if packaged::is_packaged() {
         let identifier = packaged::store_identifier(&context.config().identifier);
         context.config_mut().identifier = identifier;
     }
+    // Before Tauri starts: the window state plugin reads its file as it loads.
+    #[cfg(target_os = "windows")]
+    let migration = migrate_installer_data(&installer_identifier, &context.config().identifier);
 
     // WEBKIT_DISABLE_DMABUF_RENDERER is decided here, before anything starts
     // WebKitGTK (dmabuf_default.rs). A value the user set is left as it is.
@@ -426,6 +451,10 @@ fn main() {
         "packaged={}",
         packaged::package_family_name().unwrap_or("no")
     ));
+    #[cfg(target_os = "windows")]
+    if let Some(outcome) = &migration {
+        log_startup(&outcome.log_line());
+    }
     if let Some(note) = &root_choice.note {
         log_startup(&format!(
             "WARNING: temp folder {} is not the preferred one: {}",

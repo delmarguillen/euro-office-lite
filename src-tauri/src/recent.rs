@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager};
 // The list lives on the start screen, where it has to stay readable at a
 // glance; ten entries fill it without turning into a scrolling history.
 const MAX_ENTRIES: usize = 10;
-const STORE_FILE: &str = "recent-files.json";
+pub const STORE_FILE: &str = "recent-files.json";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct RecentEntry {
