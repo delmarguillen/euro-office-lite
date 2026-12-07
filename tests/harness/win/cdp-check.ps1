@@ -1,4 +1,4 @@
-# cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]
+# cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy | -PolicyOnly]
 #
 # Says whether the page of the installed app answers the debugging protocol
 # of WebView2 on this machine. It starts the app with no document and with
@@ -9,17 +9,20 @@
 # page to Runtime.evaluate. WebView2 ignores the variable in an elevated
 # process; -TryPolicy then tries the same arguments as the policy
 # AdditionalBrowserArguments of HKLM, and leaves it set when it works.
+# -PolicyOnly sets that policy and starts nothing, for a job that found the
+# channel answers only with it.
 # Exit status: 0 the page answers, on 127.0.0.1 only; 1 it does not;
 # 2 the check could not run.
 param(
     [string]$Installer,
     [int]$Port = 9222,
-    [switch]$TryPolicy
+    [switch]$TryPolicy,
+    [switch]$PolicyOnly
 )
 
 $ErrorActionPreference = 'Stop'
 # run.ps1 has parameters of its own, and dot-sourcing it sets them here too.
-$Check = @{ Installer = $Installer; Port = $Port; TryPolicy = $TryPolicy.IsPresent }
+$Check = @{ Installer = $Installer; Port = $Port; TryPolicy = $TryPolicy.IsPresent; PolicyOnly = $PolicyOnly.IsPresent }
 . (Join-Path $PSScriptRoot 'run.ps1')
 $env:HARNESS_CDP_PORT = [string]$Check.Port
 
@@ -142,6 +145,11 @@ function Remove-Policy {
 
 function Invoke-Check {
     if (-not (Test-Windows)) { Stop-Harness 'cdp-check.ps1 starts the Windows app: run it on Windows' }
+    if ($Check.PolicyOnly) {
+        Set-Policy (Get-CdpBrowserArguments)
+        Write-Text ('policy set: ' + $PolicyKey + ' ' + $AppName + '.exe = ' + (Get-CdpBrowserArguments))
+        return 0
+    }
     Test-MachineFree
     if ($Check.Installer) { Install-App $Check.Installer }
     Test-AppInstalled (Get-AppExe)

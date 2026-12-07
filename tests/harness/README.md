@@ -269,6 +269,9 @@ would not get its view.
   how many the page and its editor got (a listener of the capture phase),
   whether they have the focus, and where the foreground went:
   `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
+- The browser process of WebView2 can outlive its app and keep files of
+  its data folder open: before it removes the state, upgrade.ps1 waits 20 s
+  for it and then ends it.
 - WebView2 ignores the variable in an elevated process.
   `win\cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]` starts the
   app once with no document and prints `/json/version`, `/json/list`, the
@@ -500,7 +503,10 @@ window, as for `open`.
   seconds later gets a second one.
 - Windows: the click is near the top left corner, under the title bar: the
   bottom of the window can be under the taskbar. The path goes into the
-  name field of the dialog.
+  name field of the dialog through UI Automation (its AutomationId, 1148
+  in an Open dialog and 1001 in a Save As dialog), and its default button
+  (1) is invoked: no key, no foreground. Typed keys are the fallback. The
+  Save As dialog of `open-export-pdf` gets its name the same way.
 - macOS: the click is near the top left corner (`mac/corner.applescript`);
   the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
   and a second Return opens it.
@@ -772,7 +778,7 @@ The checks, each read from the log of the new version or from the disk:
 | `binary-is-new` | the installed binary has the sha256 of the one in the new package, and not the one the earlier version had. The two packages can have the same version string. Windows reads the exe of the installer with `7z`; without it, the check is only that the exe changed |
 | `started` | the new version, started with no document, gets a window. It is expected in every round. When it does not start, `recover-offered`, `recover-text`, `recent-kept`, `setting-kept` and `log-in-cache` are recorded as failed too |
 | `recover-offered` | the log of the start with no document has `[RECOVER] candidates=N`, N at least 1 |
-| `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name, Windows with ten Tab and a space (`Get-ButtonKeys`); both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
+| `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name. Windows presses it through the page with `start-click.js` when the debugging channel answers (the workflow sets the policy with `cdp-check.ps1 -PolicyOnly`), and otherwise with ten Tab and a space (`Get-ButtonKeys`). Both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
 | `setting-kept` | Linux: the log of that start has `title bar mode=System source=setting`, which the app writes when it reads `title-bar.json`. Windows and macOS, where no start logs a setting: `default-folders.json` is in the config folder of `--to-id` with the bytes it was written with |
 | `log-in-cache` | the log of that start is in the cache folder of the user, not in the temp folder: 0.18.6 moved the logs and the folders of the instances there |
 | `recent-kept` | `recent-files.json` in the config folder of `--to-id` lists the three documents the earlier version opened, each by its own path (`recent_kept.py`, which compares the files themselves, so two spellings of one path match). It is read on the first start of the new version, before Recover: the log only counts the entries the editor gets, and opening a document adds it back, so a count does not show one lost entry |

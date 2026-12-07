@@ -348,12 +348,25 @@ jobs:
             Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
           }
 
+      - name: Open the debugging channel of WebView2
+        # The harness job finds that in this elevated process WebView2 takes
+        # the debugging port only from the policy AdditionalBrowserArguments.
+        # With it upgrade.ps1 presses Recover and Ctrl+Shift+S through the page.
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\cdp-check.ps1'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -PolicyOnly
+          exit $LASTEXITCODE
+
       - name: Run the upgrade test
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 50
         shell: pwsh
         env:
           PREVIOUS: ${{ steps.previous.outputs.path }}
+          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $new = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
           $old = $env:PREVIOUS

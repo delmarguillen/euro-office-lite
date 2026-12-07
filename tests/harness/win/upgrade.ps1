@@ -338,17 +338,52 @@ function Test-BinaryIsNew {
     Add-Check 'binary-is-new' $ok ('installed {0}, earlier version {1}; no 7z to read the exe of the new installer' -f $have, $Upgrade.OldSha)
 }
 
-# Presses Recover on the start screen with the keys Get-ButtonKeys gives,
-# waits for the editor and saves the document under another name with Save
-# As: a recovered document is not saved over its file. The typed word must be
-# in the saved copy. Returns what it saw, 'recovered' when it was there.
-function Get-RecoveredText($run) {
+# What start-click.js answers to Recover, or the error it ended with.
+function Get-RecoverAnswer($run) {
+    try {
+        return [string](Invoke-PageFunction $run 'start-click.js recover')
+    } catch {
+        return $_.Exception.Message
+    }
+}
+
+# Presses Recover through the page, as docx-recover-text does, trying for 30 s
+# while the start screen is not shown yet. False without the debugging
+# channel, or when the page never took it. Recover loads the page again, so
+# the connection is closed after it.
+function Press-RecoverInPage($run) {
+    $answer = ''
+    foreach ($attempt in 1..30) {
+        if (-not (Test-PageChannel)) { break }
+        $answer = Get-RecoverAnswer $run
+        if ($answer.StartsWith('OK')) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ($answer) { Add-Note $run ('Recover through the page: ' + $answer) }
+    Close-Cdp
+    return $answer.StartsWith('OK')
+}
+
+# Presses Recover on the start screen: through the page, or with the keys
+# Get-ButtonKeys gives. Returns pressed or not-in-foreground.
+function Press-Recover($run) {
+    if (Press-RecoverInPage $run) { return 'pressed' }
     $window = Get-MainWindow $run.ProcessId
     if (-not (Set-Foreground $window)) { return 'not-in-foreground' }
     Start-Sleep -Milliseconds 500
     Click-WindowCorner $window
     Start-Sleep -Milliseconds 500
     Send-Keys (Get-ButtonKeys 'Recover')
+    return 'pressed'
+}
+
+# Presses Recover, waits for the editor and saves the document under another
+# name with Save As: a recovered document is not saved over its file. The
+# typed word must be in the saved copy. Returns what it saw, 'recovered' when
+# it was there.
+function Get-RecoveredText($run) {
+    $pressed = Press-Recover $run
+    if ($pressed -ne 'pressed') { return $pressed }
     $ready = Wait-Until 120 { (Read-SharedText $run.Log).Contains('Document ready') }
     if (-not $ready) { return 'recovery-not-opened' }
     Add-Note $run ('log: [RECOVER] replay n=' + (Get-LogValue $run.Log $ReplayPattern))
@@ -501,6 +536,7 @@ function Invoke-Upgrade {
     if (-not $options.Python) { Stop-Harness 'no Python to make the documents' }
     $Upgrade.Python = $options.Python
     Initialize-Native
+    Enable-CdpForApps
     if ($Upgrade.ClearDesktop) {
         $script:ClearsDesktop = $true
         try {
