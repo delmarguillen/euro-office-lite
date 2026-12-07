@@ -577,10 +577,17 @@ function Test-ShellPanelClosed {
 # be updated ... Press any key to install"), which takes the foreground and the
 # keys of a case. The harness does not use WSL: such a process is ended.
 function Stop-WslPrompt {
-    foreach ($process in @(Get-Process -Name 'wsl' -ErrorAction SilentlyContinue)) {
-        Write-Log ('a console of WSL is open, ending wsl.exe (pid {0})' -f $process.Id)
-        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" -ErrorAction SilentlyContinue)) {
+        Write-Log ('a console of WSL is open, ending wsl.exe (pid {0}), started by {1}' -f $process.ProcessId, (Get-ProcessOrigin $process.ParentProcessId))
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
     }
+}
+
+# The name and command line of a process, to say what started another one.
+function Get-ProcessOrigin([int]$processId) {
+    $process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $processId) -ErrorAction SilentlyContinue
+    if (-not $process) { return ('pid {0}, gone' -f $processId) }
+    return ('{0} (pid {1}): {2}' -f $process.Name, $processId, $process.CommandLine)
 }
 
 # Closes the Start menu or the Search panel while it has the foreground, and
