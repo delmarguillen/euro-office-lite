@@ -4,6 +4,7 @@
 build_tools has no target for x2t alone: make.py builds every third-party
 library and every project of the module. This driver runs the same build_tools
 code (same sysroot, same qmake options), but only for what x2t links.
+On macOS it builds with the Xcode of the host and the qmake of macos/fetch-qmake.sh.
 
 Usage: build_x2t.py WORK STAGE...
   WORK   folder with build_tools/ and core/ (see fetch-sources.sh)
@@ -16,7 +17,8 @@ Usage: build_x2t.py WORK STAGE...
          v8          V8 8.9 from source (depot_tools, gn, ninja)
          core        the core projects, up to x2t
 Environment:
-  X2T_PLATFORM    linux_64 (default) or linux_arm64, cross-compiled on an x64 host
+  X2T_PLATFORM    linux_64 (default) or linux_arm64, cross-compiled on an x64 host;
+                  mac_64 or mac_arm64, on a Mac of that architecture
   X2T_SYSROOT=0   build with the compilers of the host instead of the Ubuntu
                   16.04 sysroot of the official builds
   X2T_PROJECTS    build only the core projects whose path holds one of these
@@ -31,7 +33,9 @@ import sys
 VERSION = "10.0.0"
 BUILD = "169"
 
-PLATFORMS = ("linux_64", "linux_arm64")
+PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64")
+# The folder of macos/fetch-qmake.sh, inside build_tools/tools/mac.
+MAC_QT = "qt/5.15.19"
 SHORT_STAGES = ("deps", "x2t")
 FULL_STAGES = ("thirdparty", "v8", "core")
 
@@ -108,6 +112,20 @@ def install_icu_headers(work, platform):
     print("ICU headers: " + str(len(os.listdir(include))) + " files in " + include, flush=True)
 
 
+def finish_mac_x2t(x2t):
+    """What the official macOS x2t gets after the link, with our own signature.
+
+    qmake leaves one search path for the frameworks, @executable_path/../Frameworks.
+    build_tools (mac_correct_rpath_x2t) adds the folder of x2t itself, which is
+    where the zip has them. That changes the file, so it is signed again: ad hoc,
+    with no certificate and no hardened runtime, which would refuse frameworks
+    signed by somebody else.
+    """
+    subprocess.check_call(["install_name_tool", "-add_rpath", "@executable_path", x2t])
+    subprocess.check_call(["codesign", "--force", "--sign", "-", "--identifier", "x2t", x2t])
+    subprocess.check_call(["codesign", "--verify", "--strict", "--verbose=2", x2t])
+
+
 def build_projects(work, platform, projects):
     import qmake
     only = os.environ.get("X2T_PROJECTS", "").split()
@@ -124,6 +142,8 @@ def build_projects(work, platform, projects):
             if os.path.isfile(x2t):
                 os.remove(x2t)
         qmake.make(platform, work + "/" + project)
+        if project.endswith("X2tConverter.pro") and platform.startswith("mac"):
+            finish_mac_x2t(x2t)
 
 
 def main():
@@ -141,8 +161,16 @@ def main():
     if full and platform != "linux_64":
         sys.exit("the full route (" + " ".join(full) + ") is only set up for linux_64")
     build_tools = work + "/build_tools"
-    use_sysroot = os.environ.get("X2T_SYSROOT", "1") != "0"
+    is_mac = platform.startswith("mac")
+    # macOS has no sysroot: the compiler and the SDK are the ones of Xcode.
+    use_sysroot = not is_mac and os.environ.get("X2T_SYSROOT", "1") != "0"
     qt_dir = build_tools + "/tools/linux/" + ("qt_build/Qt-5.9.9" if use_sysroot else "system_qt")
+    options = []
+    if is_mac:
+        qt_dir = build_tools + "/tools/mac/" + MAC_QT
+        # build_tools sets bundle_dylibs itself only for the desktop module. It makes
+        # the projects link frameworks (-framework NAME), which is what the zip holds.
+        options = ["--config", "bundle_dylibs"]
 
     # build_tools reads its options from the 'config' file that configure.py writes,
     # and resolves ./sln.json and ../core from its own folder.
@@ -151,7 +179,7 @@ def main():
                            "--update", "0", "--clean", "0",
                            "--module", "core", "--platform", platform,
                            "--sysroot", "1" if use_sysroot else "0",
-                           "--qt-dir", qt_dir])
+                           "--qt-dir", qt_dir] + options)
     for sub in ("", "/core_common", "/core_common/modules", "/core_common/modules/android"):
         sys.path.insert(0, build_tools + "/scripts" + sub)
     # The CMake of fetch-sources.sh, ahead of the one of the host.

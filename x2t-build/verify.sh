@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Checks a built x2t against the official one, with the files of tools/odf-fidelity:
+# Checks a built x2t against the official one, on Linux and on macOS:
 #   - it starts and prints the expected version,
+#   - on macOS, it loads the frameworks of its own folder and nothing else (verify-macos.sh),
 #   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py),
-#   - the ODF round trip, compared feature by feature (check_fixes.py) between
+#   - the ODF round trip of the 19 files of tests/roundtrip/src, compared feature by
+#     feature (check_fixes.py) between
 #       official  the official zip,
 #       own       the folder with our x2t,
 #       swap      the official zip with only its x2t executable replaced by ours.
 #     swap is left out when the libraries of own are already the official ones,
-#     which is what the short route packages.
-# Writes OUT_DIR/report.md, and OUT_DIR/roundtrip.md with the round trip part alone,
-# to compare two platforms. Fails when the version or a test of own is wrong.
+#     which is what the short route packages. Then the result has to be
+#     tests/roundtrip/expected.md, the same on every platform.
+# Writes OUT_DIR/report.md, and OUT_DIR/roundtrip.md with the round trip part alone.
+# Fails when the version, a test or the round trip of own is wrong.
 # Usage: verify.sh OWN_DIR OFFICIAL_DIR OUT_DIR
-# Needs python-docx, openpyxl, python-pptx, Pillow and lxml; LibreOffice adds three files.
+# Needs python-docx, openpyxl, python-pptx and lxml.
 # Environment:
 #   X2T_EMULATOR   command that runs an x2t of another architecture, for example
 #                  "qemu-aarch64-static -L WORK/build_tools/tools/linux/sysroot/ubuntu16-arm64-sysroot"
@@ -20,13 +23,24 @@ set -uo pipefail
 OWN="$(cd "$1" && pwd)"
 OFFICIAL="$(cd "$2" && pwd)"
 OUT="$(mkdir -p "$3" && cd "$3" && pwd)"
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
 FIDELITY="$REPO/tools/odf-fidelity"
+ROUNDTRIP="$HERE/tests/roundtrip"
 EXPECTED_VERSION="10.0.0.169"
 REPORT="$OUT/report.md"
 FAILED=0
 # The scripts look for the executable under this name, on every architecture.
 SCRIPT_NAME="x2t-x86_64-unknown-linux-gnu"
+
+. "$HERE/lib.sh"
+# What depends on the system: host_name, binary_rows, own_libraries_are_official,
+# library_notes and platform_checks.
+if [ "$(uname -s)" = "Darwin" ]; then
+    . "$HERE/verify-macos.sh"
+else
+    . "$HERE/verify-linux.sh"
+fi
 
 stage() { # SRC DST
     rm -rf "$2"
@@ -37,13 +51,6 @@ stage() { # SRC DST
         chmod +x "$2/x2t"
     fi
     cp "$2/x2t" "$2/$SCRIPT_NAME"
-}
-
-own_libraries_are_official() {
-    local f
-    for f in "$OWN"/*.so*; do
-        cmp -s "$f" "$OFFICIAL/$(basename "$f")" || return 1
-    done
 }
 
 BUILDS="official own"
@@ -61,37 +68,34 @@ else
 fi
 
 version_of() { (cd "$1" && LD_LIBRARY_PATH="$1" ./x2t < /dev/null 2>&1 || true) | tr -d '\r' | grep -m1 -o "Version: .*" | sed 's/[[:space:]]*$//'; }
-max_symbol() { objdump -T "$1" 2>/dev/null | { grep -oE "$2_[0-9]+(\.[0-9]+)*" || true; } | sort -uV | tail -1; }
-elf_machine() { readelf -h "$1" 2>/dev/null | sed -n 's/^ *Machine: *//p'; }
+file_count() { find "$1" -type f | wc -l | tr -d ' '; }
 
 {
     echo "## x2t check"
     echo
-    echo "- Host: $(uname -m), $(. /etc/os-release && echo "$PRETTY_NAME")${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
+    echo "- Host: $(uname -m), $(host_name)${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
     echo "- Libraries of own: $LIBRARIES"
     echo
     echo "| | official | own |"
     echo "|---|---|---|"
     echo "| version line | $(version_of "$OUT/x2t-official") | $(version_of "$OUT/x2t-own") |"
-    echo "| x2t machine | $(elf_machine "$OFFICIAL/x2t") | $(elf_machine "$OWN/x2t") |"
-    echo "| x2t size (bytes) | $(stat -c %s "$OFFICIAL/x2t") | $(stat -c %s "$OWN/x2t") |"
-    echo "| x2t sha256 | $(sha256sum "$OFFICIAL/x2t" | cut -d' ' -f1) | $(sha256sum "$OWN/x2t" | cut -d' ' -f1) |"
-    echo "| x2t highest GLIBC / GLIBCXX | $(max_symbol "$OFFICIAL/x2t" GLIBC) / $(max_symbol "$OFFICIAL/x2t" GLIBCXX) | $(max_symbol "$OWN/x2t" GLIBC) / $(max_symbol "$OWN/x2t" GLIBCXX) |"
-    echo "| files, total size | $(find "$OFFICIAL" -type f | wc -l), $(du -sh "$OFFICIAL" | cut -f1) | $(find "$OWN" -type f | wc -l), $(du -sh "$OWN" | cut -f1) |"
+    echo "| x2t size (bytes) | $(size_of "$OFFICIAL/x2t") | $(size_of "$OWN/x2t") |"
+    echo "| x2t sha256 | $(sha256_of "$OFFICIAL/x2t") | $(sha256_of "$OWN/x2t") |"
+    binary_rows "$OFFICIAL" "$OWN"
+    echo "| files, total size | $(file_count "$OFFICIAL"), $(du -sh "$OFFICIAL" | cut -f1) | $(file_count "$OWN"), $(du -sh "$OWN" | cut -f1) |"
     echo
     if [ "$BUILDS" != "official own" ]; then
-        echo "Highest GLIBC symbol version needed by each library (official / own):"
-        echo
-        for f in "$OWN"/*.so*; do
-            name="$(basename "$f")"
-            echo "- $name: $(max_symbol "$OFFICIAL/$name" GLIBC) / $(max_symbol "$f" GLIBC)"
-        done
-        echo
+        library_notes
     fi
 } > "$REPORT"
 
 if [ "$(version_of "$OUT/x2t-own")" != "Version: $EXPECTED_VERSION" ]; then
     echo "ERROR: own x2t does not report version $EXPECTED_VERSION" | tee -a "$REPORT"
+    FAILED=1
+fi
+
+if ! platform_checks "$OUT" >> "$REPORT"; then
+    echo "ERROR: the check of this system fails with our x2t; see the report"
     FAILED=1
 fi
 
@@ -117,30 +121,14 @@ run_test() { # TITLE SCRIPT WORK_PREFIX
 run_test "PAGE field test" test_page_field.py page-field
 run_test "Header drawing test" test_header_drawing.py header-drawing
 
-# Round trip of the phase 1 files.
+# Round trip of the phase 1 files. They are kept in the repository, written once
+# on Linux (tests/roundtrip/make-fixtures.sh), so that every platform reads the
+# same bytes and none needs LibreOffice.
 SRC="$OUT/src"
 rm -rf "$SRC"
 mkdir -p "$SRC"
-BASE_DECK="$REPO/tests/corpus/slides.pptx" python3 "$FIDELITY/gen_fixtures.py" "$SRC" > /dev/null
-python3 "$FIDELITY/gen_extra.py" "$SRC"
-python3 "$FIDELITY/gen_page_fields.py" "$SRC"
-if command -v soffice > /dev/null; then
-    # Files written by LibreOffice, read by x2t: two percentage and number format
-    # workbooks and a document with two sections.
-    LO_PROFILE="-env:UserInstallation=file://$OUT/lo-profile"
-    for pair in "pct.xlsx ods pct-lo" "numfmt.xlsx ods numfmt-lo" "two-sections-landscape.docx odt two-sections-lo"; do
-        set -- $pair
-        mkdir -p "$OUT/lo"
-        if soffice "$LO_PROFILE" --headless --convert-to "$2" --outdir "$OUT/lo" "$SRC/$1" > /dev/null 2>&1; then
-            mv "$OUT/lo/${1%.*}.$2" "$SRC/$3.$2"
-        else
-            echo "LibreOffice could not convert $1" >> "$REPORT"
-        fi
-    done
-else
-    echo "LibreOffice is not installed: the three files it writes are left out." >> "$REPORT"
-fi
-NAMES="$(cd "$SRC" && ls)"
+cp "$ROUNDTRIP"/src/* "$SRC/"
+NAMES="$(cd "$SRC" && LC_ALL=C ls)"
 
 for build in $BUILDS; do
     if ! (cd "$SRC" && python3 "$FIDELITY/roundtrip.py" "$OUT/x2t-$build" "$OUT/rt-$build" $NAMES) > "$OUT/roundtrip-$build.log" 2>&1; then
@@ -154,7 +142,7 @@ for build in $BUILDS; do
     RT_ARGS="$RT_ARGS $build=$OUT/rt-$build"
 done
 {
-    echo "## ODF round trip, $(echo "$NAMES" | wc -w) files"
+    echo "## ODF round trip, $(echo "$NAMES" | wc -w | tr -d ' ') files"
     echo
 } > "$OUT/roundtrip.md"
 # Warnings go to a log of their own: they name paths of the host, and
@@ -164,6 +152,16 @@ if ! python3 "$REPO/x2t-build/check_fixes.py" $RT_ARGS -- $NAMES >> "$OUT/roundt
     FAILED=1
 fi
 cat "$OUT/roundtrip.md" >> "$REPORT"
+
+# With swap the table has one more column, and expected.md is not about it.
+if [ "$BUILDS" = "official own" ]; then
+    if diff -u "$ROUNDTRIP/expected.md" "$OUT/roundtrip.md" > "$OUT/roundtrip.diff"; then
+        echo "Round trip: the same as tests/roundtrip/expected.md ($(wc -l < "$OUT/roundtrip.md" | tr -d ' ') lines)" | tee -a "$REPORT"
+    else
+        echo "ERROR: the round trip is not tests/roundtrip/expected.md; see roundtrip.diff ($(grep -c '^[-+][^-+]' "$OUT/roundtrip.diff") lines differ)" | tee -a "$REPORT"
+        FAILED=1
+    fi
+fi
 
 echo "Report: $REPORT"
 exit "$FAILED"

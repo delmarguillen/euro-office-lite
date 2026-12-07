@@ -10,6 +10,11 @@ OFFICIAL="$(cd "$2" && pwd)"
 PLATFORM="${3:-linux_64}"
 CORE="$WORK/core"
 
+# On macOS the libraries are frameworks, and ICU is inside one of them.
+if [ "${PLATFORM%%_*}" = "mac" ]; then
+    exec "$(dirname "$0")/macos/use-official-frameworks.sh" "$WORK" "$OFFICIAL" "$PLATFORM"
+fi
+
 # The libraries x2t loads (ADD_DEPENDENCY in X2tConverter.pri).
 LIBS="graphics kernel UnicodeConverter kernel_network Fb2File PdfFile HtmlFile2 EpubFile XpsFile OFDFile DjVuFile doctrenderer DocxRenderer IWorkFile HWPFile StarMathConverter ooxmlsignature"
 

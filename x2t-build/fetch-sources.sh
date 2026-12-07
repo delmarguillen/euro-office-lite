@@ -4,9 +4,12 @@
 #   - the patches of x2t-build/patches on top of core (not with X2T_PATCHES=0),
 #   - the toolchain of the official Linux builds: the Ubuntu 16.04 sysroot (gcc 5.4),
 #     qmake from Qt 5.9.9, CMake 3.30 and the Python that build_tools runs its scripts with.
-# PLATFORM is linux_64 (default) or linux_arm64. arm64 is cross-compiled on an x64
-# host, as build_tools does: the compiler is in the amd64 sysroot, the libraries
-# come from the arm64 sysroot and qmake is the one of the host.
+# PLATFORM is linux_64 (default), linux_arm64, mac_64 or mac_arm64.
+# Linux arm64 is cross-compiled on an x64 host, as build_tools does: the compiler is
+# in the amd64 sysroot, the libraries come from the arm64 sysroot and qmake is the
+# one of the host.
+# macOS is built on a Mac of the same architecture, with its Xcode: there only
+# qmake is fetched (macos/fetch-qmake.sh), and the rest of this file is not used.
 # The sysroots and qmake come from ONLYOFFICE-data/build_tools_data (Git LFS), as in
 # build_tools. For linux_64 there is a replacement when one of them cannot be
 # downloaded: the sysroot is built with make-sysroot.sh, and qmake is the one of the
@@ -23,11 +26,13 @@ PLATFORM="${2:-linux_64}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 case "$PLATFORM" in
-    linux_64 | linux_arm64) ;;
-    *) echo "ERROR: unknown platform $PLATFORM (linux_64 or linux_arm64)" >&2; exit 1 ;;
+    linux_64 | linux_arm64) HOST="Linux x86_64" ;;
+    mac_64) HOST="Darwin x86_64" ;;
+    mac_arm64) HOST="Darwin arm64" ;;
+    *) echo "ERROR: unknown platform $PLATFORM (linux_64, linux_arm64, mac_64 or mac_arm64)" >&2; exit 1 ;;
 esac
-if [ "$(uname -m)" != "x86_64" ]; then
-    echo "ERROR: the build runs on an x64 host; arm64 is cross-compiled" >&2
+if [ "$(uname -sm)" != "$HOST" ]; then
+    echo "ERROR: $PLATFORM is built on a $HOST host, and this one is $(uname -sm)" >&2
     exit 1
 fi
 
@@ -97,6 +102,12 @@ if [ ! -d "$WORK/core/.git" ]; then
     fi
 fi
 log "core: $(git -C "$WORK/core" rev-parse HEAD), tree $(git -C "$WORK/core" rev-parse 'HEAD^{tree}') ($(git -C "$WORK/core" rev-list --count "$CORE_COMMIT"..HEAD) commits on $TAG)"
+
+if [ "${PLATFORM%%_*}" = "mac" ]; then
+    "$HERE/macos/fetch-qmake.sh" "$WORK" "$PLATFORM"
+    log "Sources ready in $WORK"
+    exit 0
+fi
 
 LINUX="$WORK/build_tools/tools/linux"
 QT="$LINUX/qt_build/Qt-5.9.9"

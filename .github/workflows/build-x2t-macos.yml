@@ -1,0 +1,326 @@
+name: Build x2t for macOS from source
+
+# Builds our x2t for macOS arm64 and x64: ONLYOFFICE core v10.0.0.169 plus the
+# patches of x2t-build/patches. See x2t-build/README.md for the steps and for what
+# to do when a job fails.
+# It publishes nothing: no release, no environment, no secrets, no certificates.
+# The results are artifacts and the job summaries.
+#
+#   build    on a Mac of each architecture: boost, the ICU headers, the static
+#            libraries and x2t, linked against the frameworks of the official zip.
+#            First at the tag, to compare the result with the official x2t; then
+#            with the patches. x2t gets an ad hoc signature. Artifact: the
+#            official zip with our x2t.
+#   verify   on a Mac of each architecture: version, libraries loaded, the tests
+#            of the patches and the ODF round trip against the official x2t.
+#   compare  a push builds each platform on two runners (copies a and b); their
+#            x2t must be the same file.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms to build
+        type: choice
+        options: [both, mac_arm64, mac_64]
+        default: both
+      twice:
+        description: Build each platform on two runners and compare the results
+        type: boolean
+        default: false
+  # workflow_dispatch only works from the default branch: a push to this branch
+  # builds both platforms, twice.
+  push:
+    branches: [feat/132-x2t-own-linux]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-x2t-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The public repository, whose 'dependencies' release holds the official zips.
+  OFFICIAL_ZIP_REPO: delmarguillen/euro-office-lite
+
+jobs:
+  plan:
+    name: Platforms to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      platforms: ${{ steps.pick.outputs.platforms }}
+      copies: ${{ steps.pick.outputs.copies }}
+    steps:
+      - name: Pick the platforms and the copies
+        id: pick
+        env:
+          WANTED: ${{ inputs.platforms || 'both' }}
+          TWICE: ${{ github.event_name == 'push' || inputs.twice }}
+        run: |
+          case "$WANTED" in
+            mac_arm64 | mac_64) echo "platforms=[\"$WANTED\"]" >> "$GITHUB_OUTPUT" ;;
+            *) echo 'platforms=["mac_arm64","mac_64"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+          if [ "$TWICE" = "true" ]; then
+            echo 'copies=["a","b"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'copies=["a"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: x2t for ${{ matrix.platform }} (${{ matrix.copy }})
+    needs: plan
+    # Each architecture is built on a Mac of its own: build_tools builds for the
+    # host, and the checks of the zip run the x2t that was just built.
+    runs-on: ${{ matrix.platform == 'mac_64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+        copy: ${{ fromJSON(needs.plan.outputs.copies) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          COPY: ${{ matrix.copy }}
+        run: |
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          # Copy a keeps the plain artifact names; copy b only exists to be compared.
+          if [ "$COPY" = "a" ]; then
+            echo "SUFFIX=" >> "$GITHUB_ENV"
+          else
+            echo "SUFFIX=-$COPY" >> "$GITHUB_ENV"
+          fi
+          x2t-build/ci/platform.sh "$PLATFORM"
+          x2t-build/ci/prepare-macos.sh "$RUNNER_TEMP/x2t-logs"
+
+      - name: Start the memory and disk monitor
+        run: |
+          nohup x2t-build/ci/monitor.sh "$LOGS/monitor.csv" "$WORK" > /dev/null 2>&1 &
+          disown
+
+      - name: Download the official x2t
+        run: x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$RUNNER_TEMP" "$WORK/official"
+
+      - name: Fetch sources and qmake
+        env:
+          X2T_PATCHES: "0"
+        run: x2t-build/ci/stage.sh "$LOGS" fetch-sources x2t-build/fetch-sources.sh "$WORK" "$X2T_PLATFORM"
+
+      - name: Build boost and fetch the ICU headers
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" official-libs x2t-build/use-official-libs.sh "$WORK" "$WORK/official" "$X2T_PLATFORM"
+          x2t-build/ci/stage.sh "$LOGS" deps python3 x2t-build/build_x2t.py "$WORK" deps
+          echo "- Third-party folder (boost and the ICU headers): $(du -sh "$WORK/core/Common/3dParty" | cut -f1), of which boost $(du -sh "$WORK/core/Common/3dParty/boost" | cut -f1)" >> "$LOGS/facts.md"
+
+      - name: Build x2t at the tag
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" x2t-at-tag python3 x2t-build/build_x2t.py "$WORK" x2t
+          mkdir -p "$RUNNER_TEMP/at-tag"
+          cp "$WORK/core/build/bin/$X2T_PLATFORM/x2t" "$RUNNER_TEMP/at-tag/x2t-at-tag-macos-$ARCH"
+
+      # A report, not a check: the signatures alone make the two files different.
+      - name: Compare x2t at the tag with the official one
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" compare-official python3 x2t-build/macos/compare_official.py "$WORK/core/build/bin/$X2T_PLATFORM/x2t" "$WORK/official/x2t" ||
+            echo "::warning::the comparison with the official x2t could not be made"
+          cat "$LOGS/compare-official.log"
+          echo "- x2t at the tag against the official one: $(tail -1 "$LOGS/compare-official.log")" >> "$LOGS/facts.md"
+
+      - name: Build x2t with all the patches
+        run: |
+          x2t-build/apply-patches.sh "$WORK"
+          x2t-build/ci/stage.sh "$LOGS" x2t-patched python3 x2t-build/build_x2t.py "$WORK" x2t
+
+      - name: Compare with the known result
+        id: known
+        continue-on-error: true
+        run: |
+          STATUS=0
+          x2t-build/ci/stage.sh "$LOGS" known x2t-build/check-known.sh "$WORK" "$X2T_PLATFORM" || STATUS=$?
+          cat "$LOGS/known.log"
+          echo "- With all the patches: $(tail -1 "$LOGS/known.log")" >> "$LOGS/facts.md"
+          exit "$STATUS"
+
+      - name: Package
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" package x2t-build/package-x2t.sh "$RUNNER_TEMP/$OFFICIAL_ZIP" "$WORK/core/build/bin/$X2T_PLATFORM/x2t" "$RUNNER_TEMP/dist/$OWN_ZIP"
+          cat "$LOGS/package.log"
+          {
+            echo "- core/build after the build: $(du -sh "$WORK/core/build" | cut -f1); whole core folder: $(du -sh "$WORK/core" | cut -f1)"
+            echo "- qmake and its mkspecs: $(du -sh "$WORK/build_tools/tools/mac/qt" | cut -f1)"
+            echo "- Core: $(git -C "$WORK/core" rev-list --count 76af764fcb777291098c73728044249b6893af6a..HEAD) patches, tree $(git -C "$WORK/core" rev-parse 'HEAD^{tree}')"
+            sed 's/^/- /' "$LOGS/package.log"
+          } >> "$LOGS/facts.md"
+
+      - name: Check the zip
+        id: zip
+        continue-on-error: true
+        run: |
+          STATUS=0
+          x2t-build/ci/stage.sh "$LOGS" check-zip x2t-build/macos/check-zip.sh "$RUNNER_TEMP/dist/$OWN_ZIP" "$RUNNER_TEMP/$OFFICIAL_ZIP" || STATUS=$?
+          cat "$LOGS/check-zip.log"
+          echo "- Zip: $(tail -1 "$LOGS/check-zip.log")" >> "$LOGS/facts.md"
+          exit "$STATUS"
+
+      - name: Upload x2t
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-own-macos-${{ env.ARCH }}${{ env.SUFFIX }}
+          path: |
+            ${{ runner.temp }}/dist/${{ env.OWN_ZIP }}
+            ${{ runner.temp }}/dist/${{ env.OWN_ZIP }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      # Not a result: it is kept to look into what differs from the official x2t.
+      - name: Upload x2t as built at the tag
+        if: always() && matrix.copy == 'a'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-at-tag-macos-${{ env.ARCH }}
+          path: ${{ runner.temp }}/at-tag
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          echo "- qmake: $(cat "$WORK/qmake-source.txt" 2> /dev/null || echo "not fetched")" >> "$LOGS/facts.md"
+          x2t-build/ci/summary.sh "Job build, $X2T_PLATFORM, copy ${{ matrix.copy }}" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-build-macos-${{ env.ARCH }}${{ env.SUFFIX }}
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14
+
+      - name: Fail when a check did not pass
+        if: steps.known.outcome == 'failure' || steps.zip.outcome == 'failure'
+        run: |
+          echo "::error::known result: ${{ steps.known.outcome }}, zip: ${{ steps.zip.outcome }}. See x2t-build/README.md."
+          exit 1
+
+  verify:
+    name: Check x2t for ${{ matrix.platform }}
+    needs: [plan, build]
+    # Also after a build whose checks failed: it uploads its zip before failing.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ${{ matrix.platform == 'mac_64' && 'macos-15-intel' || 'macos-15' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the runner
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          x2t-build/ci/platform.sh "$PLATFORM"
+          mkdir -p "$RUNNER_TEMP/x2t-logs" "$RUNNER_TEMP/x2t-work"
+          echo "LOGS=$RUNNER_TEMP/x2t-logs" >> "$GITHUB_ENV"
+          echo "WORK=$RUNNER_TEMP/x2t-work" >> "$GITHUB_ENV"
+          nohup x2t-build/ci/monitor.sh "$RUNNER_TEMP/x2t-logs/monitor.csv" "$RUNNER_TEMP/x2t-work" > /dev/null 2>&1 &
+          disown
+
+      - name: Download our x2t
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: x2t-own-macos-${{ env.ARCH }}
+          path: ${{ runner.temp }}/dist
+
+      - name: Unpack our x2t and the official one
+        run: |
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c "$OWN_ZIP.sha256")
+          mkdir -p "$WORK/own"
+          unzip -q "$RUNNER_TEMP/dist/$OWN_ZIP" -d "$WORK/own"
+          x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$RUNNER_TEMP" "$WORK/official"
+          echo "- Runner: $(uname -m), macOS $(sw_vers -productVersion); x2t: $(lipo -archs "$WORK/own/x2t"), sha256 $(shasum -a 256 "$WORK/own/x2t" | cut -d' ' -f1)" >> "$LOGS/facts.md"
+
+      - name: Install what the checks need
+        run: |
+          # A virtual environment: the Python of the runner does not let pip install into it.
+          x2t-build/ci/stage.sh "$LOGS" check-tools bash -c '
+            python3 -m venv "$WORK/venv" &&
+            "$WORK/venv/bin/pip" install --quiet python-docx openpyxl python-pptx Pillow lxml &&
+            "$WORK/venv/bin/python3" --version &&
+            "$WORK/venv/bin/pip" freeze'
+          echo "$WORK/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check the result against the official x2t
+        run: x2t-build/ci/stage.sh "$LOGS" verify x2t-build/verify.sh "$WORK/own" "$WORK/official" "$WORK/verify"
+
+      - name: Summary
+        if: always()
+        run: |
+          pkill -f x2t-build/ci/monitor.sh || true
+          x2t-build/ci/summary.sh "Job verify, $X2T_PLATFORM" "$LOGS" | tee "$LOGS/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          for name in report.md roundtrip.md roundtrip.diff loaded-libraries-official.txt loaded-libraries-own.txt; do
+            [ ! -f "$WORK/verify/$name" ] || cp "$WORK/verify/$name" "$LOGS/$name"
+          done
+          [ ! -f "$LOGS/report.md" ] || cat "$LOGS/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs and report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-logs-verify-macos-${{ env.ARCH }}
+          path: ${{ runner.temp }}/x2t-logs
+          retention-days: 14
+
+  compare:
+    name: Same x2t from two runners
+    needs: [plan, build]
+    if: needs.plan.outputs.copies == '["a","b"]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Download the sha256 of every zip
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: x2t-own-macos-*
+          path: ${{ runner.temp }}/zips
+
+      - name: Compare copies a and b
+        run: |
+          cd "$RUNNER_TEMP/zips"
+          STATUS=0
+          for dir in x2t-own-macos-*-b; do
+            first="${dir%-b}"
+            a="$(cut -d' ' -f1 "$first"/*.sha256)"
+            b="$(cut -d' ' -f1 "$dir"/*.sha256)"
+            if [ "$a" = "$b" ]; then
+              echo "${first#x2t-own-macos-}: two runners gave the same zip, sha256 $a" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::${first#x2t-own-macos-}: the two runners gave different zips, $a and $b"
+              echo "${first#x2t-own-macos-}: DIFFERENT zips, $a and $b" >> "$GITHUB_STEP_SUMMARY"
+              STATUS=1
+            fi
+          done
+          exit "$STATUS"
