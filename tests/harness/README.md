@@ -18,7 +18,9 @@ and `mutool` from `mupdf-tools` (the `pdf-text` and `pdf-structure` checks),
 and `sudo -n apt-get` when it has to install a package. The cases that ask
 the page for its state also need `ci/eo-inspect.py` of this repository, two
 folders above this one; `HARNESS_INSPECT` names it when the folder was
-copied without it.
+copied without it. The cases with the fake desktop portal need
+`dbus-daemon` and `python3-gi`; its self-test also opens a GTK file chooser
+(`gir1.2-gtk-3.0`).
 
 ## Use
 
@@ -67,17 +69,21 @@ artifact `harness-linux-<arch>-result-<attempt>` (`<arch>` is `x86_64` or
 `aarch64`), unless the harness could not run. A failed job also has
 `harness-linux-<arch>-diagnostics-<attempt>`: `apt.log` and, per case, the
 `app.log`, `app-restart.log`, `exported.txt`, `exported-state.txt`,
-`state.txt`, `probe.err` and `screen.png` it has. The job installs
-`poppler-utils` for `pdftotext` and `pdffonts` and `mupdf-tools` for
-`mutool`, and the log of the harness step says which of them the `pdf-text`
-and `pdf-structure` cases used.
+`state.txt`, `probe.err`, `screen.png`, `portal.log`, `portal.log.err` and
+`printed.txt` it has. The job installs
+`poppler-utils` for `pdftotext` and `pdffonts`, `mupdf-tools` for
+`mutool` and `python3-gi` and `gir1.2-gtk-3.0` for the fake portal, and the
+log of the harness step says which of them the `pdf-text`, `pdf-structure`
+and portal cases used.
 
 The jobs are red today because of known defects of the app (see
 [Cases](#cases)): `txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end`
 open instead of being refused, and `open-twice-before-previous` shows two
 versions with the same file open.
 
-By hand the workflow also takes `build_repository`, when the build run is in
+By hand the Linux workflow also takes `release` instead of `run_id`: the tag
+of a release of the public repository, whose `.deb` it tests (with
+`jobs = harness`). The workflows also take `build_repository`, when the build run is in
 another repository than the one the workflow runs in; `cases`, to run some
 cases and not all; `jobs`, to run only `harness` or only `upgrade`; and
 `previous_release`, the release the upgrade test starts from and the cases
@@ -312,11 +318,12 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)), and `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
-| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
+| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure`; for `open-save-as`, `zip-match`; for `open-print`, `pdf-text` |
+| `dialog`, `portal_response`, `portal_file`, `portal_delay_ms`, `save_as` | on Linux: the native dialog answered by a fake desktop portal, and the name Save As gives (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
 | `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure` and for a `probe`: `REGEX`, an extended regex a line of the state must contain. A case judged by a state needs at least one |
 | `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux)) |
@@ -386,6 +393,27 @@ Outcomes:
   document has no `[RECOVER] candidates=N` within 60 s. `open-no-dialog`: no
   Open dialog after the key was pressed three times. On Windows also `open-dialog-stays`:
   the dialog was still there 20 s after the path was typed.
+- `saved-as-expected`, `saved-missing-content` (`open-save-as`, `zip-match`)
+  as for a save; `save-as-asked`: a dialog of the app came up instead of the
+  file. `export-no-dialog` and `export-not-written` as for the PDF export.
+- With the fake portal (`dialog = "portal-mock"`): `portal-not-used`, the
+  dialog of GTK opened instead of a call to the portal; `portal-not-started`,
+  the bus or the fake portal did not start. After an answer with no file
+  (`portal_response` `cancel` or `empty`): `kept-without-file`, the app is
+  still there, opened and wrote nothing, and the keys of the action asked the
+  portal a second time; `crashed-without-file`, the app ended;
+  `stuck-without-file`, it did not ask again; `opened-without-file`,
+  `wrote-without-file`.
+- `printed-as-expected`, `printed-missing-content`, `printed-not-pdf`
+  (`open-print`): as for `pdf-text`, on the PDF that Print handed the
+  portal. `print-no-dialog`: no PreparePrint within 120 s of Ctrl+P.
+  `print-not-sent`: the dialog was accepted and no Print followed within
+  60 s; `print-empty`: it handed over an empty file. `print-cancelled`: the
+  dialog was cancelled, the log says so and nothing went to Print or to the
+  PDF viewer; else `printed-after-cancel`, `viewer-after-cancel` or
+  `print-cancel-not-logged`. `open-print-twice` also:
+  `second-print-not-refused`, `second-print-refused-without-dialog`,
+  `second-print-asked`.
 - `skipped`: the case is not for this system (`platforms`), or needs
   `--previous` and has none.
 - `open-timeout`, `launch-failed`, `no-input`, `bad-case-file`.
@@ -449,6 +477,69 @@ window, as for `open`.
 - macOS: the click is near the top left corner (`mac/corner.applescript`);
   the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
   and a second Return opens it.
+
+### Dialogs through the desktop portal (Linux)
+
+Inside a Flatpak the file dialogs and the print dialog of the app go through
+the desktop portal (`org.freedesktop.portal.*`). A case with
+`dialog = "portal-mock"` makes the app use it outside a Flatpak too, against
+a fake portal that answers by itself, with no window and no key:
+
+- The case gets a session bus of its own, from `portal/bus.conf`: it starts
+  no service on demand, so a call to any other service fails at once.
+  `portal/fake_portal.py` owns `org.freedesktop.portal.Desktop` there.
+- The app is started on that bus instead of the one `dbus-run-session` gives
+  it, with `GTK_USE_PORTAL=1`: rfd opens a `GtkFileChooserNative`, and GTK
+  3.24 sends it to the portal when that variable is 1, as it does inside a
+  sandbox. The print dialog is the app's own call to
+  `org.freedesktop.portal.Print` (`src-tauri/src/print_portal.rs`), which it
+  makes with or without the variable.
+- The portal writes each call and each answer to `portal.log` in the folder
+  of the case, and the case waits for those lines instead of a window.
+  Without the call, a dialog of GTK is a portal that was not used
+  (`portal-not-used`), never a pass.
+
+| key | meaning |
+|---|---|
+| `dialog` | `portal-mock`; the only value |
+| `portal_response` | what the file chooser answers: `file` (the default: the file the action would type into the dialog), `empty` (success with an empty `uris`, what the portal of a Flatpak without its document portal sends, #85) or `cancel`. `cancel` also cancels the print dialog, which is accepted otherwise |
+| `portal_file` | optional: the name, in the folder of the case, the file chooser answers with instead; `.` is that folder |
+| `portal_delay_ms` | how long the portal waits before it answers, 0 by default |
+| `save_as` | for `open-save-as`: the name Save As gives, in the folder of the case; its extension picks the format |
+
+The actions answer as they would through the dialog of GTK: Open from the
+start screen gets the input, the PDF export `exported.pdf` and
+`open-save-as` the name of `save_as`. After an answer with no file, the case
+waits 3 s, presses the keys of the action again and needs a second call: an
+app that stopped taking keys is not one that took the answer.
+
+- `open-save-as`: Ctrl+Shift+S, and the name of `save_as`. Without the fake
+  portal it is typed into the dialog of GTK, as for the PDF export.
+- `open-print`: Ctrl+P prints without the panel. The app writes the PDF, then
+  calls PreparePrint; the fake portal accepts with a token and keeps the file
+  that Print hands over as `printed.pdf`, judged by `pdf-text`
+  (`printed.txt` keeps its text).
+- `open-print-twice`: Ctrl+P a second time while the print dialog of the
+  first is up (a `portal_delay_ms` of a few seconds keeps it there). The app
+  must refuse it with its notice and not call PreparePrint again; the notice
+  is closed, and the first print must then print.
+- `start-probe`: the app starts with no document; on its start screen, the
+  `do` of the case, then its probe (see [The state of the page](#the-state-of-the-page-linux)).
+  `portal-pick-folder` presses Choose of the documents folder with
+  `start-choose-folder.js`, the portal answers the folder of the case
+  (`portal_file = "."`) and `start-folders.js` reads the folder the settings
+  show.
+
+A portal case keeps `default-folders.json` of the config folder of the app
+and puts it back after the case, as it was or absent: `backup.sh` does not
+save it, and the folder dialog changes it.
+
+`selftest.sh` checks the fake portal without the app
+(`portal/test_fake_portal.py`): the calls as `print_portal.rs` makes them,
+the delay, a bus that starts nothing, and, with `Xvfb` and the GTK 3 of
+`python3-gi`, a `GtkFileChooserNative` with `GTK_USE_PORTAL=1` that opens,
+saves, picks a folder, is cancelled and gets an empty `uris`. It also checks
+what run.sh makes of each answer, with the app replaced by stubs.
 
 ### The state of the page (Linux)
 
@@ -515,6 +606,8 @@ start-screen.js            start=shown                      or hidden behind an 
                            recover=hidden                   or shown
                            recover.items=0
                            recover.item=NAME                one line per document offered
+start-folders.js           documents.folder=PATH            empty when none is set
+                           templates.folder=PATH
 ```
 
 | probe | answers |
@@ -526,6 +619,8 @@ start-screen.js            start=shown                      or hidden behind an 
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
+| `start-folders.js` | the default folders the settings of the start screen show |
+| `start-choose-folder.js documents\|templates` | for `do`: presses Choose of that default folder, which opens the folder dialog |
 
 ### The structure of a PDF (Linux)
 
