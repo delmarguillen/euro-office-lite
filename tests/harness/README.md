@@ -280,7 +280,10 @@ Exit status as in run.sh.
   `"observed": "skipped"`, `"skipped": true` and the key in `detail`. No case
   is skipped for its keys today.
 - Dialogs are the windows of the app that are not `AXStandardWindow`, and
-  their sheets (`mac/windows.applescript`).
+  their sheets (`mac/windows.applescript`). A sheet, an alert or a file panel
+  often has no name: its text is then the values of its static texts and the
+  names of its buttons, as "Could not open file / This file is already open
+  in another window. … / OK", down to three levels of groups.
 - Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and the
   name into the name field: a `/` typed into the name field opens Go to
   Folder by itself.
