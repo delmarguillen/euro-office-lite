@@ -575,13 +575,15 @@ and theirs to odfvalidator with `-e` (extended conformance, which allows the
 package must be a whole ZIP with every CRC right and the parts every document
 has: odfvalidator reads a ZIP cut after its first parts and finds nothing
 wrong. It prints one line per finding: file, `known` or `new`, cause, tool,
-part, rule and message. Exit status: 0 no new finding, 1 some, 2 no
+part, where (the XPath OOXML-Validator gives, without indices, or `-`), rule
+and message. Exit status: 0 no new finding, 1 some, 2 no
 validator.
 
 `validators/known.tsv` lists what x2t writes in every save of that kind, one
-line per cause: tool, formats, part (fnmatch), rule (the `Id` of
-OOXML-Validator, the severity of odfvalidator, or `*`), a Python regex the
-whole message must match, the cause, the reason and an issue. A finding no
+line per rule of a cause: tool, formats, part and where (fnmatch), rule (the
+`Id` of OOXML-Validator, the severity of odfvalidator, or `*`), a Python regex
+the whole message must match, the cause, the reason and an issue. The lines of
+one cause give one reason. A finding no
 line covers is new, and so is a file the validator could not read (a Fatal
 of odfvalidator, a package that is not whole), whatever the list says.
 `--summary` lists the lines no file showed, to be removed.
