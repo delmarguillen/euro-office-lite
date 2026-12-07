@@ -48,14 +48,11 @@ BUILD = "169"
 PLATFORMS = ("linux_64", "linux_arm64", "mac_64", "mac_arm64", "win_64", "win_arm64")
 # The folder of macos/fetch-qmake.sh, inside build_tools/tools/mac.
 MAC_QT = "qt/5.15.19"
-# The folder of windows/fetch-tools.sh, inside WORK.
-WIN_QT = "qt/5.15.2"
+# The folders of windows/fetch-tools.sh, inside WORK: the Qt of the official
+# x2t.exe, 5.15.2 on x64 and 6.5.3 on arm64.
+WIN_QT = {"win_64": "qt/5.15.2", "win_arm64": "qt/6.5.3"}
 # The year of the official x2t.exe 10.0.0.169, as its version resource has it.
 WIN_YEAR = "2026"
-# The spec build_tools gives the qmake of its own arm64 Qt (tools/win/arm64): the
-# one of win32-msvc, plus WIN64 and _WIN64. Our qmake is the one of the host, so
-# it is asked for this spec instead of its own default, win32-msvc.
-WIN_ARM64_SPEC = "win32-arm64-msvc2017"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHORT_STAGES = ("deps", "x2t")
 FULL_STAGES = ("thirdparty", "v8", "core")
@@ -225,10 +222,6 @@ def enter_msvc(work, platform):
     os.environ["X2T_PLATFORM"] = platform
     import msvc
     toolset = msvc.enter(work)
-    if platform == "win_arm64":
-        # qmake reads QMAKESPEC when it is given no -spec, as build_tools does here.
-        os.environ["QMAKESPEC"] = WIN_ARM64_SPEC
-        print("qmake spec: " + WIN_ARM64_SPEC + " (QMAKESPEC)", flush=True)
     vcvars = msvc.wrapper_dir(work)
     msvc.report()
     # b2 looks for Visual Studio 2019 by itself. This tells it to take the compiler
@@ -314,7 +307,7 @@ def main():
         # the projects link frameworks (-framework NAME), which is what the zip holds.
         options = ["--config", "bundle_dylibs"]
     if is_win:
-        qt_dir = work + "/" + WIN_QT
+        qt_dir = work + "/" + WIN_QT[platform]
         options = enter_msvc(work, platform)
 
     check_checkout(build_tools, BUILD_TOOLS_COMMIT, "build_tools")
