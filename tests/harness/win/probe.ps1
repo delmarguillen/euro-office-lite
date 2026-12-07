@@ -254,7 +254,7 @@ function Start-InputWatch($run) {
     $run.ForegroundBefore = ''
     if (-not (Test-PageChannel)) { return }
     try {
-        $run.ForegroundBefore = Get-ForegroundDescription
+        $run.ForegroundBefore = [string][EolNative]::GetForegroundWindow()
         [void](Invoke-PageScript $run $KeyCountStart)
     } catch {
         Add-Note $run ('input watch: ' + $_.Exception.Message)
@@ -267,9 +267,10 @@ function Stop-InputWatch($run, [string]$what) {
     if (-not (Test-PageChannel)) { return }
     try {
         $seen = Invoke-PageScript $run $KeyCountRead
+        # By window: the title of the app changes with the document.
         $foreground = 'kept'
-        $after = Get-ForegroundDescription
-        if ($after -ne $run.ForegroundBefore) { $foreground = 'went to ' + $after }
+        $after = [EolNative]::GetForegroundWindow()
+        if ([string]$after -ne $run.ForegroundBefore) { $foreground = 'went to ' + (Get-WindowDescription $after) }
         $text = 'input {0} ({1}): sent keys={2}, page {3}, foreground {4}' -f $what, (Get-PageInput), $run.KeysSent, $seen, $foreground
         Add-Note $run $text
         Write-Log ($run.Name + ': ' + $text)
