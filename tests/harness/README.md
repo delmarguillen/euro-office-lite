@@ -674,6 +674,12 @@ kept their own, and 0.18.6 announces its file in the cache folder. The case
 stays red until the installed app is also seen by earlier versions; its
 `control_expect` is what happens today.
 
+The cases that save a DOCX, PPTX, XLSX, ODT, ODP or ODS (`docx-edit-save`,
+`docx-empty`, `open-twice`, `pptx-edit-save`, `xlsx-save`,
+`xlsx-cell-style-roundtrip`, `odt-open`, `odp-open`, `ods-open` and
+`ods-column-without-style`) also have `validate`: on Linux, a finding of the
+validators that `validators/known.tsv` does not have fails them.
+
 One case is written with the result of today, and is ok with it:
 `ods-column-width`, a known defect with no fix yet. It fails when its fix
 arrives, and the comment of its file says what to change then. Its
