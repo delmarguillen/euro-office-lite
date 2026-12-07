@@ -685,6 +685,14 @@ function Save-FakeDocument {
     New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $row; 'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>' }
 }
 
+# The file name given to the Open or Save As dialog through UI Automation:
+# the stand-in takes it as the name typed and Return.
+function Submit-FileDialog([IntPtr]$dialog, [string]$path) {
+    $Fake.Typed = $path
+    Send-KeyChord ([int[]]@(0x0D))
+    return $true
+}
+
 # Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns.
 function Open-FakeSaveDialog {
     $Fake.SaveDialog = $true
@@ -825,7 +833,7 @@ function Test-ExportNotWritten([string]$inputs) {
     $only = (Read-Result $options).cases[0]
     Assert-Equal 'no export: exit status' $status 1
     Assert-Equal 'no export: observed' $only.observed 'export-not-written'
-    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 11 41, 0D'
+    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 0D'
 }
 
 function Test-RecoveryRun([string]$inputs) {

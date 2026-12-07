@@ -27,6 +27,7 @@ $HarnessDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'cdp.ps1')
 . (Join-Path $PSScriptRoot 'probe.ps1')
+. (Join-Path $PSScriptRoot 'dialog.ps1')
 
 $Usage = 'usage: run.ps1 CASE|all [-Installer FILE] [-Inputs DIR] [-Control] [-Screenshots] [-ClearDesktop] [-Out DIR]'
 
@@ -602,12 +603,7 @@ function Save-AsPdf($run, [string]$pdf) {
     if (-not $dialogShown) { return 'export-no-dialog' }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]
     Add-Note $run ("dialog: '" + $dialog.Title + "'")
-    if (-not (Set-Foreground $dialog.Handle)) { return 'not-in-foreground' }
-    Start-Sleep -Seconds 1
-    # The dialog offers the name of the document, selected or not: replace it.
-    Send-Keys 'ctrl+a'
-    Send-Text $pdf
-    Send-Keys 'Return'
+    if (-not (Complete-FileDialog $run $dialog.Handle $pdf)) { return 'not-in-foreground' }
     [void](Wait-Until $ExportWaitSeconds { Test-ExportEnded $run $pdf })
     if (-not (Test-HasContent $pdf)) {
         Add-Note $run ('log: ' + (Get-LogLine $run.Log 'SaveAs failed'))
@@ -880,14 +876,10 @@ function Open-WithDialog($run) {
     }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]
     Add-Note $run ("dialog: '" + $dialog.Title + "'")
-    if (-not (Set-Foreground $dialog.Handle)) {
+    if (-not (Complete-FileDialog $run $dialog.Handle $run.Doc)) {
         $run.Observed = 'not-in-foreground'
         return $false
     }
-    Start-Sleep -Seconds 1
-    Send-Keys 'ctrl+a'
-    Send-Text $run.Doc
-    Send-Keys 'Return'
     # Get-OpenState takes a dialog for a failed open: this one must be gone first.
     $dialogGone = Wait-Until 20 { -not (Test-Dialog $run.ProcessId) }
     if (-not $dialogGone) {
