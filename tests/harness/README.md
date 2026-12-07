@@ -148,6 +148,7 @@ Before the harness, a step runs `win\cdp-check.ps1` (see
 [The debugging channel](#the-debugging-channel-windows)).
 By hand the workflow also takes `page_input`: `keys` (the default) or
 `cdp`, which it gives run.ps1 as `HARNESS_PAGE_INPUT`.
+The job `selftest-windows` runs `selftest.ps1` in Windows PowerShell.
 
 ## Windows
 

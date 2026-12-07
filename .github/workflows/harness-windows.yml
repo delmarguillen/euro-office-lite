@@ -252,6 +252,34 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The parts of the Windows harness that need no window, with a stand-in for
+  # the app (tests/harness/win/selftest.ps1), in Windows PowerShell as run.ps1.
+  selftest-windows:
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'upgrade'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Generate the inputs
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          python tests/harness/gen/mkinputs.py "$env:RUNNER_TEMP\harness-inputs"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Run the selftest
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tests\harness\win\selftest.ps1 -Inputs "$env:RUNNER_TEMP\harness-inputs"
+          exit $LASTEXITCODE
+
   upgrade-windows:
     if: >-
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')

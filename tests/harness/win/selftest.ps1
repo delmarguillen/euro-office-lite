@@ -424,7 +424,7 @@ function Test-ProbeParts {
 
 # --- a stand-in for the app -----------------------------------------------------
 
-$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true; Scripts = @() }
+$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; OpenDialog = $false; Session = ''; KeepsRecovery = $true; Second = 0; SecondAlive = $false; SecondDialogs = @(); Scripts = @() }
 
 function Start-Sleep { }
 function Test-Windows { return $true }
@@ -433,12 +433,28 @@ function Get-AppExe { return (Join-Path $Work 'fake-app.exe') }
 function Get-InstalledVersion { return '0.0.0-selftest' }
 function Get-AppProcessIds { return @() }
 function Enable-CdpForApps { }
-function Test-ProcessAlive([int]$processId) { return $Fake.Alive }
+
+# The second app of an open-twice case lives apart from the first.
+function Test-ProcessAlive([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) { return $Fake.SecondAlive }
+    return $Fake.Alive
+}
 function Set-Foreground([IntPtr]$window) { return $true }
 function Click-WindowCenter([IntPtr]$window) { }
+function Click-WindowCorner([IntPtr]$window) { }
 function Click-YesButton([IntPtr]$dialog) { return $false }
-function Stop-ProcessTree([int]$processId) { $Fake.Alive = $false }
-function Get-Dialogs([int]$processId) { return $Fake.Dialogs }
+function Stop-ProcessTree([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) {
+        $Fake.SecondAlive = $false
+        $Fake.SecondDialogs = @()
+        return
+    }
+    $Fake.Alive = $false
+}
+function Get-Dialogs([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) { return $Fake.SecondDialogs }
+    return $Fake.Dialogs
+}
 
 # The lines a probe of the case answers on a fixed build: each match_N made
 # into a line it matches.
@@ -484,10 +500,10 @@ function Stop-AppAbruptly([int]$processId) {
 }
 
 # What is typed in the document is recorded in its recovery session; what is
-# typed in the Save As dialog is not.
+# typed in the Save As or Open dialog is not.
 function Send-Text([string]$text) {
     $Fake.Typed += $text
-    if ($Fake.SaveDialog) { return }
+    if ($Fake.SaveDialog -or $Fake.OpenDialog) { return }
     $changes = Get-RecoveryChanges $Fake.Session
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $changes) | Out-Null
     [System.IO.File]::AppendAllText($changes, '"' + $text + '"')
@@ -536,6 +552,7 @@ function Get-FakeFailedLine([string]$name, [string]$openError) {
 # that fix, and a .md opens in the Markdown page, which logs only the
 # backend's line.
 function Start-App([string]$exe, [string]$file) {
+    if ($Fake.Alive -and $file -eq $Fake.File) { return (Start-FakeSecond $file) }
     $Fake.ProcessId++
     $Fake.Alive = $true
     $Fake.File = $file
@@ -559,6 +576,36 @@ function Start-App([string]$exe, [string]$file) {
     [System.IO.File]::WriteAllLines($log, [string[]]$lines)
     $Fake.Log = $log
     return $Fake.ProcessId
+}
+
+# A second app on the file the first has open: the backend refuses it and
+# shows its dialog.
+function Start-FakeSecond([string]$file) {
+    $Fake.ProcessId++
+    $Fake.Second = $Fake.ProcessId
+    $Fake.SecondAlive = $true
+    $Fake.SecondDialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]4; Title = 'Already open' })
+    $log = Join-Path (Get-TempRoot) ('js-debug-1700000000002-{0}.log' -f $Fake.Second)
+    [System.IO.File]::WriteAllLines($log, [string[]]@('[OPEN] the file is open in another window: ' + $file))
+    return $Fake.Second
+}
+
+# Ctrl+O on the start screen: the Open dialog. What is typed next is the
+# path it opens.
+function Open-FakeOpenDialog {
+    $Fake.OpenDialog = $true
+    $Fake.Typed = ''
+    $Fake.Dialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]5; Title = 'Open' })
+}
+
+# Return in the Open dialog: the document opens in the window of the start screen.
+function Open-FakeTyped {
+    $Fake.OpenDialog = $false
+    $Fake.File = $Fake.Typed
+    $Fake.Typed = ''
+    $Fake.Session = '1700000000001-{0}' -f $Fake.ProcessId
+    $log = Find-InstanceLog $Fake.ProcessId
+    [System.IO.File]::AppendAllLines($log, [string[]]@('[OPEN] success editor_bin=10 bytes media_files=0', ('[RECOVER] begin session=' + $Fake.Session + ' bytes=10'), '[EO] Document ready: docType=word'))
 }
 
 # The Markdown page writes the text it has, the same bytes without an edit,
@@ -642,9 +689,11 @@ function Send-KeyChord([int[]]$codes) {
     $chord = Format-Codes $codes
     $Fake.Chords += $chord
     if ($chord -eq '0D' -and $Fake.SaveDialog) { Save-FakeExport }
+    if ($chord -eq '0D' -and $Fake.OpenDialog) { Open-FakeTyped }
     if ($chord -eq '0D') { $Fake.Dialogs = @() }
     if ($chord -eq '11 53') { Save-FakeDocument }
     if ($chord -eq '11 10 53') { Open-FakeSaveDialog }
+    if ($chord -eq '11 4F') { Open-FakeOpenDialog }
 }
 
 function New-FakeOptions([string]$selection, [string]$inputs, [bool]$control, [string]$outName) {
@@ -689,6 +738,8 @@ function Test-FullRun([string]$inputs) {
     Assert-Equal 'all: the app of the last case was closed' $Fake.Alive $false
     $byName = @{}
     foreach ($case in $result.cases) { $byName[$case.case] = $case.observed }
+    Assert-Equal 'all: open-twice, the second app refused' $byName['open-twice'] 'second-refused-open-elsewhere'
+    Assert-Equal 'all: Ctrl+O and the Open dialog' $byName['docx-open-dialog'] 'opens'
     Assert-Equal 'all: a probe after Recover' $byName['docx-recover-text'] 'state-as-expected'
     Assert-Equal 'all: a probe after a refused open' $byName['docx-refused-start'] 'state-as-expected'
     Assert-Equal 'all: a do and a probe' $byName['xlsx-cell-style-border-side'] 'state-as-expected'
