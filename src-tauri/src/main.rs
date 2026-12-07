@@ -22,6 +22,7 @@ mod odf_links;
 mod open_phases;
 mod package_family;
 mod package_relationships;
+mod packaged;
 mod path_grants;
 mod pending_open;
 #[cfg(target_os = "linux")]
@@ -415,6 +416,10 @@ fn main() {
             std::env::consts::ARCH
         ),
     );
+    log_startup(&format!(
+        "packaged={}",
+        packaged::package_family_name().unwrap_or("no")
+    ));
     if let Some(note) = &root_choice.note {
         log_startup(&format!(
             "WARNING: temp folder {} is not the preferred one: {}",
