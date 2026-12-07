@@ -410,7 +410,9 @@ test_dialog_is_known_by_its_text() {
   local panel='Save As: / Tags: / Where: / Cancel / Save'
   [ "$(FAKE_DIALOG=$panel case_dialog_of docx-export-pdf)" = "2 $panel" ] || return 1
   ! FAKE_DIALOG='Could not open file / OK' case_dialog_of docx-export-pdf >/dev/null || return 1
-  [ "$(FAKE_DIALOG='Cancel / Open' case_dialog_of docx-open-dialog)" = "2 Cancel / Open" ]
+  [ "$(FAKE_DIALOG='Cancel / Open' case_dialog_of docx-open-dialog)" = "2 Cancel / Open" ] || return 1
+  local elsewhere='Could not open file / This file is already open in another window. / OK'
+  [ "$(FAKE_DIALOG=$elsewhere case_dialog_of open-twice)" = "2 $elsewhere" ]
 }
 
 test_rejection_with_dialog() {

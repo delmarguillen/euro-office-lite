@@ -642,7 +642,7 @@ arrives, and the comment of its file says what to change then. Its
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
 | `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
-| `open-twice` (Linux, Windows) | DOCX with two paragraphs | a second app on the same file refuses it with a dialog; the first app then types a word and saves it |
+| `open-twice` | DOCX with two paragraphs | a second app on the same file refuses it with a dialog; the first app then types a word and saves it |
 | `open-twice-after-previous` (Linux, `--previous`) | the same DOCX | an earlier version has it open: the installed app refuses it with a dialog |
 | `open-twice-before-previous` (Linux, `--previous`) | the same DOCX | the installed app has it open: an earlier version refuses it with a dialog. Today: it opens it too |
 | `potx-open` | POTX template with one slide | opens |
