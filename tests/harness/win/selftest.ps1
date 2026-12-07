@@ -531,11 +531,12 @@ function Save-Screenshot([string]$path) {
 }
 
 # The .docx inputs a fixed build refuses. Current builds open sheet-inside.docx.
-$FakeNeverOpens = @('encrypted.docx', 'plain-text.docx', 'sheet-inside.docx', 'truncated.docx')
+$FakeNeverOpens = @('document-cut.docx', 'document-missing.docx', 'document-text.docx', 'encrypted.docx', 'plain-text.docx', 'sheet-inside.docx', 'truncated.docx')
 
 # The error a fixed build refuses the file with, or nothing when it opens it.
 function Get-FakeOpenError([string]$name) {
     if ($FakeNeverOpens -contains $name) { return 'This file is not a valid .docx' }
+    if ($name -eq 'text-with-nul.txt') { return 'the file is not text' }
     if ($Fake.Refuses -and $name -like '*emoji*.txt') { return 'character above U+FFFF' }
     if ($Fake.Refuses -and $name -eq 'latin1.md') { return 'markdown-not-utf8: the file is not UTF-8' }
     return ''
@@ -648,6 +649,13 @@ function Save-FakeDocument {
     }
     if ($name -like '*.pptx') {
         New-Zip $Fake.File @{ 'ppt/slides/slide1.xml' = '<a:t>Harness slide text' + $Fake.Typed + '</a:t>' }
+        return
+    }
+    if ($name -like '*.ods') {
+        # Row 1 of the input, and the text typed in the first cell of row 2.
+        $first = '<table:table-row><table:table-cell office:value="1234.5"/><table:table-cell><text:p>Harness ODS text</text:p></table:table-cell></table:table-row>'
+        $second = '<table:table-row><table:table-cell><text:p>' + $Fake.Typed + '</text:p></table:table-cell></table:table-row>'
+        New-Zip $Fake.File @{ 'content.xml' = $first + $second }
         return
     }
     if ($name -like '*.od?') {
