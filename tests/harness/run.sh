@@ -404,12 +404,12 @@ validator_of() {
 
 # The causes of the known findings of a report of validate.py, with counts.
 known_causes() {
-  awk -F '\t' '$2 == "known" { n[$3]++ } END { for (c in n) printf "%s%s x%d", sep, c, n[c]; sep = ", " }' "$1"
+  awk -F '\t' '$2 == "known" { n[$3]++ } END { for (c in n) { printf "%s%s x%d", sep, c, n[c]; sep = ", " } }' "$1"
 }
 
 # The first new findings of a report, as PART: MESSAGE.
 new_findings() {
-  awk -F '\t' '$2 == "new" { print $5 ": " $7 }' "$1" | head -3 | paste -sd ';'
+  awk -F '\t' '$2 == "new" { print $5 ": " $8 }' "$1" | head -3 | paste -sd ';'
 }
 
 # validate = "ooxml" or "odf": once the check of the case passed, the saved

@@ -8,8 +8,9 @@ odfvalidator, installed by install.sh under DIR/bin ($HARNESS_VALIDATORS,
 (known.tsv next to this script): a known finding is reported with its cause, a
 new one makes the run fail. A file the validator cannot read is always new.
 
-Prints one line per finding: FILE, known or new, cause, tool, part, rule and
-message, separated by tabs. --report writes the same lines to FILE, --summary
+Prints one line per finding: FILE, known or new, cause, tool, part, where (the
+XPath of OOXML-Validator without its indices, or -), rule and message,
+separated by tabs. --report writes the same lines to FILE, --summary
 a Markdown table of the findings by format and cause, with the seconds each
 validator took per file.
 Exit status: 0 no new finding, 1 some new finding, 2 a validator is missing.
@@ -35,7 +36,9 @@ OFFICE_VERSION = "Microsoft365"
 TOOL_SECONDS = 120
 # The rule of a file the validator could not read; no known entry covers it.
 UNREADABLE = "unreadable"
-KNOWN_COLUMNS = ["tool", "formats", "part", "rule", "message", "cause", "reason", "issue"]
+KNOWN_COLUMNS = ["tool", "formats", "part", "where", "rule", "message", "cause", "reason", "issue"]
+# The index of an element in an XPath: /w:styles[1]/w:style[12].
+XPATH_INDEX = re.compile(r"\[\d+\]")
 # odfvalidator: "PATH/part[line,column]:  Error: message".
 ODF_LINE = re.compile(r"^(?P<where>.*?)(?:\[\d+,\d+\])?:\s+(?P<severity>Fatal|Error|Warning):\s+(?P<message>.*)$")
 # The parts a package cannot be read without.
@@ -74,8 +77,9 @@ def command_of(tools, tool):
     return path
 
 
-def finding(tool, part, rule, message, detail=""):
-    return {"tool": tool, "part": part, "rule": rule, "message": " ".join(message.split()), "detail": detail}
+def finding(tool, part, rule, message, xpath=""):
+    where = XPATH_INDEX.sub("", xpath) or "-"
+    return {"tool": tool, "part": part, "where": where, "rule": rule, "message": " ".join(message.split())}
 
 
 def unreadable(tool, why):
@@ -219,6 +223,8 @@ def covers(entry, fmt, found):
         return False
     if not fnmatch.fnmatchcase(found["part"], entry["part"]):
         return False
+    if not fnmatch.fnmatchcase(found["where"], entry["where"]):
+        return False
     if entry["rule"] != "*" and entry["rule"] != found["rule"]:
         return False
     return entry["pattern"].fullmatch(found["message"]) is not None
@@ -254,7 +260,7 @@ def line_of(path, item):
     entry = item["entry"]
     state = "known" if entry else "new"
     cause = entry["cause"] if entry else "-"
-    return "\t".join([path, state, cause, item["tool"], item["part"], item["rule"], item["message"]])
+    return "\t".join([path, state, cause, item["tool"], item["part"], item["where"], item["rule"], item["message"]])
 
 
 # --- the summary ---------------------------------------------------------------------
@@ -301,7 +307,7 @@ def write_summary(path, results, entries):
     used = {item["entry"]["line"] for _, _, found, _ in results for item in found if item["entry"]}
     unused = [entry for entry in entries if entry["line"] not in used]
     if unused:
-        lines += ["", "Known entries no file showed: " + ", ".join(e["cause"] + " (line " + str(e["line"]) + ")" for e in unused)]
+        lines += ["", "Lines of the known list no file showed: " + ", ".join(e["cause"] + " (line " + str(e["line"]) + ")" for e in unused)]
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(lines) + "\n")
 

@@ -482,7 +482,7 @@ test_broken_package_fails() {
   head -c 100 "$doc" > "$T/broken/cut.docx"
   out=$(FAKE_OOXML=$T/ooxml.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/broken/cut.docx" 2>/dev/null)
   [ $? -eq 1 ] || return 1
-  [[ $out == *$'\tnew\t-\tpackage\t-\tunreadable\tnot a whole ZIP'* ]] || return 1
+  [[ $out == *$'\tnew\t-\tpackage\t-\t-\tunreadable\tnot a whole ZIP'* ]] || return 1
   make_package "$T/broken/parts.docx" 'word/document.xml=<x/>' || return 1
   out=$(FAKE_OOXML=$T/ooxml.json python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/broken/parts.docx" 2>/dev/null)
   [[ $out == *$'\tunreadable\tno [Content_Types].xml, _rels/.rels' ]]
@@ -495,7 +495,7 @@ test_odf_fatal_fails() {
   echo "$T/fatal.ods:  Fatal: The ODF package shall be a ZIP file!" > "$T/odf.txt"
   out=$(FAKE_ODF=$T/odf.txt python3 "$HARNESS/validators/validate.py" --tools "$T/validators" "$T/fatal.ods" 2>/dev/null)
   [ $? -eq 1 ] || return 1
-  [[ $out == *$'\tnew\t-\todf\t-\tunreadable\tThe ODF package shall be a ZIP file!' ]]
+  [[ $out == *$'\tnew\t-\todf\t-\t-\tunreadable\tThe ODF package shall be a ZIP file!' ]]
 }
 
 test_no_validator() {
@@ -563,17 +563,17 @@ test_real_validators_fail_broken_files() {
   grep -q "^$T/real/text.ods"$'\tnew' <<< "$out" || { echo "     no new finding for the ods: $out"; return 1; }
 }
 
-# Every line of known.tsv reads, and names a cause of its own.
+# Every line of known.tsv reads, and the lines of one cause give one reason.
 test_known_list() {
   python3 - "$HARNESS/validators/known.tsv" <<'EOF2'
 import sys
 sys.path.insert(0, sys.argv[1].rsplit('/', 1)[0])
 import validate
 entries = validate.read_known(sys.argv[1])
-causes = [entry['cause'] for entry in entries]
+reasons = {}
 assert entries, 'no entry'
-assert len(causes) == len(set(causes)), 'a cause twice'
 for entry in entries:
+    assert reasons.setdefault(entry['cause'], entry['reason']) == entry['reason'], entry['cause']
     assert entry['tool'] in ('ooxml', 'odf'), entry['tool']
     assert entry['reason'], entry['cause']
 EOF2
@@ -737,7 +737,7 @@ check "validators: a known message on another part or format is new" test_known_
 check "validators: a cut or partless package is new" test_broken_package_fails
 check "validators: a Fatal of odfvalidator is new" test_odf_fatal_fails
 check "validators: none installed, another system, another format" test_no_validator
-check "validators: every known entry reads and has a cause of its own" test_known_list
+check "validators: every known line reads, and one cause gives one reason" test_known_list
 check "validators: cases with validate save that format; second readers are for Linux" test_validate_cases
 check "zip-xpath: found, not found, a bad path, a missing part" test_zip_xpath
 if has_openpyxl; then
