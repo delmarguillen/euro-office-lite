@@ -113,8 +113,7 @@ function Find-InstanceLog([int]$processId) {
         if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
         $logs += @(Get-ChildItem -LiteralPath $folder -Filter $name -ErrorAction SilentlyContinue)
     }
-    if ($logs.Count -eq 0) { return '' }
-    return (@($logs | Sort-Object Name)[-1]).FullName
+    return (Select-InstanceLog $logs $processId)
 }
 
 # Whether a file is in the local AppData of the user and not in %TEMP%,

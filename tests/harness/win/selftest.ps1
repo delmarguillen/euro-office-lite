@@ -327,6 +327,26 @@ function Test-ShellPanels {
     Assert-Equal 'the Start menu is left alone unless -ClearDesktop is given' $ClearsDesktop $false
 }
 
+# The log of a pid that an earlier process had: only a log that began after
+# the harness started the app is its own.
+function Test-InstanceLogs {
+    $root = Get-TempRoot
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $old = Join-Path $root 'js-debug-1700000001000-777.log'
+    $own = Join-Path $root 'js-debug-1700000060000-777.log'
+    [System.IO.File]::WriteAllText($old, '[EO] Document ready')
+    Assert-Equal 'log: without a recorded start, the newest of the pid' (Find-InstanceLog 777) $old
+    $LaunchedAt[777] = [long]1700000050000
+    Assert-Equal 'log: one of an earlier process with the pid is left out' (Find-InstanceLog 777) ''
+    [System.IO.File]::WriteAllText($own, '[STARTUP] begin')
+    Assert-Equal 'log: the one that began after the start' (Find-InstanceLog 777) $own
+    $LaunchedAt[777] = [long]1700000060500
+    Assert-Equal 'log: a second of margin for the clocks' (Find-InstanceLog 777) $own
+    Assert-Equal 'log: the start of a log name' (Get-LogStartMs 'js-debug-1700000060000-777.log') 1700000060000
+    $LaunchedAt.Remove(777)
+    Remove-Item -LiteralPath $old, $own -Force
+}
+
 # --- a stand-in for the app -----------------------------------------------------
 
 $Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true }
@@ -818,6 +838,7 @@ Test-ZipChecks $TestInputs
 Test-PdfChecks
 Test-RecoverySignals
 Test-Json
+Test-InstanceLogs
 Test-OpenSignals
 Test-FullRun $TestInputs
 Test-KeysOfACase $TestInputs

@@ -223,6 +223,9 @@ case ok, 1 some case failed, 2 the harness could not run.
 - `csv-html-emoji` fails today on Windows: the app does not open the file,
   a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
   `run.ps1 all` exits 1.
+- The log of an app is `js-debug-<start ms>-<pid>.log`. Windows gives the
+  pid of an app that ended to a later process, so a log counts only when it
+  began after run.ps1 started that pid (one second of margin).
 
 ## macOS
 
