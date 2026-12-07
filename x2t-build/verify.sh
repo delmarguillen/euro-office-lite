@@ -5,7 +5,8 @@
 #   - on macOS, it loads the frameworks of its own folder and nothing else (verify-macos.sh),
 #   - on Windows, it asks for the DLLs the official one asks for and loads them
 #     from its own folder (verify-windows.sh),
-#   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py),
+#   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py,
+#     tests/test_body_placeholder.py),
 #   - the ODF round trip of the 23 files of tests/roundtrip/src, compared feature by
 #     feature (check_fixes.py) between
 #       official  the official zip,
@@ -142,6 +143,7 @@ run_test() { # TITLE SCRIPT WORK_PREFIX
 }
 run_test "PAGE field test" test_page_field.py page-field
 run_test "Header drawing test" test_header_drawing.py header-drawing
+run_test "Body placeholder test" test_body_placeholder.py body-placeholder
 
 # Round trip of the phase 1 files. They are kept in the repository, written once
 # on Linux (tests/roundtrip/make-fixtures.sh), so that every platform reads the
