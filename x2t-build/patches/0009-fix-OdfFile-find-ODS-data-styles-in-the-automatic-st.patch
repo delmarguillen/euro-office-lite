@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Wed, 25 Nov 2026 02:55:02 +0100
+Subject: [PATCH 09/11] fix(OdfFile): find ODS data styles in the automatic
+ styles of styles.xml (#430)
+
+* fix(OdfFile): find ODS data styles in the automatic styles of styles.xml
+
+LibreOffice writes a data style into the automatic styles of styles.xml
+when a header or footer field uses it, and a cell style in content.xml
+that uses the same number format then refers to that name instead of
+writing the data style again. The ODS reader only collected data
+styles from office:styles and from the automatic styles of
+content.xml, so these cells, and the cells of a column whose default
+cell style uses such a format, were converted with the General format:
+a column formatted with two decimals showed 20.5 instead of 20.50 and
+83.33333333 instead of 83.33, and saving wrote the cells back without
+their format.
+
+Collect the data styles of the automatic styles of styles.xml too.
+They are added before the other data styles, so a data style of the
+same name in office:styles or in content.xml is used as before.
+
+Tested with OdsToXlsxStylesAutoDataStyle in test_odf: a cell style and
+a column default cell style that use a data style defined only in the
+automatic styles of styles.xml, and a control in which content.xml and
+office:styles define a name that the automatic styles of styles.xml
+define as well. The first two fail without the fix.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+* test(OdfFile): say where the control case differs from LibreOffice
+
+LibreOffice shows the control cell with the definition from the
+automatic styles of styles.xml. The converter keeps the definition of
+content.xml there, because the new lookup is only a fallback for names
+that would not resolve otherwise. Say so in the test comment, so the
+expected value is not taken for LibreOffice's behaviour.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+---------
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+Origin: Euro-Office/core#430 415e00dd3347825328ca7b26617dd3351ffbaeaf
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Reader/Format/odf_document_impl.cpp | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/OdfFile/Reader/Format/odf_document_impl.cpp b/OdfFile/Reader/Format/odf_document_impl.cpp
+index 72ef7124f..860b57c0b 100644
+--- a/OdfFile/Reader/Format/odf_document_impl.cpp
++++ b/OdfFile/Reader/Format/odf_document_impl.cpp
+@@ -898,6 +898,18 @@ void odf_document::Impl::parse_styles(office_element *element)
+ 
+                 context_->listStyleContainer().add_list_style(listStyle);
+             }
++            // data styles: LibreOffice may write a data style that a content.xml cell style uses only here.
++            // Added first, so a data style of the same name in office:styles or in content.xml replaces it.
++            for (size_t i = 0; i < automaticStyles->styles_.number_styles_.size(); i++)
++            {
++                office_element_ptr & elm = automaticStyles->styles_.number_styles_[i];
++
++                const number_style_base * style = dynamic_cast<const number_style_base *>(elm.get());
++                if (!style)
++                    continue;
++
++                context_->numberStyles().add(style->get_style_name(), elm);
++            }
+         }
+         while(0); 
+ 

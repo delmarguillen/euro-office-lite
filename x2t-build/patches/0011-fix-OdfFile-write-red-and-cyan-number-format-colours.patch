@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabriel Octavian Popa <gpopa@arsys.es>
+Date: Wed, 25 Nov 2026 17:41:40 +0100
+Subject: [PATCH 11/11] fix(OdfFile): write red and cyan number format colours
+ from ODS to XLSX (#447)
+
+RGBToString picks the closest of the eight Excel colours but only looked at the first six entries of its table, so red was never a candidate and became Black. Cyan was also declared as (0,0,0), so it became Green. Loop over the whole table and declare cyan as (0,255,255). Adds a colour test to odf_number_formats_test.
+
+Fixes #437
+
+Assisted-by: Claude Sonnet 5.5
+
+Signed-off-by: Gabriel Octavian Popa <gpopa@arsys.es>
+
+Origin: Euro-Office/core#447 11f9aa1776566afd4490908406071b2810fb637b
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Common/CPColorUtils.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/OdfFile/Common/CPColorUtils.cpp b/OdfFile/Common/CPColorUtils.cpp
+index 68c493064..29a2074ca 100644
+--- a/OdfFile/Common/CPColorUtils.cpp
++++ b/OdfFile/Common/CPColorUtils.cpp
+@@ -60,7 +60,7 @@ color blue(0,0,255, L"Blue");
+ color magenta(255,0,255, L"Magenta");
+ color yellow(255,255,0, L"Yellow");
+ 
+-color cyan(0,0,0, L"Cyan");
++color cyan(0,255,255, L"Cyan");
+ color red(255,0,0, L"Red");
+ 
+ color colors[] = {black, green, white, blue, magenta, yellow, cyan, red };
+@@ -80,7 +80,7 @@ std::wstring RGBToString(int r, int g, int b)
+     color v(r, g, b);
+     double minDist = (std::numeric_limits<double>::max)();
+     
+-    for (size_t i = 0; i < 6; i++)
++    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
+     {
+         double dist = color_dist(v, colors[i]);
+         if (dist < minDist)

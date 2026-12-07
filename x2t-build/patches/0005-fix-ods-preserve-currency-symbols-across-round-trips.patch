@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Knorr <jus@bitgrid.net>
+Date: Mon, 14 Sep 2026 21:57:42 +0200
+Subject: [PATCH 05/11] fix(ods): preserve currency symbols across round trips
+
+Assisted-by: Codex:gpt-6
+Signed-off-by: Julius Knorr <jus@bitgrid.net>
+
+Origin: Euro-Office/core#141 94b5d284cebdd74e00e747fd0d73db97563a578e
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Reader/Converter/xlsx_numFmts.cpp           | 9 ++-------
+ OdfFile/Writer/Format/odf_number_styles_context.cpp | 8 ++++++--
+ 2 files changed, 8 insertions(+), 9 deletions(-)
+
+diff --git a/OdfFile/Reader/Converter/xlsx_numFmts.cpp b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+index 7bd7c96e8..be821d023 100644
+--- a/OdfFile/Reader/Converter/xlsx_numFmts.cpp
++++ b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+@@ -99,13 +99,8 @@ unsigned int xlsx_num_fmts::Impl::add_or_find(std::wstring format_code, char for
+ 		unsigned int id = 0;
+ 		if (format_code_type == odf_types::office_value_type::Currency)
+ 		{
+-			if (std::wstring::npos != format_code.find(L"#,##0.00"))
+-			{
+-				if (std::wstring::npos != format_code.find(L"[Red]"))			id = 8; // "€"#,##0.00;[Red]\-"€"#,##0.00
+-				else															id = 7; // "€"#,##0.00;\-"€"#,##0.00
+-			}
+-			else
+-				id = last_custom_id++;
++			// Built-in currency IDs are locale-dependent and can replace the ODF symbol and layout.
++			id = last_custom_id++;
+ 		}
+ 		else if (format_code_type == odf_types::office_value_type::Date)
+ 		{
+diff --git a/OdfFile/Writer/Format/odf_number_styles_context.cpp b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+index adf94bd71..df24eb842 100644
+--- a/OdfFile/Writer/Format/odf_number_styles_context.cpp
++++ b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+@@ -948,8 +948,8 @@ void odf_number_styles_context::detect_format(number_format_state & state)
+ 	
+ 	std::wstring strFormatCode = boost::regex_replace(state.format_code[0], re_unwanted, &replace_unwanted,	boost::match_any | boost::format_all);
+ 
+- 	//find [$<Currency String>-<language info>].
+-	boost::wregex re(L"(\\[\\$.*\-[\\w\\d]+\\])");
++	// The locale suffix is optional, e.g. [$€] and [$€-407].
++	boost::wregex re(L"(\\[\\$[^\\]]*\\])");
+ 	
+ 	std::vector<std::wstring> result;
+ 	std::wstring tmp = strFormatCode;
+@@ -971,6 +971,10 @@ void odf_number_styles_context::detect_format(number_format_state & state)
+ 			}
+ 			catch (...) {}
+ 		}
++		else
++		{
++			state.currency_str = tmp.substr(1);
++		}
+ 		if (false == state.currency_str.empty())
+ 		{
+ 			size_t pos_digit = (std::min)(strFormatCode.find(L"0"), strFormatCode.find(L"#"));

@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fread04 <idbogdan2004@gmail.com>
+Date: Sun, 8 Nov 2026 17:40:59 +0200
+Subject: [PATCH 07/11] fix: scientific format matching and add regression
+ tests
+
+Signed-off-by: fread04 <idbogdan2004@gmail.com>
+
+Origin: Euro-Office/core#275 59686b78daaf783efbaad604dc8c9879d0b16a52
+Backport-Note: applies cleanly on v10.0.0.169; tests and build files of Euro-Office dropped
+---
+ OdfFile/Reader/Converter/xlsx_numFmts.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/OdfFile/Reader/Converter/xlsx_numFmts.cpp b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+index be821d023..6276fd9df 100644
+--- a/OdfFile/Reader/Converter/xlsx_numFmts.cpp
++++ b/OdfFile/Reader/Converter/xlsx_numFmts.cpp
+@@ -124,7 +124,7 @@ unsigned int xlsx_num_fmts::Impl::add_or_find(std::wstring format_code, char for
+ 		}
+ 		else if (format_code_type == odf_types::office_value_type::Scientific)
+ 		{
+-			if (std::wstring::npos != format_code.find(L"0.00E+00"))
++			if (format_code == L"0.00E+00")
+ 			{
+ 				format_code.clear();
+ 				id = 11;

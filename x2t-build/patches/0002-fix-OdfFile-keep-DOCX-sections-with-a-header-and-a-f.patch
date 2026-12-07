@@ -1,0 +1,234 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Tue, 24 Nov 2026 04:08:40 +0100
+Subject: [PATCH 02/11] fix(OdfFile): keep DOCX sections with a header and a
+ footer in ODT (#368)
+
+A DOCX section becomes a master page in ODT, and the first paragraph of
+the section names it. The DOCX to ODT conversion filled that master page
+and let the paragraph name it only when the section had a title page, or
+when the header and footer references collected so far lacked a header
+or lacked a footer. A section for which both a header and a footer were
+in force got an empty master page that no paragraph named.
+
+Such a document lost the headers and footers of all sections but the
+last, their page size and margins, and the page breaks between the
+sections. A document with two sections on separate pages, each with its
+own header and footer, was saved as one run of text with the header and
+footer of the second section on every page.
+
+The conversion now fills the master page and names it also when the
+section starts on a new page. Naming a master page starts a new page in
+ODF, so a continuous section gets its own only where a page starts
+anyway: at the start of the document, where the page orientation changes
+(Word starts a new page there), or, when it has a header or footer
+reference of its own, when its first paragraph has a page break before
+it. LibreOffice follows the same idea when it imports a DOCX: it applies
+the page style of a continuous section at a paragraph with a page break
+and never adds a break for it.
+
+Any other continuous section is converted as before. While a header and
+a footer are in force and the section has no title page, that means it
+stays on the master page before it and does not start a new page; a
+header or footer of its own is then not shown, because ODF cannot change
+the page style in the middle of a page. The older conditions are
+unchanged: a continuous section with a title page, and any section while
+the document so far has no header or no footer, still names its master
+page.
+
+Not covered: a page break that comes from the paragraph style or from a
+break in a run (in the paragraph before the section or at the start of
+its first paragraph), and a continuous section that changes the page
+size or margins without changing the orientation and has no header or
+footer reference of its own.
+
+The condition that is extended here dates from 46947ea869.
+
+Two related fixes are part of this, because later sections are now kept:
+- The title page setting (`w:titlePg`) is taken from each section. It
+  was read from the first converted section for every later one, so a
+  later section would have shown the first section's first-page header
+  on its own first page, and a later section with its own title page
+  lost its first-page header when the first section had none.
+- Whether a section starts on a new page is read from its first
+  paragraph. It was read from the properties the conversion was called
+  with, which for a paragraph with a tracked change of its properties
+  are the old ones.
+
+Tests: new `docx2odt_section_header_and_footer.cpp` in test_odf with
+eleven tests and eleven small fixtures. Ten of them fail without the
+change: `SectionsOnNewPagesKeepHeaderAndFooter`,
+`SectionAfterASectionWithOnlyAHeader`,
+`SectionOnANewPageInheritsAndKeepsItsMargins`,
+`TitlePageOfTheFirstSectionIsNotInherited`,
+`TitlePageOfALaterSectionIsKept`,
+`ContinuousSectionsAtPageBreaksKeepHeaderAndFooter`,
+`ContinuousSectionWithAnotherOrientationGetsItsMasterPage`,
+`ContinuousSectionWithOwnReferencesStaysOnThePage`,
+`ContinuousSectionWithoutReferencesOrPageBreakNamesNoMasterPage` and
+`TrackedChangeOfTheFirstParagraphDoesNotDecideThePageStart`.
+`ContinuousSectionWithoutReferencesStaysOnThePage` passes with and
+without it and guards the case that must stay as it is.
+
+The full ctest run and the conversion test pass.
+
+Merge order: after #327, which converts each section's headers and
+footers once; without it, a document with many sections that have their
+own header and footer converts the header and footer parts of all
+earlier sections again for every section. Merge with or after
+"fix(OdfFile): do not take a body table for a table around a header
+drawing", which fixes the position of header drawings in sections that
+start with a table; this change gives more sections their own master
+page, so more of them would show that problem. It touches
+`DocxConverter.cpp`/`.h` next to #335; when both are in, keep both
+changes.
+
+Assisted-by: ClaudeCode:claude-fable-5-2
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Fable 5.2 <noreply@anthropic.com>
+
+Origin: Euro-Office/core#368 642d9d43b54940c3b7d1fc139407fb33f576670a
+Backport-Note: conflict in DocxConverter.h resolved by keeping the v10.0.0.169 declarations and adding paragraph_page_break_before_ and the bPageStart parameter; tests and build files of Euro-Office dropped
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp | 48 +++++++++++++++++++---
+ OdfFile/Writer/Converter/DocxConverter.h   |  6 ++-
+ 2 files changed, 48 insertions(+), 6 deletions(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index 22c66de5e..13351424d 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -125,6 +125,13 @@ namespace Oox2Odf
+ 		}
+ 		return cols_1 == cols_2;
+ 	}
++
++	bool is_landscape(OOX::Logic::CSectionProperty* props)
++	{
++		return props->m_oPgSz.IsInit() && props->m_oPgSz->m_oOrient.IsInit()
++			&& props->m_oPgSz->m_oOrient->GetValue() == SimpleTypes::pageorientLandscape;
++	}
++
+ DocxConverter::DocxConverter(const std::wstring & path, bool bTemplate) : docx_flat_document(NULL), docx_document(NULL)
+ {
+     const OOX::CPath oox_path(std::wstring(path.c_str()));
+@@ -304,6 +311,13 @@ void DocxConverter::convert_document()
+ 	}					
+ //----------------------------------------------------------------------------------------------------------
+ 
++	for (size_t i = 0; i < sections.size(); ++i)
++	{
++		sections[i].bFirst = (i == 0);
++		sections[i].bTurnsPage = i > 0 && sections[i - 1].props && sections[i].props
++			&& is_landscape(sections[i - 1].props) != is_landscape(sections[i].props);
++	}
++
+ 	convert(doc->m_oSectPr.GetPointer(), false, L"Standard", true);
+ 	
+ 	odt_context->text_context()->clear_params();
+@@ -851,6 +865,12 @@ void DocxConverter::convert(OOX::Logic::CSdtContent *oox_sdt)
+ void DocxConverter::convert(OOX::Logic::CParagraph *oox_paragraph)
+ {
+ 	if (oox_paragraph == NULL) return; 
++
++	// The section conversion asks whether its first paragraph starts a page. A tracked change of the paragraph
++	// properties is converted first, with the old properties, so the answer is taken from the paragraph itself.
++	paragraph_page_break_before_ = oox_paragraph->m_oParagraphProperty
++		&& oox_paragraph->m_oParagraphProperty->m_oPageBreakBefore.IsInit()
++		&& oox_paragraph->m_oParagraphProperty->m_oPageBreakBefore->m_oVal.ToBool();
+ 	
+ //---------------------------------------------------------------------------------------------------------------------
+ 	if (current_section_properties)
+@@ -1873,7 +1893,8 @@ void DocxConverter::convert(OOX::Logic::CParagraphProperty	*oox_paragraph_pr,
+ 		{
+ 			paragraph_properties->style_page_number_ = current_section_properties->props->m_oPgNumType->m_oStart->GetValue();
+ 		}
+-		convert(current_section_properties->props, !current_section_properties->bContinue);
++		convert(current_section_properties->props, !current_section_properties->bContinue, L"", false,
++				paragraph_page_break_before_);
+ 	
+ 		//odf_writer::odf_style_state_ptr state =  odt_context->styles_context()->last_state(odf_types::style_family::Paragraph);
+ 		//if (odt_context->is_paragraph_in_current_section_ && state)
+@@ -2052,9 +2073,12 @@ void DocxConverter::apply_HF_from(OOX::Logic::CSectionProperty *props, OOX::Logi
+ 		set_hdr_ftr_ref(props->m_arrHeaderReference, other->m_arrHeaderReference[i]);
+ 	}
+ }
+-void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool bSection, const std::wstring& master_name, bool bAlways)
++void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool bSection,
++							const std::wstring& master_name, bool bAlways, bool bPageStart)
+ {
+ 	if (oox_section_pr == NULL) return;
++	const bool first_section = current_section_properties && current_section_properties->bFirst;
++	const bool turns_page = current_section_properties && current_section_properties->bTurnsPage;
+ 	current_section_properties = NULL;
+ 
+ 	odt_context->text_context()->set_type_break(-1, 0);
+@@ -2092,10 +2116,22 @@ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool b
+ 		}
+ 	}
+ 	////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+-	if (!bSection || continuous == false)
++	const bool new_master_page = !bSection || continuous == false;
++	if (new_master_page)
+ 	{
+ 		odt_context->page_layout_context()->add_master_page(master_name);
+ 	}
++	// A section that starts a new page needs its master page with its headers and footers, and a paragraph that names
++	// it. Without both it loses its headers, footers, page size and margins, and the page break in front of it. Naming
++	// a master page starts a new page, so this rule gives a continuous section its own only where a page starts
++	// anyway: at the start of the document, where the page orientation changes, or, when it has a header or footer
++	// of its own, at a paragraph with a page break before it (LibreOffice applies the page style of a continuous
++	// section at such a paragraph too). The older conditions below still name the master page of a continuous
++	// section with a title page, and of any section while no header or no footer is in force.
++	const bool own_reference = !oox_section_pr->m_arrHeaderReference.empty()
++		|| !oox_section_pr->m_arrFooterReference.empty();
++	const bool own_page_style = new_master_page
++		&& (continuous == false || first_section || turns_page || (bPageStart && own_reference));
+ 
+ 	if (oox_section_pr->m_oPgMar.IsInit())
+ 	{
+@@ -2268,9 +2304,11 @@ void DocxConverter::convert(OOX::Logic::CSectionProperty* oox_section_pr, bool b
+ 	}
+ 
+ 	OOX::Logic::CSectionProperty* sect = last_section_properties ? last_section_properties : oox_section_pr;
+-	if (/*continuous == false || */oox_section_pr->m_oTitlePg.IsInit() || bAlways || sect->m_arrHeaderReference.empty() || sect->m_arrFooterReference.empty())
++	if (own_page_style || oox_section_pr->m_oTitlePg.IsInit() || bAlways
++		|| sect->m_arrHeaderReference.empty() || sect->m_arrFooterReference.empty())
+ 	{
+-		bool present_title_page = sect->m_oTitlePg.IsInit() ? true : false;
++		// The title page setting belongs to the section itself; only the references are inherited.
++		bool present_title_page = oox_section_pr->m_oTitlePg.IsInit() ? true : false;
+ 		bool present_odd_even_pages = odt_context->page_layout_context()->even_and_left_headers_;
+ 
+ 		bool add_title_header = false, add_title_footer = false;
+diff --git a/OdfFile/Writer/Converter/DocxConverter.h b/OdfFile/Writer/Converter/DocxConverter.h
+index f19d2e05b..52df32857 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.h
++++ b/OdfFile/Writer/Converter/DocxConverter.h
+@@ -171,12 +171,15 @@ namespace Oox2Odf
+ 		void convert(OOX::Logic::CSdtContent* oox_sdt);
+ 		std::wstring dump_text(OOX::WritingElement *oox_unknown);
+ 	private:
++		bool paragraph_page_break_before_ = false;	// w:pageBreakBefore of the paragraph that is converted
+ 		struct _section
+ 		{
+             OOX::Logic::CSectionProperty *props = NULL;
+             size_t start_para = 0;
+             size_t end_para = 0;
+ 			bool bContinue = false;
++			bool bFirst = false;		// the first section of the document
++			bool bTurnsPage = false;	// its page orientation differs from the previous section's
+ 		} *current_section_properties;
+ 
+ 		OOX::CDocx *docx_document;
+@@ -201,7 +204,8 @@ namespace Oox2Odf
+ 		void convert(OOX::Logic::CBackground			*oox_background, int type);
+ 		void convert(OOX::Logic::CBgPict				*oox_background, int type);
+ 		void convert(OOX::Logic::CSdt					*oox_sdt, bool in_frame = false);
+-		void convert(OOX::Logic::CSectionProperty		*oox_section_pr, bool bSection, const std::wstring & master_name = L"", bool bAlways = false);
++		void convert(OOX::Logic::CSectionProperty		*oox_section_pr, bool bSection,
++					 const std::wstring & master_name = L"", bool bAlways = false, bool bPageStart = false);
+ 		void convert(OOX::Logic::CParagraph				*oox_paragraph);
+ 		void convert(OOX::Logic::CRun					*oox_run);
+ 		void convert(OOX::Logic::CParagraphProperty		*oox_para_prop,	odf_writer::paragraph_format_properties	*paragraph_properties, odf_writer::text_format_properties* text_properties, bool is_default_style_par_props);
