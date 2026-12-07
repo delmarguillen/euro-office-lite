@@ -1,0 +1,15 @@
+# Findings of the validators that x2t 10.0.0.169 writes in every save of that
+# kind: they do not fail a case. One line per cause; read by validate.py.
+# tool: ooxml or odf. formats: extensions separated by commas, or *. part: the
+# part of the package (fnmatch). rule: the Id of OOXML-Validator or the
+# severity of odfvalidator, or *. message: a Python regex the whole message
+# must match. A file the validator cannot read is never known.
+tool	formats	part	rule	message	cause	reason	issue
+ooxml	*	/docProps/app.xml	Sch_IncompleteContentExpectingComplex	The element has incomplete content\. List of possible elements expected: <http://schemas\.openxmlformats\.org/officeDocument/2006/docPropsVTypes:bool>.*	x2t-app-empty-vector	x2t writes HeadingPairs and TitlesOfParts of docProps/app.xml as a vt:vector of size 0; the schema wants at least one element. Office reads the properties without them	-
+ooxml	docx,dotx	/word/numbering.xml	Sch_UnexpectedElementContentExpectingComplex	The element has unexpected child element 'http://schemas\.openxmlformats\.org/wordprocessingml/2006/main:(start|numFmt|lvlRestart|pStyle|isLgl|suff|lvlText|lvlPicBulletId|legacy|lvlJc|pPr|rPr)'\.	x2t-numbering-order	x2t writes the children of w:lvl out of the schema order (lvlJc and lvlText before numFmt, pStyle after pPr) when it keeps the numbering of the document it opened	-
+ooxml	docx,dotx	/word/document.xml	Sch_UnexpectedElementContentExpectingComplex	The element has unexpected child element 'http://schemas\.openxmlformats\.org/wordprocessingml/2006/main:(tblW|top)'\.	x2t-table-properties-order	x2t writes w:tblW after w:tblInd in w:tblPr, and w:top after w:left in w:tblCellMar, out of the schema order	-
+ooxml	pptx,potx	/ppt/presentation.xml	Pkg_OnlyOnePartAllowed	The package/part 'PresentationPart\{/ppt/presentation\.xml\}' can only have one instance of relationship that targets part 'http://schemas\.openxmlformats\.org/officeDocument/2006/relationships/theme'\.	x2t-presentation-two-themes	x2t gives presentation.xml a relationship to the theme of the notes master as well as to the theme of the slide master; a presentation part may have one	-
+odf	*	META-INF/manifest.xml	Error	element "manifest:manifest" is missing "version" attribute	x2t-odf-manifest-version	x2t writes manifest:manifest without manifest:version, which ODF 1.2 and later require	Euro-Office/core#331
+odf	*	settings.xml	Error	element "office:document-settings" is missing "version" attribute	x2t-odf-settings-version	x2t writes office:document-settings without office:version, which ODF 1.2 and later require	Euro-Office/core#331
+odf	odt,ott	styles.xml	Error	element "style:list-level-label-alignment" is missing "label-followed-by" attribute	x2t-odt-list-label-followed-by	x2t writes the levels of its default list styles without text:label-followed-by, which the schema requires	Euro-Office/core#331
+odf	odp,otp	styles.xml	Error	element "draw:frame" was found where no element may occur	x2t-odp-notes-order	x2t writes presentation:notes before the draw:frame placeholders of a style:master-page; the schema wants the notes last	Euro-Office/core#331
