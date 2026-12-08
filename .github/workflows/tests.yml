@@ -376,6 +376,9 @@ jobs:
       - name: ODF column width tests
         run: node scripts/test-sdkjs-ods-column-width.mjs
 
+      - name: Spelling dictionary tip tests
+        run: node scripts/test-web-apps-spelling-dictionary.mjs
+
       - name: Bridge tests
         run: |
           for test in scripts/test-bridge-*.mjs; do
