@@ -19,8 +19,40 @@ on run argv
 	repeat with i from 1 to windowCount
 		set out to out & my describeWindow(targetPid, i)
 	end repeat
+	if out contains "roles: none" then set out to out & my otherWindows(targetPid)
 	return out
 end run
+
+-- A sheet with no element inside may stand for an alert the app runs as a
+-- window of its own that is not among its windows: the windows among the
+-- elements of the process that are not standard ones, with their texts.
+on otherWindows(targetPid)
+	set out to ""
+	tell application "System Events"
+		set elementCount to count UI elements of (first application process whose unix id is targetPid)
+	end tell
+	repeat with k from 1 to elementCount
+		set elementRole to ""
+		set elementSubrole to ""
+		set found to {}
+		tell application "System Events"
+			tell UI element k of (first application process whose unix id is targetPid)
+				try
+					set elementRole to my textOf(role)
+					set elementSubrole to my textOf(subrole)
+				end try
+				if elementRole is "AXWindow" and elementSubrole is not "AXStandardWindow" then
+					try
+						set found to my nonEmpty({name})
+					end try
+					set found to found & my contentTexts(it)
+				end if
+			end tell
+		end tell
+		if found is not {} then set out to out & "AXOtherWindow" & tab & my joined(found) & linefeed
+	end repeat
+	return out
+end otherWindows
 
 -- The line of window I and the lines of its sheets.
 on describeWindow(targetPid, i)
