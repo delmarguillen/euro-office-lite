@@ -52,8 +52,7 @@ flate2 = "1"
 # rfd 0.16.0 plus a NULL check on gtk_file_chooser_get_filename, in
 # vendor/rfd/src/backend/gtk3/file_dialog. rfd 0.18.0 has the check but needs
 # gtk-sys 0.19, and gtk 0.18 links gtk-sys 0.18: only one may link gtk-3.
-# Also: the macOS save panel shows the extension of the name, and takes the
-# extension typed when it is given several types
+# Also: the macOS save panel shows the extension of the name
 # (vendor/rfd/src/backend/macos/file_dialog/panel_ffi.rs).
 [patch.crates-io]
 rfd = { path = "vendor/rfd" }

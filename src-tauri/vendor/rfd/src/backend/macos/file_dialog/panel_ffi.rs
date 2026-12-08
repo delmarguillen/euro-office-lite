@@ -196,11 +196,7 @@ impl Panel {
     pub fn build_save_file(opt: &FileDialog, mtm: MainThreadMarker) -> Self {
         let panel = unsafe { NSSavePanel::savePanel(mtm) };
 
-        // The panel has no menu of types: given several, it keeps the type of
-        // the name it offered and adds that extension to the typed one, so
-        // "report.pdf" is saved as "report.pdf.docx". With several types the
-        // typed extension decides, and the app checks it.
-        if opt.filters.len() == 1 {
+        if !opt.filters.is_empty() {
             panel.add_filters(opt);
         }
 
