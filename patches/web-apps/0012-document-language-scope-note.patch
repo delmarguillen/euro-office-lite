@@ -8,7 +8,7 @@ index 6ae71bb84c..f615dba2e6 100644
          '</div>' +
          '<div class="input-row" id="id-document-language">' +
          '</div>' +
-+        '<div class="input-row" style="margin-top: 10px;">' +
++        '<div class="input-row" style="height: auto; margin-top: 10px;">' +
 +        '<label class="light" style="white-space: normal;"><%= scope %></label>' +
 +        '</div>' +
          '</div>',
