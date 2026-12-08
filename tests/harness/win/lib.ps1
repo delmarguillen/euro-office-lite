@@ -62,15 +62,36 @@ function Get-Sha256([string]$path) {
 
 # --- where the app keeps things ------------------------------------------------
 
+# HARNESS_PACKAGE is the family name of an installed MSIX package (msix.ps1
+# sets it): the harness then drives that package, not the NSIS install.
+function Get-PackageFamily {
+    return [string]$env:HARNESS_PACKAGE
+}
+
+# The package's folder in %LOCALAPPDATA%\Packages. Windows keeps there what the
+# packaged app writes to new folders of its AppData.
+function Get-PackageDataDir {
+    return (Join-Path (Join-Path $env:LOCALAPPDATA 'Packages') (Get-PackageFamily))
+}
+
+# The identifier a packaged app keeps its data under (packaged.rs).
+$StoreIdentifier = $AppIdentifier + '.store'
+
 # The app asks Tauri for app_config_dir (recovery.rs, recent.rs, main.rs); on
 # Windows that is the roaming AppData folder plus the bundle identifier.
 function Get-ConfigDir {
+    if (Get-PackageFamily) {
+        return (Join-Path (Join-Path (Join-Path (Get-PackageDataDir) 'LocalCache') 'Roaming') $StoreIdentifier)
+    }
     return (Join-Path $env:APPDATA $AppIdentifier)
 }
 
 # temp_layout.rs: logs and per-instance folders live in the app's folder of
-# %LOCALAPPDATA%, in tmp.
+# %LOCALAPPDATA%, in tmp; for a package, in the package's TempState.
 function Get-TempRoot {
+    if (Get-PackageFamily) {
+        return (Join-Path (Join-Path (Get-PackageDataDir) 'TempState') $AppName)
+    }
     return (Join-Path (Join-Path $env:LOCALAPPDATA $AppIdentifier) 'tmp')
 }
 
@@ -358,9 +379,38 @@ public static class EolNative
 }
 '@
 
+# Starts a packaged app as the Start menu does, with the package identity,
+# which starting its exe directly does not give.
+$ActivationSource = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class EolActivation
+{
+    [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IApplicationActivationManager
+    {
+        [PreserveSig]
+        int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string arguments, int options, out uint processId);
+    }
+
+    [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+    class ApplicationActivationManager { }
+
+    public static uint Activate(string appUserModelId, string arguments)
+    {
+        IApplicationActivationManager manager = (IApplicationActivationManager)new ApplicationActivationManager();
+        uint processId;
+        int result = manager.ActivateApplication(appUserModelId, arguments, 0, out processId);
+        if (result != 0) Marshal.ThrowExceptionForHR(result);
+        return processId;
+    }
+}
+'@
+
 function Initialize-Native {
-    if ('EolNative' -as [type]) { return }
-    Add-Type -TypeDefinition $NativeSource
+    if (-not ('EolNative' -as [type])) { Add-Type -TypeDefinition $NativeSource }
+    if (-not ('EolActivation' -as [type])) { Add-Type -TypeDefinition $ActivationSource }
 }
 
 # --- windows -------------------------------------------------------------------
@@ -819,10 +869,26 @@ function Get-EpochMs {
     return [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 }
 
+# The Application Id of src-tauri\msix\Package.appxmanifest.
+$PackagedAppId = 'EOLite'
+
+# Starts the packaged app with ARGUMENTS and returns its process id. It starts
+# in a folder of its own choosing, not the one a case would give.
+function Start-PackagedApp([string]$arguments) {
+    Initialize-Native
+    $appUserModelId = (Get-PackageFamily) + '!' + $PackagedAppId
+    return [int][EolActivation]::Activate($appUserModelId, $arguments)
+}
+
 # Starts the app on FILE and returns its process id.
 function Start-App([string]$exe, [string]$file) {
     $argument = '"{0}"' -f $file
     $started = Get-EpochMs
+    if (Get-PackageFamily) {
+        $packagedId = Start-PackagedApp $argument
+        $LaunchedAt[$packagedId] = $started
+        return $packagedId
+    }
     $process = Start-Process -FilePath $exe -ArgumentList $argument -WorkingDirectory (Split-Path -Parent $file) -PassThru
     $LaunchedAt[$process.Id] = $started
     return $process.Id
@@ -831,6 +897,11 @@ function Start-App([string]$exe, [string]$file) {
 # Starts the app with no document, on its start screen, and returns its process id.
 function Start-AppEmpty([string]$exe, [string]$folder) {
     $started = Get-EpochMs
+    if (Get-PackageFamily) {
+        $packagedId = Start-PackagedApp ''
+        $LaunchedAt[$packagedId] = $started
+        return $packagedId
+    }
     $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
     $LaunchedAt[$process.Id] = $started
     return $process.Id

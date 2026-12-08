@@ -22,6 +22,7 @@ mod odf_links;
 mod open_phases;
 mod package_family;
 mod package_relationships;
+mod packaged;
 mod path_grants;
 mod pending_open;
 #[cfg(target_os = "linux")]
@@ -42,6 +43,7 @@ mod save_images;
 mod save_space;
 mod save_target;
 mod staged_output;
+mod store_migration;
 mod temp_layout;
 #[cfg(test)]
 mod template_round_trip_tests;
@@ -49,6 +51,7 @@ mod text_import;
 #[cfg(test)]
 mod text_round_trip_tests;
 mod title_bar_setting;
+mod webview2;
 mod window_state;
 mod x2t_task;
 
@@ -371,9 +374,85 @@ fn copy_source(state: &AppState, src_path: &str) -> Result<std::path::PathBuf, S
     Ok(state.temp_dir.join("insert_tmp").join("media").join(name))
 }
 
+// Asked once, with the window on screen, while the installer version is still
+// installed next to the Store package.
+#[cfg(target_os = "windows")]
+fn offer_installer_removal(app: &tauri::App) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+    if !packaged::is_packaged() {
+        return;
+    }
+    let Ok(store_dir) = app.path().app_config_dir() else {
+        return;
+    };
+    if !store_migration::uninstall_offer_pending(&store_dir) {
+        return;
+    }
+    let product_name = app.package_info().name.clone();
+    if store_migration::installer_location(&product_name).is_none() {
+        return;
+    }
+    if let Err(e) = store_migration::record_uninstall_offer(&store_dir) {
+        log_startup(&format!("ERROR: uninstall offer not recorded: {e}"));
+        return;
+    }
+    log_startup("installer version found: offering to remove it");
+    let buttons = MessageDialogButtons::OkCancelCustom("Open Settings".into(), "Not now".into());
+    let mut dialog = app
+        .dialog()
+        .message(
+            "The installer version of Euro-Office Lite is also installed on this computer. \
+             Your recent files and dictionaries have been copied to this version.\n\n\
+             Open Windows Settings to uninstall the installer version?",
+        )
+        .title("Euro-Office Lite")
+        .buttons(buttons);
+    if let Some(window) = app.get_webview_window(window_state::MAIN_WINDOW) {
+        dialog = dialog.parent(&window);
+    }
+    dialog.show(|accepted| {
+        if !accepted {
+            return;
+        }
+        if let Err(e) = store_migration::open_installed_apps() {
+            log_startup(&format!("ERROR: Windows Settings not opened: {e}"));
+        }
+    });
+}
+
+// On the first start as a Store package, copies the settings the installer
+// version left in its data folder. None when there is nothing to do.
+#[cfg(target_os = "windows")]
+fn migrate_installer_data(
+    installer_identifier: &str,
+    store_identifier: &str,
+) -> Option<store_migration::Outcome> {
+    if !packaged::is_packaged() {
+        return None;
+    }
+    let installer_dir = store_migration::roaming_dir(installer_identifier)?;
+    let store_dir = store_migration::roaming_dir(store_identifier)?;
+    let sources = store_migration::Sources {
+        files: &[recent::STORE_FILE, tauri_plugin_window_state::DEFAULT_FILENAME],
+        folder: dictionaries::DIR_NAME,
+    };
+    store_migration::run_once(&installer_dir, &store_dir, &sources)
+}
+
 fn main() {
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut context = tauri::generate_context!();
+    // The Store package keeps its settings, web profile and caches apart from
+    // the installer version's: Tauri names every data folder after this.
+    #[cfg(target_os = "windows")]
+    let installer_identifier = context.config().identifier.clone();
+    if packaged::is_packaged() {
+        let identifier = packaged::store_identifier(&context.config().identifier);
+        context.config_mut().identifier = identifier;
+    }
+    // Before Tauri starts: the window state plugin reads its file as it loads.
+    #[cfg(target_os = "windows")]
+    let migration = migrate_installer_data(&installer_identifier, &context.config().identifier);
 
     // WEBKIT_DISABLE_DMABUF_RENDERER is decided here, before anything starts
     // WebKitGTK (dmabuf_default.rs). A value the user set is left as it is.
@@ -415,6 +494,14 @@ fn main() {
             std::env::consts::ARCH
         ),
     );
+    log_startup(&format!(
+        "packaged={}",
+        packaged::package_family_name().unwrap_or("no")
+    ));
+    #[cfg(target_os = "windows")]
+    if let Some(outcome) = &migration {
+        log_startup(&outcome.log_line());
+    }
     if let Some(note) = &root_choice.note {
         log_startup(&format!(
             "WARNING: temp folder {} is not the preferred one: {}",
@@ -537,6 +624,13 @@ fn main() {
             "WARNING: {} ignored: it needs word, cell or slide and no document",
             launch_args::NEW_DOCUMENT
         ));
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Err(e) = tauri::webview_version() {
+        log_startup(&format!("ERROR: WebView2 runtime not found: {e}"));
+        webview2::report_missing(&log_startup);
+        std::process::exit(1);
     }
 
     let mut builder = tauri::Builder::default()
@@ -991,6 +1085,8 @@ fn main() {
             #[cfg(not(target_os = "linux"))]
             show_main_window(app);
             app.manage(title_bar_startup(app, title_bar_source));
+            #[cfg(target_os = "windows")]
+            offer_installer_removal(app);
 
             let resource_dir = app.path().resource_dir().unwrap_or_default();
             let binaries_dir = resource_dir.join("binaries");

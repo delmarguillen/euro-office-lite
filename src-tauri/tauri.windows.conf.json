@@ -27,6 +27,7 @@
       "binaries/XpsFile.dll": "binaries/XpsFile.dll",
       "binaries/icudtl.dat": "binaries/icudtl.dat",
       "binaries/icudtl_extra.dat": "binaries/icudtl_extra.dat",
+      "resources/DoctRenderer.config": "binaries/DoctRenderer.config",
       "binaries/AllFonts.js": "binaries/AllFonts.js",
       "binaries/fonts/*": "binaries/fonts/",
       "templates/*": "templates/",

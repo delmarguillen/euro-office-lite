@@ -36,6 +36,7 @@ on:
       - 'ci/budgets.json'
       - 'ci/small-disk-*'
       - 'scripts/get-x2t-ci.*'
+      - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
@@ -69,6 +70,7 @@ on:
       - 'ci/budgets.json'
       - 'ci/small-disk-*'
       - 'scripts/get-x2t-ci.*'
+      - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
@@ -336,6 +338,19 @@ jobs:
           name: sdkjs-qunit-results
           path: ${{ runner.temp }}/qunit-*.json
           if-no-files-found: ignore
+
+  # The parts of the MSIX scripts that run without Windows or the winapp CLI.
+  # PowerShell comes with the runner image.
+  msix-script-tests:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: MSIX script tests
+        shell: pwsh
+        run: ./scripts/test-msix-scripts.ps1
 
   sdkjs-patch-tests:
     runs-on: ubuntu-22.04
