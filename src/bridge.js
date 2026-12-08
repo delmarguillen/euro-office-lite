@@ -4779,6 +4779,9 @@ window.AscDesktopEditor = {
   IsProtectionSupport: () => false,
   isBlockchainSupport: () => false,
   SpellCheck: function(json) { SpellCheckBridge.check(json); },
+  // "Add dictionary…" in the editor's no-dictionary tip (web-apps patch 0011):
+  // the same dialog as "Add spell check language…" on the start screen.
+  AddSpellCheckDictionary: function() { return window._eoAddLanguage(); },
   SetFullscreen: function(fullscreen) {
     _eoSetPresentationFullscreen(!!fullscreen);
   },
