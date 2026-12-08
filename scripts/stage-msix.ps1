@@ -1,5 +1,5 @@
 # Builds the loose folder an MSIX is packed from: the app executable plus the
-# resources of tauri.windows.conf.json, laid out as the NSIS installer lays
+# resources of tauri.windows.conf.json (with the arm64 overrides), laid out as the NSIS installer lays
 # them out in its install folder, and the V8 code caches of the sdkjs bundles.
 param(
     [Parameter(Mandatory)][string]$Target,
@@ -33,9 +33,27 @@ function Copy-ResourcePattern([string]$Pattern, [string]$Source, [string]$Destin
     }
 }
 
+# The resources of tauri.windows.conf.json, with the overrides the arm64 build
+# gives Tauri in tauri.windows-arm64.conf.json, where a null removes an entry.
+function Get-ResourceMap([string]$TauriDir, [string]$Target) {
+    $map = [ordered]@{}
+    $base = Get-Content -LiteralPath (Join-Path $TauriDir "tauri.windows.conf.json") -Raw | ConvertFrom-Json
+    foreach ($entry in $base.bundle.resources.PSObject.Properties) { $map[$entry.Name] = $entry.Value }
+    if ($Target -ne "aarch64-pc-windows-msvc") { return $map }
+    $arm64 = Get-Content -LiteralPath (Join-Path $TauriDir "tauri.windows-arm64.conf.json") -Raw | ConvertFrom-Json
+    foreach ($entry in $arm64.bundle.resources.PSObject.Properties) {
+        if ($null -eq $entry.Value) {
+            $map.Remove($entry.Name)
+            continue
+        }
+        $map[$entry.Name] = $entry.Value
+    }
+    return $map
+}
+
 $tauri = (Resolve-Path -LiteralPath $TauriDir).Path
 $conf = Get-Content -LiteralPath (Join-Path $tauri "tauri.conf.json") -Raw | ConvertFrom-Json
-$winConf = Get-Content -LiteralPath (Join-Path $tauri "tauri.windows.conf.json") -Raw | ConvertFrom-Json
+$resources = Get-ResourceMap $tauri $Target
 $exeName = "$($conf.mainBinaryName).exe"
 $exe = Join-Path $tauri "target/$Target/release/$exeName"
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "main executable not found: $exe" }
@@ -47,14 +65,14 @@ Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir $exeName)
 
 # Key: source relative to src-tauri, a file or a "folder/*" pattern.
 # Value: destination relative to the app folder.
-foreach ($entry in $winConf.bundle.resources.PSObject.Properties) {
-    $source = Join-Path $tauri $entry.Name
-    $destination = Join-Path $OutDir $entry.Value
-    if ($entry.Name.Contains('*')) {
-        Copy-ResourcePattern $entry.Name $source $destination
+foreach ($name in $resources.Keys) {
+    $source = Join-Path $tauri $name
+    $destination = Join-Path $OutDir $resources[$name]
+    if ($name.Contains('*')) {
+        Copy-ResourcePattern $name $source $destination
         continue
     }
-    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "resource missing: $($entry.Name)" }
+    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "resource missing: $name" }
     Copy-ResourceFile $source $destination
 }
 

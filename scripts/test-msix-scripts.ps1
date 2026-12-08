@@ -151,6 +151,19 @@ New-TextFile (Join-Path $tauri "editors/sdkjs/word/sdk-all.cache")
 Assert-Fails { & $stage -Target x64 -OutDir $layout -TauriDir $tauri -SkipJsCache } "run-time files in the layout" "a stale V8 cache is refused"
 Remove-Item -LiteralPath (Join-Path $tauri "editors/sdkjs/word/sdk-all.cache")
 
+# The arm64 build gives Tauri tauri.windows-arm64.conf.json, whose null removes
+# a resource its native x2t does not have.
+New-TextFile (Join-Path $tauri "tauri.windows-arm64.conf.json") '{ "bundle": { "resources": { "binaries/vcruntime140_1.dll": null } } }'
+$windowsConf = Join-Path $tauri "tauri.windows.conf.json"
+$withoutRuntime = Get-Content -LiteralPath $windowsConf -Raw
+$withRuntime = $withoutRuntime.Replace('"binaries/x2t.exe": "binaries/x2t.exe",', '"binaries/x2t.exe": "binaries/x2t.exe", "binaries/vcruntime140_1.dll": "binaries/vcruntime140_1.dll",')
+New-TextFile $windowsConf $withRuntime
+New-TextFile (Join-Path $tauri "target/aarch64-pc-windows-msvc/release/app.exe")
+& $stage -Target aarch64-pc-windows-msvc -OutDir $layout -TauriDir $tauri -SkipJsCache | Out-Null
+Assert-Equal $expected (Get-LayoutFiles) "the arm64 layout leaves out the resources its override removes"
+Assert-Fails { & $stage -Target x64 -OutDir $layout -TauriDir $tauri -SkipJsCache } "resource missing: binaries/vcruntime140_1.dll" "the x64 layout still needs them"
+New-TextFile $windowsConf $withoutRuntime
+
 Remove-Item -LiteralPath (Join-Path $tauri "resources/DoctRenderer.config")
 Assert-Fails { & $stage -Target x64 -OutDir $layout -TauriDir $tauri -SkipJsCache } "resource missing: resources/DoctRenderer.config" "a missing resource is refused"
 Assert-Fails { & $stage -Target arm64 -OutDir $layout -TauriDir $tauri -SkipJsCache } "main executable not found" "a target that was not built is refused"
