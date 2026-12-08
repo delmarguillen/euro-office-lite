@@ -5,9 +5,9 @@ It reads the lists of loaded_modules.py for the official x2t.exe and for ours.
 A DLL comes from one of three places: the folder of x2t.exe, the folder of
 Windows, or somewhere else. Our x2t.exe passes when
   - the DLLs it loads from its folder are the ones the official x2t.exe loads
-    from its own: the 17 of ONLYOFFICE, the 2 of ICU and the 3 of the Visual
-    C++ runtime, all the zip has (a DLL of the folder that neither loads from
-    it is named in a note),
+    from its own: the 17 of ONLYOFFICE, the 2 of ICU and those of the Visual
+    C++ runtime (3 on x64, 2 on arm64), all the zip has (a DLL of the folder
+    that neither loads from it is named in a note),
   - and nothing came from somewhere else.
 Windows can report the same DLL twice: when two threads of its loader map it at
 the same time, one of the two copies is dropped. Each DLL is counted once.

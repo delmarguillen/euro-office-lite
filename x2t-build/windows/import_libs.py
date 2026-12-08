@@ -17,6 +17,9 @@ The makefile of x2t also names icuuc.lib. The official x2t.exe imports nothing
 from ICU, so that library is only there for the link to find it: it is made the
 same way from icuuc74.dll, into ICU_DIR, and is not part of the check.
 
+The machine (x64 or arm64) is the one of the official x2t.exe; every DLL has to
+be for it, and plain: an ARM64EC or ARM64X file holds x64 code as well.
+
 Usage: import_libs.py OFFICIAL_DIR OUT_DIR [ICU_DIR]
   OFFICIAL_DIR  the unpacked official zip (x2t.exe and the DLLs)
   OUT_DIR       gets NAME.def and NAME.lib for each of the 17
@@ -42,6 +45,9 @@ LIBS = ("graphics kernel UnicodeConverter kernel_network Fb2File PdfFile HtmlFil
 ICU_LIB = "icuuc"
 ICU_DLL = "icuuc74.dll"
 IMPORT_PREFIX = "__imp_"
+# How each librarian names a machine.
+LIB_MACHINES = {"x64": "x64", "arm64": "arm64"}
+DLLTOOL_MACHINES = {"x64": "i386:x86-64", "arm64": "arm64"}
 
 
 def write_def(dll, path):
@@ -61,12 +67,12 @@ def librarian():
     return os.environ.get("X2T_LIBRARIAN") or ("lib" if os.name == "nt" else "llvm-dlltool")
 
 
-def make_lib(def_path, lib_path):
+def make_lib(def_path, lib_path, machine):
     """Runs the librarian. Its output is shown only when it fails."""
     if librarian() == "lib":
-        command = ["lib", "/nologo", "/machine:x64", "/def:" + def_path, "/out:" + lib_path]
+        command = ["lib", "/nologo", "/machine:" + LIB_MACHINES[machine], "/def:" + def_path, "/out:" + lib_path]
     else:
-        command = [librarian(), "-m", "i386:x86-64", "-d", def_path, "-l", lib_path]
+        command = [librarian(), "-m", DLLTOOL_MACHINES[machine], "-d", def_path, "-l", lib_path]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode != 0 or not os.path.isfile(lib_path):
         raise SystemExit("ERROR: " + " ".join(command) + " failed:\n" + done.stdout + done.stderr)
@@ -97,11 +103,21 @@ def check_coverage(lib, wanted, exports, symbols):
     return missing
 
 
-def make_icu_lib(official, icu_dir):
+def check_machine(dll, machine):
+    """Stops unless the DLL is a plain one for the machine of x2t.exe."""
+    if dll.machine != machine:
+        raise SystemExit("ERROR: " + dll.path + " is for " + dll.machine + ", not for " + machine)
+    if dll.hybrid():
+        raise SystemExit("ERROR: " + dll.path + " is " + dll.hybrid() + ", not plain " + machine)
+
+
+def make_icu_lib(official, icu_dir, machine):
     """Makes icuuc.lib from the ICU DLL of the zip and says what it holds."""
     os.makedirs(icu_dir, exist_ok=True)
-    exports = write_def(PE(official + "/" + ICU_DLL), icu_dir + "/" + ICU_LIB + ".def")
-    make_lib(icu_dir + "/" + ICU_LIB + ".def", icu_dir + "/" + ICU_LIB + ".lib")
+    dll = PE(official + "/" + ICU_DLL)
+    check_machine(dll, machine)
+    exports = write_def(dll, icu_dir + "/" + ICU_LIB + ".def")
+    make_lib(icu_dir + "/" + ICU_LIB + ".def", icu_dir + "/" + ICU_LIB + ".lib", machine)
     data = [export for export in exports if export["kind"] == "data"]
     print(ICU_LIB + ".lib in " + icu_dir + ": " + str(len(exports)) + " exports of " + ICU_DLL
           + ", " + str(len(data)) + " of them data")
@@ -112,19 +128,23 @@ def main():
         sys.exit(__doc__)
     official, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     os.makedirs(out, exist_ok=True)
-    x2t_imports = dict((dll.lower(), names) for dll, names in PE(official + "/x2t.exe").imports())
+    x2t = PE(official + "/x2t.exe")
+    machine = x2t.machine
+    if machine not in LIB_MACHINES:
+        raise SystemExit("ERROR: the official x2t.exe is for " + machine)
+    check_machine(x2t, machine)
+    x2t_imports = dict((dll.lower(), names) for dll, names in x2t.imports())
 
-    print("Librarian: " + librarian())
+    print("Librarian: " + librarian() + ", machine " + machine)
     print("| library | exports | of them data | x2t.exe imports | of them data | missing |")
     print("|---|---|---|---|---|---|")
     missing = []
     totals = [0, 0, 0, 0]
     for lib in LIBS:
         dll = PE(official + "/" + lib + ".dll")
-        if dll.machine != "x64":
-            raise SystemExit("ERROR: " + lib + ".dll is for " + dll.machine + ", not for x64")
+        check_machine(dll, machine)
         exports = write_def(dll, out + "/" + lib + ".def")
-        make_lib(out + "/" + lib + ".def", out + "/" + lib + ".lib")
+        make_lib(out + "/" + lib + ".def", out + "/" + lib + ".lib", machine)
         wanted = x2t_imports.get(lib.lower() + ".dll", [])
         data = set(export["name"] for export in exports if export["kind"] == "data")
         lost = check_coverage(lib, wanted, exports, lib_symbols(out + "/" + lib + ".lib"))
@@ -135,14 +155,14 @@ def main():
     print("| **all** | " + " | ".join(str(value) for value in totals) + " | " + str(len(missing)) + " |")
     print()
     if len(sys.argv) == 4:
-        make_icu_lib(official, os.path.abspath(sys.argv[3]))
+        make_icu_lib(official, os.path.abspath(sys.argv[3]), machine)
 
     for line in missing:
         print("missing: " + line)
     if missing:
         print("ERROR: " + str(len(missing)) + " symbols the official x2t.exe imports are not in the import libraries")
         sys.exit(1)
-    print("OK: " + str(len(LIBS)) + " import libraries in " + out + "; they give the " + str(totals[2])
+    print("OK: " + str(len(LIBS)) + " import libraries for " + machine + " in " + out + "; they give the " + str(totals[2])
           + " symbols the official x2t.exe imports from those DLLs")
 
 

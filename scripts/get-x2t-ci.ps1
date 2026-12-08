@@ -1,10 +1,17 @@
+# Downloads the x2t binaries for the Windows target being built from the
+# 'dependencies' release.
+param(
+    [ValidateSet('x64', 'arm64')]
+    [string]$Arch = 'x64'
+)
+
 $ErrorActionPreference = "Stop"
 
 $targetDir = Join-Path $PSScriptRoot "..\src-tauri\binaries"
 # X2T_RELEASE_REPO names another repository whose release to take, for a copy
 # of this repository without one.
 $repo = if ($env:X2T_RELEASE_REPO) { $env:X2T_RELEASE_REPO } else { $env:GITHUB_REPOSITORY }
-$zipName = "x2t-binaries-windows-x64-10.0.0.169-own2.zip"
+$zipName = "x2t-binaries-windows-$Arch-10.0.0.169-own3.zip"
 $tempZip = Join-Path $env:TEMP $zipName
 
 if (Test-Path (Join-Path $targetDir "x2t.exe")) {
@@ -12,9 +19,13 @@ if (Test-Path (Join-Path $targetDir "x2t.exe")) {
     exit 0
 }
 
-# sha256 of the zip in the 'dependencies' release. A replaced asset must fail
+# sha256 of each zip in the 'dependencies' release. A replaced asset must fail
 # the build until its new digest is pinned here.
-$expectedSha256 = 'a390455b4f3f65ea2640f2a916912950e373dd38499f9a1b7dd5a280f745a2a3'
+$pinnedSha256 = @{
+    'x64'   = '99147068f4d5b94343fb261ec67bc7a8c813defb073c8be8c8cc1806d7b46e06'
+    'arm64' = '4576c92f988b70800b8b5fdece998d691ad4d1c4fb2bf94c64d7551549b7aa49'
+}
+$expectedSha256 = $pinnedSha256[$Arch]
 
 # A PENDING_ placeholder marks a zip whose digest is not pinned yet.
 if ($expectedSha256.StartsWith('PENDING_')) {
@@ -55,9 +66,9 @@ if (-not (Test-Path $x2t)) {
     Write-Error "x2t binary not found after extraction"
     exit 1
 }
-# The installer ships binaries\x2t.exe. The build workflows still rename this
-# target-named copy for the arm64 installer, and nothing else uses it.
-Copy-Item $x2t (Join-Path $targetDir "x2t-x86_64-pc-windows-msvc.exe") -Force
+# The installer ships binaries\x2t.exe; nothing uses this target-named copy.
+$triple = @{ 'x64' = 'x86_64-pc-windows-msvc'; 'arm64' = 'aarch64-pc-windows-msvc' }[$Arch]
+Copy-Item $x2t (Join-Path $targetDir "x2t-$triple.exe") -Force
 
 $count = (Get-ChildItem $targetDir -Recurse -File).Count
 Write-Host "x2t binaries ready: $count files in $targetDir"

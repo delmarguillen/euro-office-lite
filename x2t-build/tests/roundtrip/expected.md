@@ -90,9 +90,9 @@ ODF cycle, what the fixes are about:
 
 | feature | official | own |
 |---|---|---|
-| sections **≠** | 2 | 3 |
+| sections | 2 | 2 |
 | landscape sections **≠** | 2 | 1 |
-| sections in detail **≠** | landscape top=720 bottom=720 headers=0 footers=0<br>landscape top=720 bottom=720 headers=0 footers=0 | portrait top=1440 bottom=1440 headers=1 footers=1<br>portrait top=1440 bottom=1440 headers=0 footers=0<br>landscape top=1440 bottom=1440 headers=1 footers=1 |
+| sections in detail **≠** | landscape top=720 bottom=720 headers=0 footers=0<br>landscape top=720 bottom=720 headers=0 footers=0 | portrait top=1440 bottom=1440 headers=1 footers=1<br>landscape top=1440 bottom=1440 headers=1 footers=1 |
 | header texts **≠** | (none) | Fidelity header text |
 | footer texts **≠** | (none) | Fidelity footer page  |
 | PAGE fields in footers **≠** | 0 | 4 |

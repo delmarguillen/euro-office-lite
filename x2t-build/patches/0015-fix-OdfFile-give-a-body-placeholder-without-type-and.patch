@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Mon, 7 Dec 2026 20:18:30 +0000
+Subject: [PATCH 15/15] fix(OdfFile): give a body placeholder without type and
+ index the geometry of its layout
+
+PPTX to ODP. A placeholder written as <p:ph/>, without type and without
+idx, is a body placeholder (ECMA-376 Part 1, 19.3.1.36: type defaults to
+"body"). LibreOffice exports the content placeholder of its layouts this
+way, on the slide and on the layout:
+
+    <p:sp><p:nvSpPr>...<p:nvPr><p:ph/></p:nvPr></p:nvSpPr>
+          <p:spPr/>...</p:sp>
+
+Shape::FillLevelUp only looks for the placeholder of the layout when the
+placeholder has a type or an index, so this one got none. With no
+geometry of its own and none inherited, the frame was written without
+svg:x, svg:y, svg:width and svg:height, and it came back as a shape of
+1 pt by 1 pt at the top left corner of the slide.
+
+When a slide or a layout has such a placeholder, give it the type "body"
+for the lookup only, and take the type away again afterwards, so that
+the rest of the conversion sees the placeholder as it was read.
+SlideLayout::GetLevelUp and SlideMaster::GetLevelUp already read a
+missing type as "body". Notes are left as they were: their placeholders
+lose their index on purpose before the lookup.
+
+Tested with a "Title and Content" slide whose body placeholder is <p:ph/>
+on the slide and on the layout, the same slide with <p:ph idx="1"/>, and
+a deck exported by LibreOffice: the body keeps its position and size in
+the ODP and back in the PPTX, and the deck with idx="1" converts as
+before.
+
+Origin: own
+---
+ OdfFile/Writer/Converter/PptxConverter.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/OdfFile/Writer/Converter/PptxConverter.cpp b/OdfFile/Writer/Converter/PptxConverter.cpp
+index 5cf859a9..f6ce1079 100644
+--- a/OdfFile/Writer/Converter/PptxConverter.cpp
++++ b/OdfFile/Writer/Converter/PptxConverter.cpp
+@@ -2812,8 +2812,16 @@ void PptxConverter::convert_slide(PPTX::Logic::CSld *oox_slide, PPTX::Logic::TxS
+ 			}				
+ 			if (bFillUp)
+ 			{
++				// A placeholder without type and index is a body placeholder: let it find
++				// the body of its layout or master, then leave it as it was read.
++				const bool bBareBody = (type == Slide || type == Layout) &&
++					!pNvPr->ph->type.IsInit() && !pNvPr->ph->idx.IsInit();
++				if (bBareBody)			pNvPr->ph->type = std::wstring(L"body");
++
+ 				if (pShape.IsInit())	pShape->FillLevelUp();
+ 				if (pPic.IsInit())		pPic->FillLevelUp();
++
++				if (bBareBody)			pNvPr->ph->type.reset();
+ 			}
+ 			
+ 			int ph_type = 0;
+-- 
+2.43.0
+

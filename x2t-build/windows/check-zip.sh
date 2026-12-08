@@ -3,11 +3,12 @@
 # user unpacks it:
 #   - everything but x2t.exe is what the official zip has: the same names and
 #     the same bytes;
-#   - x2t.exe is for x64 and asks for the DLLs the official one asks for, with
-#     the same number of symbols from each;
+#   - x2t.exe is for the machine of the official one (x64 or arm64) and asks for
+#     the DLLs the official one asks for, with the same number of symbols from each;
 #   - x2t.exe starts with an environment that has only the Windows folder in
 #     PATH, from another working folder, and prints its version: it finds its
-#     DLLs because they are next to it.
+#     DLLs because they are next to it. X2T_START_CHECK=0 leaves this out, for
+#     an arm64 x2t.exe on an x64 host; the output says so.
 # Our x2t.exe has no Authenticode signature; the official one has. Windows
 # starts both the same way, and the output says which is which.
 # Usage: check-zip.sh OWN_ZIP OFFICIAL_ZIP
@@ -63,6 +64,12 @@ if [ -s "$TMP/dependents-own.txt" ] && diff "$TMP/dependents-official.txt" "$TMP
 else
     fail "x2t.exe does not ask for the DLLs of the official one:"
     cat "$TMP/dependents.diff"
+fi
+
+if [ "${X2T_START_CHECK:-1}" = "0" ]; then
+    echo "x2t.exe from the unpacked zip: not started on this host (X2T_START_CHECK=0); the verify job starts it"
+    [ "$FAILED" -ne 0 ] || echo "OK: the zip is the official one with our x2t.exe (not started here)"
+    exit "$FAILED"
 fi
 
 # Windows needs SystemRoot to start a program; PATH has nothing but Windows itself.

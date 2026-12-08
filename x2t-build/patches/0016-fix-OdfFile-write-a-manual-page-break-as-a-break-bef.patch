@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Mon, 7 Dec 2026 21:00:40 +0000
+Subject: [PATCH 16/16] fix(OdfFile): write a manual page break as a break
+ before the next paragraph
+
+DOCX to ODT and back. A page break at the end of a paragraph,
+
+    <w:p><w:r><w:t>Before</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
+    <w:p><w:r><w:t>After</w:t></w:r></w:p>
+
+was written as <text:soft-page-break/> inside "Before", and as
+fo:break-before="page" in the style of "After" only when "After" had a
+style of its own. In ODF a soft page break only says where the last
+layout broke the page, so:
+
+- when "After" had no properties, the break was lost: one page instead
+  of two;
+- when it had, the break was there, but reading the ODT again turned the
+  soft page break and the break before "After" into a new section and a
+  page break: three pages after the second save;
+- a page break in the run of the text before it (<w:t>Before</w:t>
+  <w:br w:type="page"/> in one run) was kept for the next paragraph but
+  never set, and was lost in every case.
+
+Writer: a manual page break no longer writes a soft page break. The
+paragraph after it gets an automatic style when it has none, to carry
+fo:break-before, and a page break that follows text in its run sets the
+break for the next paragraph as one in a run of its own does.
+
+Reader: a paragraph whose next paragraph breaks the page before it ended
+a section, with the properties of its page, whatever the page style of
+the next one. Do that only when the page style has a next style other
+than itself, as "First Page" has; otherwise the page break of the next
+paragraph is enough.
+
+Tested with four paragraphs and a page break after the second, with the
+next paragraph without and with properties of its own and with the break
+in the run of the text, through Editor.bin as the app saves: two pages in
+the first and the second ODT and in the DOCX saved from them, one
+section. ODT files of LibreOffice with a page break, also on a "First
+Page" style that is followed by "Standard", keep their pages.
+
+Origin: own
+---
+ OdfFile/Reader/Format/office_text.cpp            | 10 +++++++---
+ OdfFile/Writer/Format/odf_text_context.cpp       |  8 ++------
+ OdfFile/Writer/Format/odt_conversion_context.cpp |  6 +++++-
+ 3 files changed, 14 insertions(+), 10 deletions(-)
+
+diff --git a/OdfFile/Reader/Format/office_text.cpp b/OdfFile/Reader/Format/office_text.cpp
+index be4555a5..37affffd 100644
+--- a/OdfFile/Reader/Format/office_text.cpp
++++ b/OdfFile/Reader/Format/office_text.cpp
+@@ -275,10 +275,14 @@ void office_text::docx_convert(oox::docx_conversion_context & Context)
+ 							std::wstring currentMasterPageName = Context.get_master_page_name();
+ 							style_master_page* masterPage = Context.root()->odf_context().pageLayoutContainer().master_page_by_name(currentMasterPageName);
+ 
+-							if (masterPage && masterPage->attlist_.style_next_style_name_)
++							// A new section only when the page style changes: on the same one the page break
++							// of the next paragraph is enough, and a section would add a page.
++							if (masterPage && masterPage->attlist_.style_next_style_name_ &&
++								*masterPage->attlist_.style_next_style_name_ != currentMasterPageName)
++							{
+ 								Context.set_next_master_page_name(*masterPage->attlist_.style_next_style_name_);
+-
+-							Context.next_dump_page_properties(true);
++								Context.next_dump_page_properties(true);
++							}
+ 						}
+ 					}
+ 				}
+diff --git a/OdfFile/Writer/Format/odf_text_context.cpp b/OdfFile/Writer/Format/odf_text_context.cpp
+index 86a567db..ee65cc27 100644
+--- a/OdfFile/Writer/Format/odf_text_context.cpp
++++ b/OdfFile/Writer/Format/odf_text_context.cpp
+@@ -785,12 +785,8 @@ bool odf_text_context::set_type_break(int type, int clear)//todooo clear ???
+ 	}
+ 	else if (type == 1)//brtypePage
+ 	{
+-		office_element_ptr elm;
+-		create_element(L"text", L"soft-page-break", elm, odf_context_);
+-		
+-		start_element(elm);
+-		end_element();
+-		
++		// A manual page break becomes fo:break-before of the next paragraph. text:soft-page-break
++		// is only where the last layout broke the page: readers may ignore it, or start a section.
+ 		need_break_		= fo_break(fo_break::Page);
+ 		need_restart	= clear != 0; // brclearAll = 0,
+ 	}
+diff --git a/OdfFile/Writer/Format/odt_conversion_context.cpp b/OdfFile/Writer/Format/odt_conversion_context.cpp
+index 13f0172e..49e8ab5d 100644
+--- a/OdfFile/Writer/Format/odt_conversion_context.cpp
++++ b/OdfFile/Writer/Format/odt_conversion_context.cpp
+@@ -339,6 +339,9 @@ void odt_conversion_context::start_paragraph(bool styled)
+ {
+ 	if (pendingBreakType) // for bug when we have text and after conversion we have early break column (check bug 73365)
+ 	{
++		// A page break after text in its run starts this paragraph on a new page.
++		if (m_pendingBreakType == 1)
++			text_context()->set_type_break(m_pendingBreakType, 0);
+ 		add_paragraph_break(m_pendingBreakType);
+ 		m_pendingBreakType = -1;
+ 		pendingBreakType = false;
+@@ -357,7 +360,8 @@ void odt_conversion_context::start_paragraph(bool styled)
+ 		case fieldToc:			start_table_of_content();	break;
+ 		}	
+ 	}
+-	if (is_paragraph_in_current_section_ && false == styled) 
++	// A paragraph after a page break needs a style of its own to carry fo:break-before.
++	if ((is_paragraph_in_current_section_ || text_context()->is_need_break()) && false == styled)
+ 	{
+ 		styles_context()->create_style(L"", odf_types::style_family::Paragraph, true, false, -1);					
+ 		styled = true;
+-- 
+2.43.0
+

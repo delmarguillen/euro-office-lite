@@ -1,20 +1,26 @@
 name: Build x2t for Windows from source
 
-# Builds our x2t.exe for Windows x64: ONLYOFFICE core v10.0.0.169 plus the patches
-# of x2t-build/patches. See x2t-build/README.md for the steps and for what to do
-# when a job fails.
+# Builds our x2t.exe for Windows x64 and arm64: ONLYOFFICE core v10.0.0.169 plus
+# the patches of x2t-build/patches. See x2t-build/README.md for the steps and for
+# what to do when a job fails.
 # It publishes nothing: no release, no environment, no secrets, no certificates.
 # The results are artifacts and the job summaries. x2t.exe is not signed.
 #
-#   survey   what each Windows image has: Visual Studio, MSVC toolsets, Windows
-#            SDKs, CPU, memory, disk and Python.
-#   build    boost, the ICU headers, the static libraries and x2t.exe, linked
-#            against import libraries made from the DLLs of the official zip.
-#            First at the tag, which must give the official x2t.exe apart from
-#            its signature, checksum and time stamps; then with the patches.
-#            Artifact: the official zip with our x2t.exe.
+#   survey   what windows-2022 and windows-11-arm have: Visual Studio, MSVC
+#            toolsets and their arm64 compilers, Windows SDKs and their arm64
+#            libraries, CPU, memory, disk and Python.
+#   build    win_64 and win_arm64, both on windows-2022: arm64 is cross-compiled,
+#            as build_tools does. Boost, the ICU headers, the static libraries
+#            and x2t.exe, linked against import libraries made from the DLLs of
+#            the official zip. First at the tag, which must give the official
+#            x2t.exe apart from its signature, checksum and time stamps; then
+#            with the patches. Artifact: the official zip with our x2t.exe.
+#            The official zip of arm64 is not in the release yet: it is made
+#            from the Desktop Editors zip of ONLYOFFICE and the arm64 Visual C++
+#            runtime of the runner, and kept as an artifact of its own.
 #   verify   version, DLLs asked for and DLLs loaded, the tests of the patches
-#            and the ODF round trip against the official x2t.exe.
+#            and the ODF round trip against the official x2t.exe; arm64 on
+#            windows-11-arm, where it runs natively.
 #   compare  a push builds on two runners (copies a and b); their zips must be
 #            the same file.
 #
@@ -30,7 +36,7 @@ on:
   # workflow_dispatch only works from the default branch: a push to this branch
   # builds twice.
   push:
-    branches: [feat/132-x2t-own-linux]
+    branches: [feat/155-x2t-own3]
 
 permissions:
   contents: read
@@ -75,13 +81,16 @@ jobs:
   survey:
     name: What ${{ matrix.image }} has
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        image: [windows-2022, windows-2025]
+        image: [windows-2022, windows-11-arm]
+    env:
+      # What the survey looks for: the arm64 compilers and libraries as well.
+      X2T_PLATFORM: win_arm64
     steps:
       # Before the checkout: Git for Windows would turn LF into CR LF.
       - name: Keep line endings
@@ -96,7 +105,7 @@ jobs:
         run: |
           mkdir -p "$LOGS"
           set -o pipefail
-          x2t-build/ci/prepare-windows.sh "$LOGS" 2>&1 | tee "$LOGS/runner.log"
+          x2t-build/ci/prepare-windows.sh "$LOGS" survey 2>&1 | tee "$LOGS/runner.log"
 
       - name: Summary
         if: always()
@@ -111,10 +120,11 @@ jobs:
           retention-days: 14
 
   build:
-    name: x2t for win_64 (${{ matrix.copy }})
+    name: x2t for ${{ matrix.platform }} (${{ matrix.copy }})
     needs: plan
     # The image that has the MSVC toolset of the official x2t.exe (14.29, v142)
-    # and more than one Windows SDK to pick from.
+    # and more than one Windows SDK to pick from. arm64 is cross-compiled here,
+    # with the arm64 compiler of the same toolset.
     runs-on: windows-2022
     timeout-minutes: 180
     permissions:
@@ -122,7 +132,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        platform: [win_64, win_arm64]
         copy: ${{ fromJSON(needs.plan.outputs.copies) }}
+    env:
+      X2T_PLATFORM: ${{ matrix.platform }}
     steps:
       - name: Keep line endings
         run: git config --global core.autocrlf false
@@ -142,7 +155,7 @@ jobs:
           else
             echo "SUFFIX=-$COPY" >> "$GITHUB_ENV"
           fi
-          x2t-build/ci/platform.sh win_64
+          x2t-build/ci/platform.sh "$X2T_PLATFORM"
           # runner.log keeps what the runner has, its MSVC toolsets among it.
           mkdir -p "$LOGS"
           set -o pipefail
@@ -154,7 +167,24 @@ jobs:
           disown
 
       - name: Download the official x2t
-        run: x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$OUT/zip" "$WORK/official"
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$OUT/zip" "$WORK/official"
+          cat "$LOGS/official.log"
+          echo "- Official zip: $(tail -1 "$LOGS/official.log" | tr -d '\r')" >> "$LOGS/facts.md"
+
+      # arm64: the official zip was made here; the verify job and the comparison of
+      # copies a and b read it from this artifact.
+      - name: Upload the official zip that was made
+        if: env.OFFICIAL_ZIP_SHA256 == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: x2t-official-windows-${{ env.ARCH }}${{ env.SUFFIX }}
+          path: |
+            C:/x2t-out/zip/${{ env.OFFICIAL_ZIP }}
+            C:/x2t-out/zip/${{ env.OFFICIAL_ZIP }}.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
 
       - name: Fetch sources, qmake and jom
         env:
@@ -241,6 +271,9 @@ jobs:
       - name: Check the zip
         id: zip
         continue-on-error: true
+        env:
+          # An arm64 x2t.exe does not start on this x64 runner; verify starts it.
+          X2T_START_CHECK: ${{ matrix.platform == 'win_64' && '1' || '0' }}
         run: |
           STATUS=0
           x2t-build/ci/stage.sh "$LOGS" check-zip x2t-build/windows/check-zip.sh "$OUT/dist/$OWN_ZIP" "$OUT/zip/$OFFICIAL_ZIP" || STATUS=$?
@@ -291,7 +324,7 @@ jobs:
           exit 1
 
   verify:
-    name: Check x2t on ${{ matrix.image }}
+    name: Check x2t for ${{ matrix.platform }} on ${{ matrix.image }}
     needs: [plan, build]
     # Also after a build whose checks failed: it uploads its zip before failing.
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
@@ -302,8 +335,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The image x2t.exe was built on, and one that is not.
-        image: [windows-2022, windows-2025]
+        # x64: the image x2t.exe was built on, and one that is not. arm64: the
+        # image where it runs natively.
+        include:
+          - platform: win_64
+            image: windows-2022
+          - platform: win_64
+            image: windows-2025
+          - platform: win_arm64
+            image: windows-11-arm
+    env:
+      X2T_PLATFORM: ${{ matrix.platform }}
     steps:
       - name: Keep line endings
         run: git config --global core.autocrlf false
@@ -315,7 +357,7 @@ jobs:
 
       - name: Prepare the runner
         run: |
-          x2t-build/ci/platform.sh win_64
+          x2t-build/ci/platform.sh "$X2T_PLATFORM"
           mkdir -p "$LOGS" C:/x2t-work
           echo "WORK=C:/x2t-work" >> "$GITHUB_ENV"
           x2t-build/ci/monitor.sh "$LOGS/monitor.csv" C:/x2t-work < /dev/null > /dev/null 2>&1 &
@@ -327,6 +369,13 @@ jobs:
           name: x2t-own-windows-${{ env.ARCH }}
           path: C:/x2t-out/dist
 
+      - name: Download the official x2t that the build made
+        if: env.OFFICIAL_ZIP_SHA256 == ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: x2t-official-windows-${{ env.ARCH }}
+          path: C:/x2t-out/zip
+
       - name: Unpack our x2t and the official one
         run: |
           (cd "$OUT/dist" && sha256sum -c "$OWN_ZIP.sha256")
@@ -334,6 +383,16 @@ jobs:
           unzip -q "$OUT/dist/$OWN_ZIP" -d "$WORK/own"
           x2t-build/ci/stage.sh "$LOGS" official x2t-build/ci/get-official.sh "$OUT/zip" "$WORK/official"
           echo "- Runner: ${{ matrix.image }}, image ${ImageVersion:-?}; x2t.exe: sha256 $(sha256sum "$WORK/own/x2t.exe" | cut -d' ' -f1)" >> "$LOGS/facts.md"
+          echo "- CPU: $(nproc) x ${PROCESSOR_IDENTIFIER:-?}; Python: $(python -c 'import platform, sys; print(platform.machine(), platform.python_version())' 2>&1 | tr -d '\r')" >> "$LOGS/facts.md"
+
+      # The check of the build job, here with x2t.exe started: on an x64 runner
+      # the build job could not start an arm64 one.
+      - name: Check the zip
+        if: matrix.platform == 'win_arm64'
+        run: |
+          x2t-build/ci/stage.sh "$LOGS" check-zip x2t-build/windows/check-zip.sh "$OUT/dist/$OWN_ZIP" "$OUT/zip/$OFFICIAL_ZIP"
+          cat "$LOGS/check-zip.log"
+          echo "- Zip: $(tail -1 "$LOGS/check-zip.log" | tr -d '\r')" >> "$LOGS/facts.md"
 
       - name: Install what the checks need
         run: |
@@ -370,31 +429,45 @@ jobs:
   compare:
     name: Same x2t from two runners
     needs: [plan, build]
-    if: needs.plan.outputs.copies == '["a","b"]'
+    # Also when one build failed: the other platform can still be compared.
+    if: ${{ !cancelled() && needs.plan.outputs.copies == '["a","b"]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Download the sha256 of every zip
+      - name: Download our zips
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: x2t-own-windows-*
+          path: ${{ runner.temp }}/zips
+
+      # arm64 only: the official zip each copy made.
+      - name: Download the official zips that were made
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: x2t-official-windows-*
           path: ${{ runner.temp }}/zips
 
       - name: Compare copies a and b
         run: |
           cd "$RUNNER_TEMP/zips"
           STATUS=0
-          for dir in x2t-own-windows-*-b; do
+          for dir in x2t-*-windows-*-b; do
+            [ -d "$dir" ] || continue
             first="${dir%-b}"
+            if [ ! -d "$first" ]; then
+              echo "::error::${first#x2t-}: copy b has a zip and copy a has none"
+              STATUS=1
+              continue
+            fi
             a="$(cut -d' ' -f1 "$first"/*.sha256)"
             b="$(cut -d' ' -f1 "$dir"/*.sha256)"
             if [ "$a" = "$b" ]; then
-              echo "${first#x2t-own-windows-}: two runners gave the same zip, sha256 $a" | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "${first#x2t-}: two runners gave the same zip, sha256 $a" | tee -a "$GITHUB_STEP_SUMMARY"
             else
-              echo "::error::${first#x2t-own-windows-}: the two runners gave different zips, $a and $b"
-              echo "${first#x2t-own-windows-}: DIFFERENT zips, $a and $b" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::${first#x2t-}: the two runners gave different zips, $a and $b"
+              echo "${first#x2t-}: DIFFERENT zips, $a and $b" >> "$GITHUB_STEP_SUMMARY"
               STATUS=1
             fi
           done

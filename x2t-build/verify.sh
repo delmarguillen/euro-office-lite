@@ -5,7 +5,8 @@
 #   - on macOS, it loads the frameworks of its own folder and nothing else (verify-macos.sh),
 #   - on Windows, it asks for the DLLs the official one asks for and loads them
 #     from its own folder (verify-windows.sh),
-#   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py),
+#   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py,
+#     tests/test_body_placeholder.py, tests/test_page_break.py, tests/test_time_formats.py),
 #   - the ODF round trip of the 23 files of tests/roundtrip/src, compared feature by
 #     feature (check_fixes.py) between
 #       official  the official zip,
@@ -45,6 +46,8 @@ EXE=""
 
 # What depends on the system: host_name, binary_rows, own_libraries_are_official,
 # library_notes and platform_checks.
+# The machine of the host; verify-windows.sh has its own.
+host_machine() { uname -m; }
 if [ "$(uname -s)" = "Darwin" ]; then
     . "$HERE/verify-macos.sh"
 elif is_windows; then
@@ -94,7 +97,7 @@ file_count() { find "$1" -type f | wc -l | tr -d ' '; }
 {
     echo "## x2t check"
     echo
-    echo "- Host: $(uname -m), $(host_name)${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
+    echo "- Host: $(host_machine), $(host_name)${X2T_EMULATOR:+, x2t run with ${X2T_EMULATOR%% *}}"
     echo "- Libraries of own: $LIBRARIES"
     echo
     echo "| | official | own |"
@@ -142,6 +145,9 @@ run_test() { # TITLE SCRIPT WORK_PREFIX
 }
 run_test "PAGE field test" test_page_field.py page-field
 run_test "Header drawing test" test_header_drawing.py header-drawing
+run_test "Body placeholder test" test_body_placeholder.py body-placeholder
+run_test "Page break test" test_page_break.py page-break
+run_test "Time format test" test_time_formats.py time-formats
 
 # Round trip of the phase 1 files. They are kept in the repository, written once
 # on Linux (tests/roundtrip/make-fixtures.sh), so that every platform reads the

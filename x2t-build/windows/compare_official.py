@@ -103,7 +103,7 @@ def header_rows(ours, theirs):
     return [
         row("size (bytes)", lambda pe: len(pe.data)),
         row("sha256", lambda pe: sha256(pe.data)),
-        row("machine", lambda pe: pe.machine),
+        row("machine", lambda pe: pe.machine + (" (" + pe.hybrid() + ")" if pe.hybrid() else "")),
         row("linker version", lambda pe: pe.linker),
         row("tools (Rich header)", lambda pe: pe.tools()),
         row("subsystem", lambda pe: SUBSYSTEMS.get(pe.subsystem, str(pe.subsystem)) + " " + pe.subsystem_version),
