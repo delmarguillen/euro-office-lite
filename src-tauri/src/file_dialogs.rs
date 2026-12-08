@@ -293,8 +293,11 @@ pub async fn pick_save_target(
     requested_ext: Option<String>,
     suggested_name: Option<String>,
 ) -> Result<Option<GrantedFile>, String> {
+    let fallback_ext = requested_ext
+        .clone()
+        .or_else(|| first_extension(&filters))
+        .unwrap_or_else(|| "docx".to_string());
     let own = save_start(&state, requested_ext.as_deref());
-    let fallback_ext = save_fallback_ext(requested_ext.as_deref(), own.as_deref(), &filters);
     let mut dialog = file_dialog_for(&window, Dialog::SaveAs { own: own.as_deref() });
     for filter in &filters {
         let extensions: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
@@ -361,24 +364,6 @@ fn replace_question(path: &Path) -> String {
 
 fn first_extension(filters: &[DialogFilter]) -> Option<String> {
     filters.first()?.extensions.first().cloned()
-}
-
-// The extension a chosen name with no known one gets: the format asked for,
-// else the one of the file Save As offered when the dialog offers it, else the
-// first of the dialog. The macOS panel gets the offered name without its
-// extension when there are several formats, so Save on it keeps the format.
-fn save_fallback_ext(requested: Option<&str>, offered: Option<&Path>, filters: &[DialogFilter]) -> String {
-    if let Some(ext) = requested {
-        return ext.to_string();
-    }
-    let offered_ext = offered
-        .and_then(|path| path.extension())
-        .map(|ext| ext.to_string_lossy().to_lowercase());
-    let in_filters = |ext: &String| filters.iter().any(|filter| filter.extensions.contains(ext));
-    if let Some(ext) = offered_ext.filter(in_filters) {
-        return ext;
-    }
-    first_extension(filters).unwrap_or_else(|| "docx".to_string())
 }
 
 fn save_start(state: &AppState, requested_ext: Option<&str>) -> Option<PathBuf> {
@@ -897,22 +882,6 @@ mod tests {
     #[test]
     fn without_a_document_or_a_suggestion_there_is_no_start() {
         assert_eq!(save_start_path(None, None, Some("pdf")), None);
-    }
-
-    fn word_filters() -> Vec<DialogFilter> {
-        let filter = |name: &str, ext: &str| DialogFilter { name: name.into(), extensions: vec![ext.into()] };
-        vec![filter("Word", "docx"), filter("OpenDocument Text", "odt"), filter("PDF", "pdf")]
-    }
-
-    #[test]
-    fn a_name_without_an_extension_gets_the_format_of_the_offered_file() {
-        let filters = word_filters();
-        let odt = Path::new("/home/u/Docs/Minutes.odt");
-        assert_eq!(save_fallback_ext(None, Some(odt), &filters), "odt");
-        assert_eq!(save_fallback_ext(Some("pdf"), Some(odt), &filters), "pdf");
-        assert_eq!(save_fallback_ext(None, None, &filters), "docx");
-        let rtf = Path::new("/home/u/Docs/Old.rtf");
-        assert_eq!(save_fallback_ext(None, Some(rtf), &filters), "docx", "not offered by the dialog");
     }
 
     fn temp_dir_for(test: &str) -> PathBuf {

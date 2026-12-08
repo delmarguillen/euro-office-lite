@@ -151,20 +151,6 @@ trait PanelExt {
     }
 }
 
-// Even with no list of types, the panel takes its type from the extension of
-// the name it offers and adds it to the typed name. With several types the
-// name goes without it, so the typed name is kept whole; the app gives a name
-// with no known extension the one of the document.
-fn name_to_offer(file_name: &str, several_types: bool) -> &str {
-    if !several_types {
-        return file_name;
-    }
-    Path::new(file_name)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or(file_name)
-}
-
 impl PanelExt for Retained<NSSavePanel> {
     fn panel(&self) -> &NSSavePanel {
         &self
@@ -217,14 +203,13 @@ impl Panel {
         if opt.filters.len() == 1 {
             panel.add_filters(opt);
         }
-        let several_types = opt.filters.len() > 1;
 
         if let Some(path) = &opt.starting_directory {
             panel.set_path(path, opt.file_name.as_deref());
         }
 
         if let Some(file_name) = &opt.file_name {
-            panel.set_file_name(name_to_offer(file_name, several_types));
+            panel.set_file_name(file_name);
         }
 
         // With the extension hidden, the panel adds the extension of the
