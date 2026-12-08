@@ -1,4 +1,4 @@
-# Own x2t build (Linux and macOS, x64 and arm64; Windows x64)
+# Own x2t build (Linux, macOS and Windows, x64 and arm64)
 
 Builds x2t from `ONLYOFFICE/core` at tag `v10.0.0.169` (the x2t the app ships),
 with a small patch series on top: ODF fixes ported from `Euro-Office/core` and a
@@ -9,10 +9,10 @@ This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-<linux|macos>-<x64|arm64>-10.0.0.169-own3.zip` or
-`x2t-binaries-windows-x64-10.0.0.169-own3.zip`, and its `.sha256`. `-own3` is
-the build with patches 0015 to 0017; the `-own` zips, with 13 patches, and the
-`-own2` zips, with 14, keep their name and their sha256. The patches
+by ours**: `x2t-binaries-<linux|macos|windows>-<x64|arm64>-10.0.0.169-own3.zip`,
+and its `.sha256`. `-own3` is the build with patches 0015 to 0017; the `-own`
+zips, with 13 patches, and the `-own2` zips, with 14, keep their name and their
+sha256. The patches
 touch `OdfFile/` only, which is linked statically into the `x2t` executable, so
 the 17 libraries of the official zip stay as they are.
 
@@ -335,8 +335,8 @@ them in a virtual environment.
 
 ## Windows
 
-The same short route, on Windows x64. There is no Windows arm64 build: the
-official release has no zip for it. What differs from Linux and macOS:
+The same short route, on Windows x64 and arm64. The arm64 build is described in
+"Windows arm64" below; this part is about x64. What differs from Linux and macOS:
 
 | | Linux | Windows |
 |---|---|---|
@@ -356,8 +356,7 @@ official release has no zip for it. What differs from Linux and macOS:
 
 1. **Start the run.** The workflow is `.github/workflows/build-x2t-windows.yml`.
    Either:
-   - push the branch to `feat/132-x2t-own-linux` of the public repository (the
-     Linux and macOS workflows start too), or
+   - push the branch to `feat/145-x2t-win-arm64` of the public repository, or
    - when the workflow is on the default branch: *Actions → Build x2t for
      Windows from source → Run workflow*. Tick `twice` to build on two runners.
 2. **Wait** about 30 minutes: the stages of `build` add up to 24, and `verify`
@@ -448,6 +447,54 @@ x2t-build/verify.sh own official REPORT_DIR
 `python x2t-build/windows/msvc.py $WORK` says which toolset and which Windows
 SDK the build will take. `verify.sh` needs `python-docx openpyxl python-pptx
 Pillow lxml`; the workflow installs them in a virtual environment.
+
+### Windows arm64
+
+The same build, cross-compiled for arm64 on `windows-2022` with the same
+toolset v142 and the same Windows SDK 10.0.19041.0, as `build_tools` does for
+the official arm64 `x2t.exe`; it is checked on `windows-11-arm`, where it runs
+natively. What differs from x64:
+
+| | x64 | arm64 |
+|---|---|---|
+| The official zip | `x2t-binaries-windows-x64-10.0.0.169.zip` of the dependencies release, by sha256 | made by the build from `DesktopEditors_arm64.zip` v10.0.0 of ONLYOFFICE, by sha256 (`ci/platform.sh`): `windows/official_zip.py` takes the 22 files of `converter/` and adds `msvcp140.dll` and `vcruntime140.dll` for arm64 from the Visual Studio of the runner, which the Desktop zip does not have. Visual Studio ships them as ARM64X (arm64 code plus ARM64EC code); x2t.exe, a plain arm64 program, uses their arm64 code. Every other file must be plain arm64. It is uploaded as `x2t-official-windows-arm64` |
+| Compiler | `cl` for x64 | `cl` for arm64 of the same toolset (`bin/Hostx64/arm64`, Visual Studio component `Microsoft.VisualStudio.Component.VC.14.29.16.11.ARM64`, which `ci/prepare-windows.sh` adds when the image lacks it) |
+| Environment | `vcvarsall.bat x64` | the build runs in the x64 one, for qmake, jom and boost's `b2`; the compile and the link switch to `vcvarsall.bat x64_arm64` (`windows/msvc.py`, `to-arm64.bat`) |
+| qmake | Qt 5.15.2, `win32-msvc` | Qt 6.5.3, the one of the official arm64 build: its `Qt6Core.dll` is the one of the Desktop Editors for arm64. `windows/fetch-tools.sh` sets up the qtbase packages for MSVC 2019 x64 (`qmake6.exe`, which runs on the host) and ARM64 (`bin/qmake.bat`, `bin/target_qt.conf` and the mkspecs, spec `win32-arm64-msvc`) as the Qt installer does. Qt 6 compiles with `/std:c++17` and `-permissive-`, and writes three more strings in the version resource: with Qt 5.15.2 the arm64 `x2t.exe` was 614 KB of code away from the official one |
+| Import libraries | `lib /def /machine:x64` | `lib /def /machine:arm64`, from the arm64 DLLs |
+| Starting `x2t.exe` | in `build` | not in `build` (an x64 runner cannot); in `verify`, on `windows-11-arm` |
+
+#### How to rebuild (GitHub Actions)
+
+1. **Start the run** as for x64: the workflow builds `win_64` and `win_arm64`
+   in the same run.
+2. **Check**, besides the x64 lines, in the jobs of `win_arm64`:
+   - `build`: `MSVC: 14.29.…` and `Windows SDK: 10.0.19041.0…` as for x64, and
+     `cl:` and `link:` of `Hostx64\arm64`.
+   - `build`: `Official zip: OK: …x2t-binaries-windows-arm64-10.0.0.169.zip, 24
+     files (2 of the runtime: msvcp140.dll vcruntime140.dll)…`.
+   - `build`: `Import libraries: OK: 17 import libraries for arm64…`.
+   - `build`: `x2t.exe at the tag against the official one: SAME…`.
+   - `build`: `With all the patches: KNOWN…` (`NEW…` only after adding or
+     changing a patch).
+   - `build`: `Zip: OK: the zip is the official one with our x2t.exe (not
+     started here)`.
+   - `verify` on `windows-11-arm`: the same lines as for x64, but with 21 DLLs
+     of the folder, not 22 (there is no `vcruntime140_1.dll` on arm64).
+   - `compare`: `two runners gave the same zip` for arm64 too.
+3. **Take the result**: the artifact `x2t-own-windows-arm64` holds
+   `x2t-binaries-windows-arm64-10.0.0.169-own2.zip` and its `.sha256`;
+   `x2t-official-windows-arm64` holds the official zip without our `x2t.exe`.
+
+#### When an arm64 job fails
+
+| What you see | What it means | What to do |
+|---|---|---|
+| A warning `no Visual Studio of the runner has the arm64 compiler of MSVC 14.29`, then `… could not be added` | The image lacks the arm64 tools of v142 and the Visual Studio installer could not add them | Read `runner.log` in `x2t-logs-build-windows-arm64`. Run the failed jobs again once; if it repeats, stop and report |
+| `official` fails with `sha256 of DesktopEditors_arm64.zip` | GitHub served another file | Stop and report: do not change the sha256 without asking |
+| `official` fails with `ERROR: … is for …, not for arm64` or `ERROR: …: neither in the zip nor in …` | The Desktop zip changed, or the runtime of the runner is not for arm64 | Stop and report |
+| `Fail when a check did not pass`, x2t at the tag `failure`, on arm64 | The arm64 `x2t.exe` at the tag is not the official one. Check the line `qmake:` of the summary: it must name Qt 6.5.3 and `win32-arm64-msvc` | Read `compare-official.log` in `x2t-logs-build-windows-arm64`. Stop and report. Do not ship the zip |
+| `verify` on `windows-11-arm` fails | As for x64 | As for x64 |
 
 ## What the runs showed
 
@@ -661,6 +708,38 @@ Reproducibility:
 machine whose policy (AppLocker, App Control) only lets signed programs run
 would refuse it, and an antivirus can treat an unsigned program with more
 suspicion than the official one.
+
+### Windows arm64, run 47920696376 (2026-12-07)
+
+Built on `windows-2022` (the image of the x64 run above), which has the arm64
+compilers of v142 (`bin/HostX64/arm64` of 14.29.30133) and the arm64 libraries
+of the Windows SDK 10.0.19041.0: nothing had to be installed. Checked on
+`windows-11-arm` (image `win11-vs2026-arm64` 20261127.230.1, Windows
+10.0.26200): 4 arm64 vCPU, 16 GB, Visual Studio 2026 and a native arm64 Python
+3.13; Git Bash there is an x64 program run by the emulator.
+
+- The official arm64 zip: 22 files of `converter/` of `DesktopEditors_arm64.zip`
+  (sha256 `02bb5cdf…0e1e`), all plain arm64, and `msvcp140.dll` and
+  `vcruntime140.dll` 14.44.35211 (ARM64X, signed by Microsoft) of the Visual
+  Studio of the runner: sha256 `b059878b…35b0`, the same on both runners.
+- `x2t.exe` at the tag: `SAME` as the official one, with the qmake of Qt 6.5.3.
+  With the qmake of Qt 5.15.2 (run 47911799746) it was `DIFFERENT`: the same
+  Rich header, but 614 KB less code and 96 bytes less of version resource.
+- With the 14 patches: `x2t.exe` sha256 `12ec4411…d17d`, the line `win_arm64` of
+  `known-results.txt`; zip `x2t-binaries-windows-arm64-10.0.0.169-own2.zip`,
+  sha256 `f413551f…2e16`, the same on both runners.
+- `verify` on `windows-11-arm`: `Version: 10.0.0.169`; our `x2t.exe` and the
+  official one load the 21 DLLs of their folder from it (no
+  `vcruntime140_1.dll` on arm64) and nothing from outside Windows; PAGE field
+  test 18 of 18 and header drawing 3 of 3 (the official one fails 8 and 1); the
+  round trip is `expected.md`; format swap OK.
+
+| Job | Time of the stages | Peak memory | Disk written |
+|---|---|---|---|
+| `build` arm64 | 22 min 01 s and 21 min 59 s: boost and ICU headers 7 min 16 s, x2t at the tag 10 min 11 s, with the 14 patches 2 min 42 s | 5.6 GB | 5.0 GB |
+| `build` x64, the same run | 20 min 35 s and 22 min 21 s | 6.1 GB | 4.6 GB |
+| `verify`, `windows-11-arm` | 5 min 36 s, of which 1 min 50 s to download and unpack | 3.6 GB | 0.7 GB |
+| `verify`, `windows-2022` and `windows-2025` | 2 min 52 s and 3 min 11 s | 2.5 and 3.0 GB | 0.8 and 0.9 GB |
 
 ## Why ICU is copied as built
 
