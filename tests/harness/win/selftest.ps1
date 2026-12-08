@@ -112,16 +112,17 @@ function Test-CaseFiles {
         Assert-Equal ('case reads: ' + $name) ([bool]$complete) $true
         Assert-Equal ('case keys have codes: ' + $name) (Test-CaseKeys $case) $true
     }
-    $xlsx = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'xlsx-save.toml')
+    $xlsx = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'xlsx-save-zip.toml')
     $matches4 = @(Get-CaseMatches $xlsx)
-    Assert-Equal 'xlsx-save has four matches' $matches4.Count 4
+    Assert-Equal 'xlsx-save-zip has four matches' $matches4.Count 4
     Assert-Equal 'matches come in order' $matches4[3] 'xl/sharedStrings.xml Harness75'
     Assert-Equal 'a single-quoted value is literal' (Get-CaseValue $xlsx 'match_1') 'xl/worksheets/sheet1.xml <c r="A1"[^>]*>[[:space:]]*<v>1234.5</v>'
     $emoji = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'txt-emoji.toml')
     Assert-Equal 'expect' (Get-ExpectedOutcome $emoji $false) 'rejected-with-dialog'
     Assert-Equal 'control_expect with -Control' (Get-ExpectedOutcome $emoji $true) 'opens-empty'
     Assert-Equal 'expect when the case has no control_expect' (Get-ExpectedOutcome $xlsx $true) 'saved-as-expected'
-    Assert-Equal 'a case without platforms runs on Windows' (Get-PlatformSkipReason $xlsx) ''
+    Assert-Equal 'a case without platforms runs on Windows' (Get-PlatformSkipReason @{}) ''
+    Assert-Equal 'a case for windows and macos runs on Windows' (Get-PlatformSkipReason $xlsx) ''
     Assert-Equal 'a case for linux is skipped on Windows' (Get-PlatformSkipReason @{ platforms = 'linux' }) 'the case is for linux'
     Assert-Equal 'a case for linux and windows runs on Windows' (Get-PlatformSkipReason @{ platforms = 'linux windows' }) ''
     $options = New-Options 'all' '' '' $true $false (Join-Path $Work 'options')
@@ -174,7 +175,7 @@ function Test-ByteChecks {
 
 function Test-ZipChecks([string]$inputs) {
     $docx = Join-Path (Join-Path $inputs 'docx-edit-save') 'edit.docx'
-    $xlsx = Join-Path (Join-Path $inputs 'xlsx-save') 'cells.xlsx'
+    $xlsx = Join-Path (Join-Path $inputs 'xlsx-save-zip') 'cells.xlsx'
     Assert-Equal 'docx part has a paragraph' (Test-ZipPartMatch $docx 'word/document.xml' 'Paragraph 2: the quick brown fox') $true
     Assert-Equal 'docx part lacks the typed word' (Test-ZipPartMatch $docx 'word/document.xml' 'Harness75edit') $false
     Assert-Equal 'a missing part does not match' (Test-ZipPartMatch $docx 'word/none.xml' 'Paragraph') $false
@@ -772,10 +773,10 @@ function Test-FullRun([string]$inputs) {
 }
 
 function Test-KeysOfACase([string]$inputs) {
-    $options = New-FakeOptions 'xlsx-save' $inputs $false 'run-keys'
+    $options = New-FakeOptions 'xlsx-save-zip' $inputs $false 'run-keys'
     $status = Invoke-Harness $options
     Assert-Equal 'keys: exit status' $status 0
-    Assert-Equal 'keys: chords sent for xlsx-save' ($Fake.Chords -join ', ') '11 24, 28, 0D, 11 53'
+    Assert-Equal 'keys: chords sent for xlsx-save-zip' ($Fake.Chords -join ', ') '11 24, 28, 0D, 11 53'
 }
 
 # A Markdown case presses Edit with its keys, four Shift+Tab (10 09) and Space
