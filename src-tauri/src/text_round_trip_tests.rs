@@ -445,6 +445,31 @@ fn utf32_le_copy_passes_the_type_check(name: &str, first: char) -> bool {
     passes
 }
 
+// Whether the type check accepts the Editor.bin x2t writes from a UTF-16 LE
+// copy of a CSV, with a BOM or without one.
+fn utf16_le_copy_passes_the_type_check(text: &str, bom: &[u8]) -> bool {
+    let dir = fresh_dir();
+    let copy = dir.join("sheet.csv");
+    std::fs::write(&copy, with_bom(bom, utf16le(text))).unwrap();
+    let detected = crate::text_import::detect(text.as_bytes(), true, TextKind::Csv);
+    let options = TextOptions { encoding: crate::text_import::ENCODING_UTF16_LE, ..detected };
+    let editor_bin = dir.join("Editor.bin");
+    convert(&copy, &editor_bin, EDITOR_BIN, &dir, Some(options)).expect("x2t");
+    let passes = crate::converter::check_text_editor_bin(TextKind::Csv, &editor_bin).is_ok();
+    let _ = std::fs::remove_dir_all(&dir);
+    passes
+}
+
+// libxml2 decodes the copy with a BOM and x2t reads it as HTML; the copy
+// without one, which Windows falls back to, is read as the sheet it is.
+#[test]
+#[ignore]
+fn real_x2t_reads_a_csv_that_starts_with_markup_as_a_sheet_only_from_utf16_without_a_bom() {
+    let text = "<html>,x\nsmile,\u{1F600}";
+    assert!(!utf16_le_copy_passes_the_type_check(text, UTF16_LE_BOM));
+    assert!(utf16_le_copy_passes_the_type_check(text, &[]));
+}
+
 // x2t exits with 0 for all four. It reads the copy that starts with U+0409 as
 // an Excel sheet and the one that starts with U+A5DB as a Word document, so the
 // type check only refuses the TXT of the first and the CSV of the second.

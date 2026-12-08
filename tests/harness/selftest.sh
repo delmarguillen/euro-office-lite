@@ -107,6 +107,8 @@ in_run_sh() {
     [ -n "${CASE_DO:-}" ] && CASE[do]=$CASE_DO
     [ -n "${CASE_MATCH_1:-}" ] && CASE[match_1]=$CASE_MATCH_1
     [ -n "${CASE_MATCH_2:-}" ] && CASE[match_2]=$CASE_MATCH_2
+    [ -n "${CASE_INPUT:-}" ] && CASE[input]=$CASE_INPUT
+    [ -n "${CASE_TYPE:-}" ] && CASE[type]=$CASE_TYPE
     "$@"
   )
 }
@@ -244,6 +246,93 @@ test_do_without_page_is_a_probe_failure() {
   local outcome
   outcome=$(FAKE_MODE=no-page CASE_DO=word-update-fields.js in_run_sh do_outcome)
   [[ $outcome == "probe-failed | do: the inspector on port "*" named no page" ]]
+}
+
+# --- the dialog a case waits for ------------------------------------------------------
+
+# Prints the dialog of the case named in CASE_DIALOG_MATCH among two windows.
+case_dialog_outcome() {
+  dialogs_of() { printf '%s\n' '7 Could not open file' '9 Save File'; }
+  CASE[dialog_match]=$CASE_DIALOG_MATCH
+  case_dialog 1 || echo none
+}
+
+# The match is an extended regex and case matters: Open is not the "open" of
+# a failed open.
+test_dialog_of_the_case() {
+  [ "$(CASE_DIALOG_MATCH=Save in_run_sh case_dialog_outcome)" = "9 Save File" ] || return 1
+  [ "$(CASE_DIALOG_MATCH= in_run_sh case_dialog_outcome)" = "7 Could not open file" ] || return 1
+  [ "$(CASE_DIALOG_MATCH=Open in_run_sh case_dialog_outcome)" = none ] || return 1
+  [ "$(CASE_DIALOG_MATCH='not open' in_run_sh case_dialog_outcome)" = "7 Could not open file" ]
+}
+
+# The assertion a web process aborted on is in the detail of the case.
+abort_outcome() {
+  DETAIL=""
+  note_app_abort "$1"
+  echo "[$DETAIL]"
+}
+
+test_app_abort_is_noted() {
+  printf '%s\n' '[EO] Document ready' "unique_ptr.h:719: x: Assertion 'get() != pointer()' failed." > "$T/abort.log"
+  [ "$(in_run_sh abort_outcome "$T/abort.log")" = "[app log: Assertion 'get() != pointer()' failed]" ] || return 1
+  [ "$(in_run_sh abort_outcome "$HARNESS/README.md")" = "[]" ]
+}
+
+# --- the tip of the presentation editor ----------------------------------------------
+
+# Prints what close_feature_tip logged, with OUT in the folder of the test.
+tip_outcome() {
+  OUT=$T
+  log() { echo "$*"; }
+  close_feature_tip 1
+}
+
+# A page whose editor frame shows a tip with the button LABEL.
+write_tip_page() {
+  cat > "$FAKE_PAGE" <<EOF
+var button = { textContent: " $1 ", click: function () {} };
+var frameDocument = { querySelector: function (selector) { return selector === ".synch-tip-root .btn-div" ? button : null; } };
+var frame = { contentWindow: { document: frameDocument } };
+var document = { querySelector: function () { return frame; } };
+EOF
+}
+
+test_tip_closed_in_a_presentation() {
+  write_tip_page "Got it"
+  local outcome
+  outcome=$(FAKE_MODE=node CASE_PROBE= CASE_INPUT=page.odp CASE_TYPE=x in_run_sh tip_outcome)
+  [ "$outcome" = "closed the tip with Got it" ]
+}
+
+test_no_tip_or_another_button() {
+  local outcome
+  write_tip_page "Learn more"
+  outcome=$(FAKE_MODE=node CASE_PROBE= CASE_INPUT=page.pptx CASE_TYPE=x in_run_sh tip_outcome)
+  [ "$outcome" = "no Got it tip in the window" ] || return 1
+  echo 'var document = { querySelector: function () { return null; } };' > "$FAKE_PAGE"
+  outcome=$(FAKE_MODE=node CASE_PROBE= CASE_INPUT=page.pptx CASE_TYPE=x in_run_sh tip_outcome)
+  [ "$outcome" = "no Got it tip in the window" ]
+}
+
+# A document that is not a presentation is not asked: nothing is logged.
+test_no_tip_outside_a_presentation() {
+  echo 'OK Got it pressed' > "$FAKE_ANSWER"
+  local outcome
+  outcome=$(CASE_PROBE= CASE_INPUT=paragraph.docx CASE_TYPE=x in_run_sh tip_outcome)
+  [ -z "$outcome" ]
+}
+
+# wants_inspector_for CASE: whether the case of that name starts the app with
+# the inspector.
+wants_inspector_for() { ( . "$HARNESS/run.sh"; read_case "$HARNESS/cases/$1.toml" && wants_inspector ); }
+
+test_presentation_edits_start_with_the_inspector() {
+  wants_inspector_for odp-open || return 1
+  wants_inspector_for pptx-edit-save || return 1
+  wants_inspector_for docx-toc-fields || return 1
+  ! wants_inspector_for potx-open || return 1
+  ! wants_inspector_for docx-edit-save
 }
 
 # --- the probes, in node, against a page made of a few objects ------------------------
@@ -493,6 +582,12 @@ check "a probe file that is not there: probe-failed" test_missing_probe_file
 check "a do that answers OK goes on" test_do_ok
 check "a do that throws: do-failed with its reason" test_do_error_fails
 check "a do the inspector never ran: probe-failed" test_do_without_page_is_a_probe_failure
+check "the dialog of the case is the first whose text has its dialog_match" test_dialog_of_the_case
+check "the assertion the app aborted on is noted" test_app_abort_is_noted
+check_with node "the Got it of the tip of a presentation is pressed" test_tip_closed_in_a_presentation
+check_with node "no tip, or a tip with another button: nothing pressed, and said" test_no_tip_or_another_button
+check "a document that is not a presentation is not asked for the tip" test_no_tip_outside_a_presentation
+check "the cases that edit a presentation start with the inspector" test_presentation_edits_start_with_the_inspector
 check_with node "a probe on a page without what it reads says what is missing" test_probe_names_what_is_missing
 check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state

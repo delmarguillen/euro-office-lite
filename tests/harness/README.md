@@ -141,9 +141,9 @@ output of run.ps1 and, per case, the `app.log`, `app-restart.log`,
 `exported.txt` and `screen.png` it has. The output of run.ps1 says which
 `pdftotext` the `pdf-text` cases used.
 
-The jobs are red today because of known defects of the app, not of the
-harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
-opens instead of being refused. The cases stay as they are.
+The jobs are red today because of a known defect of the app, not of the
+harness: `docx-xlsx-content` opens instead of being refused. The case stays
+as it is.
 
 ## Windows
 
@@ -220,9 +220,8 @@ case ok, 1 some case failed, 2 the harness could not run.
 - The 17 TXT, CSV, `docx-edit-save` and `xlsx-save` cases take under
   4 minutes: about 13 s per save, 2-3 s per refused file.
   The other cases have not been timed.
-- `csv-html-emoji` fails today on Windows: the app does not open the file,
-  a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
-  `run.ps1 all` exits 1.
+- `docx-xlsx-content` (see [Cases](#cases)) fails today, so `run.ps1 all`
+  exits 1.
 
 ## macOS
 
@@ -281,10 +280,18 @@ Exit status as in run.sh.
   `"observed": "skipped"`, `"skipped": true` and the key in `detail`. No case
   is skipped for its keys today.
 - Dialogs are the windows of the app that are not `AXStandardWindow`, and
-  their sheets (`mac/windows.applescript`).
-- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and the
-  name into the name field: a `/` typed into the name field opens Go to
-  Folder by itself.
+  their sheets (`mac/windows.applescript`). A sheet, an alert or a file panel
+  often has no name: its text is then the values of its static texts and the
+  names of its buttons, as "Could not open file / This file is already open
+  in another window. … / OK", from the elements four levels down, whatever
+  their class.
+- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and
+  writes the name into the name field through System Events
+  (`mac/save-name.applescript`): a `/` typed into the name field opens Go to
+  Folder by itself, and after Go to Folder Cmd+A does not reach the field,
+  which then takes the typed name over the old one without its extension
+  (`exported.pdf.docx`). When the field cannot be written, the name is typed
+  over a Cmd+A and the log says so.
 - The app is closed with `quit` through AppleScript, then `kill` and
   `kill -9` when it is still there after 20 s and 10 s. `edit-kill-recover`
   kills it with `kill -9` as on Linux.
@@ -315,6 +322,7 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
+| `dialog_match` | optional, for `open-export-pdf`, `open-twice` and `start-open-dialog`: an extended regex the text of the dialog the case waits for must contain. Other windows of the app are passed over, and the case goes on as if they were not there. The text is the title of the window on Linux and, on macOS, its name, the values of its static texts and the names of its buttons (`mac/windows.applescript`). run.ps1 does not read it |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
 | `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
@@ -458,7 +466,8 @@ remote inspector of WebKitGTK: the app is started with
 interface (ports `$HARNESS_INSPECT_SOCKET_PORT` and `$HARNESS_INSPECT_PORT`,
 2999 and 3000 by default), and `evaluate.py` evaluates JavaScript in its
 page with the protocol code of `ci/eo-inspect.py`. The app needs no change
-for it, and only a case with a `probe` is started that way. The case is
+for it, and only a case with a `probe`, or one that types into a
+presentation, is started that way. The case is
 judged by lines of text the page gives, not by the bytes of a saved file and
 not by a screenshot. Windows and macOS have no such channel: these cases
 have `platforms = "linux"`.
@@ -478,6 +487,11 @@ have `platforms = "linux"`.
 - `edit-kill-recover` with a `probe`: once the start screen has the document
   to offer, `do_after_restart` presses Recover, the case waits for the
   editor and the probe asks it for the document.
+- A case that types into a presentation: the editor of a fresh profile shows
+  a "New: GIF playback in slideshow mode" tip over the slide, which takes the
+  click and the keys. Before the click in the middle of the window,
+  `focus_document` presses its "Got it" with `press-tip.js`, as the macOS
+  harness does by its accessible name.
 
 A probe reads names of sdkjs that are not a public API. It takes each of
 them with `need(ROOT, "a.b")`, which throws an error that names the first
@@ -526,6 +540,7 @@ start-screen.js            start=shown                      or hidden behind an 
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
+| `press-tip.js LABEL` | for the harness: presses the button of the tip shown over the editor, when its text is LABEL (`+` for a space) |
 
 ### The structure of a PDF (Linux)
 

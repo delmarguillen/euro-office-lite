@@ -162,12 +162,26 @@ has_main_window() { [ -n "$(main_window "$1")" ]; }
 
 # --- input ---------------------------------------------------------------------
 
+# close_feature_tip PID: the presentation editor of a fresh profile shows a
+# "New: GIF playback in slideshow mode" tip over the slide, which takes the
+# click and the keys. Its Got it is pressed through the inspector: the runner
+# has no accessibility bus to find it by its name.
+close_feature_tip() {
+  is_presentation_edit || return 0
+  if press_in_page "press-tip.js Got+it"; then
+    log "closed the tip with Got it"
+    return 0
+  fi
+  log "no Got it tip in the window"
+}
+
 # focus_document PID: brings the editor window up and clicks in its middle.
 focus_document() {
   local w
   w=$(main_window "$1")
   x xdotool windowactivate --sync "$w"
   sleep 0.5
+  close_feature_tip "$1"
   click_window_center "$w"
   sleep 0.5
 }

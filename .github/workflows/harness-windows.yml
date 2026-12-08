@@ -6,10 +6,9 @@ name: Harness (Windows)
 # A job is red when a case is not ok (run.ps1 exits 1) or the harness could
 # not run (exit 2).
 #
-# Known red, because of defects of the app, not of the harness:
-# csv-html-emoji fails to open on Windows (both architectures), and
+# Known red, because of a defect of the app, not of the harness:
 # docx-xlsx-content, an XLSX named .docx, opens instead of being refused. The
-# cases are run as they are; the jobs stay red until the app is fixed.
+# case is run as it is; the jobs stay red until the app is fixed.
 #
 # The pdf-text cases read the PDF with the pdftotext of Git for Windows; the
 # standard error of run.ps1, in the log of the harness step, says which one.
@@ -91,7 +90,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
-      # The known red of csv-html-emoji must not cancel the other architecture.
+      # A red case of one architecture must not cancel the other.
       fail-fast: false
       matrix:
         include:

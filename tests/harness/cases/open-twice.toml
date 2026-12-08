@@ -11,7 +11,10 @@ type = " Harness75twice"
 check = "zip-match"
 match_1 = 'word/document.xml Harness75twice'
 match_2 = 'word/document.xml Paragraph 1: the quick brown fox'
+# The dialog of the second app is the one of a failed open.
+dialog_match = 'Could not open file'
 expect = "second-refused-open-elsewhere"
-# Not on macOS yet: its harness cannot read the text of the app's dialogs.
+# Not on macOS yet: its alert of a failed open has no elements in the
+# accessibility tree, so the harness cannot read its text.
 platforms = "linux windows"
 screenshot = "on-failure"

@@ -202,6 +202,30 @@ generate_expected() {
   generate "$spec" "$(expected_file "$1")" "$(case_value expected_sha256)"
 }
 
+# case_dialog PID: "ID TEXT" of the first dialog of PID whose text has the
+# dialog_match of the case, an extended regex; the first dialog when the case
+# gives none. A window that is not the dialog the case waits for is passed over.
+case_dialog() {
+  local pattern id text
+  pattern=$(case_value dialog_match)
+  while read -r id text; do
+    [ -n "$pattern" ] && ! grep -Eq -- "$pattern" <<< "$text" && continue
+    echo "$id $text"
+    return 0
+  done < <(dialogs_of "$1")
+  return 1
+}
+
+has_case_dialog() { case_dialog "$1" >/dev/null; }
+
+# note_other_dialogs PID: the dialogs of PID, when none is the one of the case.
+note_other_dialogs() {
+  local others
+  others=$(dialogs_of "$1" | cut -d' ' -f2- | paste -sd ';' -)
+  [ -n "$others" ] && note "other dialogs: $others"
+  return 0
+}
+
 observe_rejection() {
   local pid=$1 doc=$2 sha_before=$3 log_file=$4 dialog
   note "log: $(grep -m1 -E '\[OPEN\] (markdown )?failed' "$log_file")"
@@ -357,11 +381,12 @@ save_as_pdf() {
   local pid=$1 pdf=$2 log_file=$3 dialog
   rm -f "$pdf"
   send_keys_to "$pid" ctrl+shift+s
-  if ! wait_for 20 has_dialog "$pid"; then
+  if ! wait_for 20 has_case_dialog "$pid"; then
     OBSERVED=export-no-dialog
+    note_other_dialogs "$pid"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
+  dialog=$(case_dialog "$pid")
   note "dialog: '${dialog#* }'"
   type_save_path "${dialog%% *}" "$pdf"
   # The first export of a fresh install builds the font cache before it writes.
@@ -369,6 +394,7 @@ save_as_pdf() {
   if ! has_content "$pdf"; then
     OBSERVED=export-not-written
     note "log: $(grep -m1 'SaveAs failed' "$log_file")"
+    note "windows: $(windows_report "$pid")"
     return 1
   fi
   wait_file_settled "$pdf"
@@ -652,6 +678,31 @@ case_has_edit() {
   [ -n "$(case_value keys_before)$(case_value type)$(case_value keys_after)$(case_value button)" ]
 }
 
+# A presentation the case types into: on Linux it starts with the inspector,
+# which presses the Got it of the tip of a fresh profile (close_feature_tip).
+is_presentation_edit() {
+  case_has_edit || return 1
+  [[ $(case_value input) =~ \.(pptx|ppsx|potx|ppt|pps|odp|otp)$ ]]
+}
+
+# The case needs the inspector: it asks the page, or edits a presentation.
+wants_inspector() { [ -n "$(case_value probe)" ] || is_presentation_edit; }
+
+# press_in_page SPEC: evaluates a function of probes/ that presses something
+# in the page and answers OK, a few times 2 s apart while it throws: the page
+# may not show it yet. Fails when it never answered OK.
+press_in_page() {
+  local file=$OUT/.press.js answer i
+  [ -f "$HARNESS_INSPECT" ] || return 1
+  write_probe "$1" "$file" || return 1
+  for (( i = 0; i < 3; i++ )); do
+    answer=$(evaluate_js "$file" 2>/dev/null)
+    [[ $answer == OK* ]] && return 0
+    sleep 2
+  done
+  return 1
+}
+
 # write_probe SPEC OUT: SPEC is "FILE ARGS", FILE a function in probes/.
 write_probe() {
   local name args
@@ -864,12 +915,12 @@ observe_second() {
     return
   fi
   note "second: $(grep -m1 "$ELSEWHERE_LINE" "$log_file")"
-  if ! wait_for 20 has_dialog "$second"; then
+  if ! wait_for 20 has_case_dialog "$second"; then
     OBSERVED=second-refused-without-dialog
     note "windows of the second app: $(windows_report "$second")"
     return
   fi
-  dialog=$(dialogs_of "$second" | head -1)
+  dialog=$(case_dialog "$second")
   note "dialog: '${dialog#* }'"
   OBSERVED=second-refused-open-elsewhere
 }
@@ -928,14 +979,14 @@ open_twice() {
 start_screen_ready() { has_recovery_candidates "$1"; }
 
 # press_until_dialog PID KEYS: gives the start screen the focus and presses
-# KEYS, up to three times, until the app shows a dialog. A page that has just
-# loaded may not have the focus of the window yet.
+# KEYS, up to three times, until the app shows the dialog of the case. A page
+# that has just loaded may not have the focus of the window yet.
 press_until_dialog() {
   local pid=$1 keys=$2 try
   for try in 1 2 3; do
     focus_start_screen "$pid"
     send_keys "$keys"
-    wait_for 7 has_dialog "$pid" && return 0
+    wait_for 7 has_case_dialog "$pid" && return 0
   done
   return 1
 }
@@ -954,7 +1005,7 @@ open_with_dialog() {
     note "windows: $(windows_report "$pid")"
     return 1
   fi
-  dialog=$(dialogs_of "$pid" | head -1)
+  dialog=$(case_dialog "$pid")
   note "dialog: '${dialog#* }'"
   type_open_path "${dialog%% *}" "$doc"
 }
@@ -1025,6 +1076,15 @@ clear_new_recovery() {
   done < <(recover_entries)
 }
 
+# note_app_abort LOG: the assertion that stopped the app or its web process,
+# when its log has one. WebKitGTK writes it there before it aborts.
+note_app_abort() {
+  local line
+  line=$(grep -m1 -o "Assertion '.*' failed" "$1" 2>/dev/null)
+  [ -n "$line" ] && note "app log: $line"
+  return 0
+}
+
 RESULTS=()
 
 record_case() {
@@ -1071,9 +1131,9 @@ run_case() {
   fi
   cp "$source" "$doc"
   sha_before=$(sha256_of "$doc")
-  # Only a case with a probe starts the app with its inspector open.
+  # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
-  [ -n "$(case_value probe)" ] && mapfile -t LAUNCH_ENV < <(inspector_env)
+  wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
   # A start-open-dialog case starts with no document and opens it from there.
   launch_file=$doc
   [ "$(case_value action)" = start-open-dialog ] && launch_file=""
@@ -1096,6 +1156,7 @@ run_case() {
   [ -n "$RESTARTED_PID" ] && pid=$RESTARTED_PID
   ok=false
   [ "$OBSERVED" = "$expected" ] && ok=true
+  [ "$ok" = true ] || note_app_abort "$app_log"
   if wants_screenshot "$ok"; then
     shot=$name/screen.png
     screenshot "$OUT/$shot" || shot=""
