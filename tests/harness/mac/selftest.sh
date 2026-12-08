@@ -276,7 +276,7 @@ test_linux_case_is_skipped() {
   : > "$FAKE_LOG"
   run_mac docx-toc-fields --out "$T/run-skip" || return 1
   [ "$(result_value "$T/run-skip" docx-toc-fields observed)" = skipped ] || return 1
-  [ "$(result_value "$T/run-skip" docx-toc-fields detail)" = "skipped on macOS: the case is for linux" ] || return 1
+  [ "$(result_value "$T/run-skip" docx-toc-fields detail)" = "skipped on macOS: the case is for linux windows" ] || return 1
   ! grep -q '^open ' "$FAKE_LOG" || return 1
   [ ! -e "$T/run-skip/docx-toc-fields" ]
 }

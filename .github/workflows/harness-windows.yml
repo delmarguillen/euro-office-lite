@@ -6,9 +6,15 @@ name: Harness (Windows)
 # A job is red when a case is not ok (run.ps1 exits 1) or the harness could
 # not run (exit 2).
 #
-# Known red, because of a defect of the app, not of the harness:
-# docx-xlsx-content, an XLSX named .docx, opens instead of being refused. The
-# case is run as it is; the jobs stay red until the app is fixed.
+# run.ps1 starts the app with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS set to
+# --remote-debugging-port=9222: the page answers the debugging protocol on
+# 127.0.0.1, and the cases with a probe ask it for its state, as on Linux.
+# A step before the harness (tests/harness/win/cdp-check.ps1) says whether the
+# channel answers on this runner and on which address. The page_input input
+# chooses how the cases type into the page: the Input domain of that channel
+# (cdp, the default), which needs no foreground, or keys sent to the
+# foreground window. On windows-11-arm a console of wsl.exe can take the
+# foreground in the middle of a case.
 #
 # The pdf-text cases read the PDF with the pdftotext of Git for Windows; the
 # standard error of run.ps1, in the log of the harness step, says which one.
@@ -60,6 +66,12 @@ on:
         default: all
         type: choice
         options: [all, harness, upgrade]
+      page_input:
+        description: "How the cases type into the page: keys or cdp"
+        required: false
+        default: cdp
+        type: choice
+        options: [cdp, keys]
 
   # After every Windows Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -78,8 +90,9 @@ permissions:
 
 concurrency:
   # On workflow_run github.ref is the default branch; the branch that was
-  # built is head_branch.
-  group: harness-windows-${{ github.event.workflow_run.head_branch || github.ref }}
+  # built is head_branch. A run by hand with the other page_input does not
+  # cancel this one.
+  group: harness-windows-${{ github.event.workflow_run.head_branch || github.ref }}-${{ inputs.page_input || 'cdp' }}
   cancel-in-progress: true
 
 jobs:
@@ -141,12 +154,31 @@ jobs:
             Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
           }
 
+      - name: Check the debugging channel of WebView2
+        # Installs the build and starts it once with the debugging port on
+        # 127.0.0.1: prints /json/version, /json/list, the listening address,
+        # the browser process of WebView2 and whether this process is
+        # elevated. WebView2 ignores the variable in an elevated process:
+        # -TryPolicy then tries the policy AdditionalBrowserArguments of HKLM
+        # and leaves it set for the harness when it works. The harness runs
+        # whatever this step finds; its cases with a probe say it too.
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
+          if ($exe.Count -ne 1) { exit 2 }
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\cdp-check.ps1'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -Installer $exe[0].FullName -TryPolicy
+          exit $LASTEXITCODE
+
       - name: Run the harness
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         shell: pwsh
         env:
           CASES: ${{ inputs.cases || 'all' }}
+          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $exe = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
           if ($exe.Count -ne 1) {
@@ -214,9 +246,38 @@ jobs:
             ${{ runner.temp }}/harness/*/app-restart.log
             ${{ runner.temp }}/harness/*/app-second.log
             ${{ runner.temp }}/harness/*/exported.txt
+            ${{ runner.temp }}/harness/*/state.txt
             ${{ runner.temp }}/harness/*/screen.png
           if-no-files-found: warn
           retention-days: 7
+
+  # The parts of the Windows harness that need no window, with a stand-in for
+  # the app (tests/harness/win/selftest.ps1), in Windows PowerShell as run.ps1.
+  selftest-windows:
+    if: >-
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      && inputs.jobs != 'upgrade'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Generate the inputs
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          python tests/harness/gen/mkinputs.py "$env:RUNNER_TEMP\harness-inputs"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Run the selftest
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tests\harness\win\selftest.ps1 -Inputs "$env:RUNNER_TEMP\harness-inputs"
+          exit $LASTEXITCODE
 
   upgrade-windows:
     if: >-
@@ -283,12 +344,25 @@ jobs:
             Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
           }
 
+      - name: Open the debugging channel of WebView2
+        # The harness job finds that in this elevated process WebView2 takes
+        # the debugging port only from the policy AdditionalBrowserArguments.
+        # With it upgrade.ps1 presses Recover and Ctrl+Shift+S through the page.
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\cdp-check.ps1'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -PolicyOnly
+          exit $LASTEXITCODE
+
       - name: Run the upgrade test
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 50
         shell: pwsh
         env:
           PREVIOUS: ${{ steps.previous.outputs.path }}
+          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $new = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
           $old = $env:PREVIOUS

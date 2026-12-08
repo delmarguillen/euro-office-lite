@@ -6,7 +6,7 @@ description = "DOCX cut in half: refused, and with the dialog closed the start s
 generate = "mkooxml.py docx-truncated"
 input = "truncated.docx"
 input_sha256 = "b04ea5349d6eb1867d6d0f121b8f19e86736cdb1a71cd21d246d9650b59cd284"
-platforms = "linux"
+platforms = "linux windows"
 action = "refused-probe"
 probe = "start-screen.js"
 match_1 = '^start=shown$'

@@ -20,7 +20,7 @@ description = "ODS with LibreOffice column widths and font: the cells read back;
 generate = "mkodscols.py"
 input = "columns.ods"
 input_sha256 = "87407f0c46a80c64ae4c01f7fed4004b7a0436dba009a8a412f5521db69257bf"
-platforms = "linux"
+platforms = "linux windows"
 action = "open-probe"
 probe = "sheet-cells.js A1 B1 C1"
 match_1 = '^A1\.text=1234\.5$'

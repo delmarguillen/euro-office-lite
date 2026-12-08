@@ -423,6 +423,7 @@ function Set-Foreground([IntPtr]$window) {
     # what kept the foreground.
     if ($ClearsDesktop) {
         try {
+            Stop-WslPrompt
             Close-ShellPanels
         } catch {
             Write-Log ('the Start menu or the Search panel could not be closed: ' + $_.Exception.Message)
@@ -570,6 +571,23 @@ function Get-ForegroundShellPanel {
 
 function Test-ShellPanelClosed {
     return ($null -eq (Get-ForegroundShellPanel))
+}
+
+# The windows-11-arm image can open a console of wsl.exe at any moment ("must
+# be updated ... Press any key to install"), which takes the foreground and the
+# keys of a case. The harness does not use WSL: such a process is ended.
+function Stop-WslPrompt {
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" -ErrorAction SilentlyContinue)) {
+        Write-Log ('a console of WSL is open, ending {0} (pid {1}), started by {2}' -f $process.CommandLine, $process.ProcessId, (Get-ProcessOrigin $process.ParentProcessId))
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# The name and command line of a process, to say what started another one.
+function Get-ProcessOrigin([int]$processId) {
+    $process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $processId) -ErrorAction SilentlyContinue
+    if (-not $process) { return ('pid {0}, gone' -f $processId) }
+    return ('{0} (pid {1}): {2}' -f $process.Name, $processId, $process.CommandLine)
 }
 
 # Closes the Start menu or the Search panel while it has the foreground, and
@@ -793,16 +811,28 @@ function Send-Text([string]$text) {
 
 # --- app -----------------------------------------------------------------------
 
+# When each app the harness started was started, in ms since 1970, by pid:
+# Windows gives the pid of an app that ended to a later process.
+$LaunchedAt = @{}
+
+function Get-EpochMs {
+    return [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+}
+
 # Starts the app on FILE and returns its process id.
 function Start-App([string]$exe, [string]$file) {
     $argument = '"{0}"' -f $file
+    $started = Get-EpochMs
     $process = Start-Process -FilePath $exe -ArgumentList $argument -WorkingDirectory (Split-Path -Parent $file) -PassThru
+    $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
 
 # Starts the app with no document, on its start screen, and returns its process id.
 function Start-AppEmpty([string]$exe, [string]$folder) {
+    $started = Get-EpochMs
     $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
 
@@ -811,13 +841,36 @@ function Stop-AppAbruptly([int]$processId) {
     Stop-Process -Id $processId -Force
 }
 
-# The log of an instance is js-debug-<start ms>-<pid>.log; the newest for the pid.
+# The start in ms of the log js-debug-<start ms>-<pid>.log, or -1.
+function Get-LogStartMs([string]$name) {
+    $found = [regex]::Match($name, '^js-debug-(\d+)-\d+\.log$')
+    if (-not $found.Success) { return [long]-1 }
+    return [long]$found.Groups[1].Value
+}
+
+# Whether a log may be that of the app the harness started as PROCESSID: a
+# log that began before that start is of an earlier process with the same
+# pid. A second of margin, as the two clocks round differently.
+function Test-LogOfLaunch([string]$name, [int]$processId) {
+    if (-not $LaunchedAt.ContainsKey($processId)) { return $true }
+    $start = Get-LogStartMs $name
+    if ($start -lt 0) { return $true }
+    return ($start -ge ([long]$LaunchedAt[$processId] - 1000))
+}
+
+# The newest log of the app started as PROCESSID, or nothing.
+function Select-InstanceLog($logs, [int]$processId) {
+    $own = @($logs | Where-Object { Test-LogOfLaunch $_.Name $processId } | Sort-Object Name)
+    if ($own.Count -eq 0) { return '' }
+    return $own[$own.Count - 1].FullName
+}
+
+# The log of an instance is js-debug-<start ms>-<pid>.log.
 function Find-InstanceLog([int]$processId) {
     $root = Get-TempRoot
     if (-not (Test-Path -LiteralPath $root)) { return '' }
-    $logs = @(Get-ChildItem -LiteralPath $root -Filter ('js-debug-*-{0}.log' -f $processId) | Sort-Object Name)
-    if ($logs.Count -eq 0) { return '' }
-    return $logs[$logs.Count - 1].FullName
+    $logs = @(Get-ChildItem -LiteralPath $root -Filter ('js-debug-*-{0}.log' -f $processId))
+    return (Select-InstanceLog $logs $processId)
 }
 
 # Reads a file the app may be appending to.

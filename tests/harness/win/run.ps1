@@ -25,6 +25,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $HarnessDir = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'lib.ps1')
+. (Join-Path $PSScriptRoot 'cdp.ps1')
+. (Join-Path $PSScriptRoot 'probe.ps1')
+. (Join-Path $PSScriptRoot 'dialog.ps1')
 
 $Usage = 'usage: run.ps1 CASE|all [-Installer FILE] [-Inputs DIR] [-Control] [-Screenshots] [-ClearDesktop] [-Out DIR]'
 
@@ -220,6 +223,9 @@ function New-Run([string]$name) {
         # Lines the log had when Ctrl+S was sent.
         LogLinesBefore = 0
         DialogsAnswered = 0
+        # What Start-InputWatch counts: keydown events sent, and the foreground then.
+        KeysSent = 0
+        ForegroundBefore = ''
     }
 }
 
@@ -348,7 +354,14 @@ function Press-CaseButton($run) {
         Add-Note $run ('button ' + $label + ': not pressed')
         return
     }
-    Send-Keys $keys
+    Send-PageKeys $run $keys
+}
+
+# Whether the input can go on: keys need the window in the foreground; the
+# input of the page through the debugging channel does not.
+function Test-InputReady([IntPtr]$window) {
+    if (Set-Foreground $window) { return $true }
+    return ((Get-PageInput) -eq 'cdp')
 }
 
 # Click in the middle of the window, the button of the case, keys_before,
@@ -356,15 +369,18 @@ function Press-CaseButton($run) {
 # foreground: nothing was typed.
 function Edit-Document($run) {
     $window = Get-MainWindow $run.ProcessId
-    if (-not (Set-Foreground $window)) { return $false }
+    if (-not (Test-InputReady $window)) { return $false }
     Start-Sleep -Milliseconds 500
-    Click-WindowCenter $window
+    Close-FeatureTip $run
+    Start-InputWatch $run
+    Send-PageClick $run $window 'center'
     Start-Sleep -Milliseconds 500
     Press-CaseButton $run
-    Send-Keys (Get-CaseValue $run.Case 'keys_before')
-    Send-Text (Get-CaseValue $run.Case 'type')
-    Send-Keys (Get-CaseValue $run.Case 'keys_after')
+    Send-PageKeys $run (Get-CaseValue $run.Case 'keys_before')
+    Send-PageText $run (Get-CaseValue $run.Case 'type')
+    Send-PageKeys $run (Get-CaseValue $run.Case 'keys_after')
     Start-Sleep -Seconds 1
+    Stop-InputWatch $run 'edit'
     return $true
 }
 
@@ -412,9 +428,12 @@ function Wait-StableFile([string]$path) {
 # Returns saved, save-not-written, save-failed, saved-unchanged or
 # not-in-foreground.
 function Save-Document($options, $run) {
-    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    Close-FeatureTip $run
     $run.LogLinesBefore = Get-LogLineCount $run.Log
-    Send-Keys 'ctrl+s'
+    Start-InputWatch $run
+    Send-PageKeys $run 'ctrl+s'
+    Stop-InputWatch $run 'save'
     $written = Wait-Until $options.SaveWait { Test-SaveWritten $run }
     if (-not $written) { return 'save-not-written' }
     $logged = @(Get-NewSaveLines $run.Log $run.LogLinesBefore)
@@ -578,18 +597,13 @@ function Test-ExportEnded($run, [string]$pdf) {
 # of a case whose PDF was not written.
 function Save-AsPdf($run, [string]$pdf) {
     if (Test-Path -LiteralPath $pdf) { Remove-Item -LiteralPath $pdf -Force }
-    if (-not (Set-Foreground (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
-    Send-Keys 'ctrl+shift+s'
+    if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
+    Send-PageKeys $run 'ctrl+shift+s'
     $dialogShown = Wait-Until 20 { Test-Dialog $run.ProcessId }
     if (-not $dialogShown) { return 'export-no-dialog' }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]
     Add-Note $run ("dialog: '" + $dialog.Title + "'")
-    if (-not (Set-Foreground $dialog.Handle)) { return 'not-in-foreground' }
-    Start-Sleep -Seconds 1
-    # The dialog offers the name of the document, selected or not: replace it.
-    Send-Keys 'ctrl+a'
-    Send-Text $pdf
-    Send-Keys 'Return'
+    if (-not (Complete-FileDialog $run $dialog.Handle $pdf)) { return 'not-in-foreground' }
     [void](Wait-Until $ExportWaitSeconds { Test-ExportEnded $run $pdf })
     if (-not (Test-HasContent $pdf)) {
         Add-Note $run ('log: ' + (Get-LogLine $run.Log 'SaveAs failed'))
@@ -711,7 +725,9 @@ function Recover-AfterKill($options, $run) {
     $run.Observed = 'recovery-not-offered'
     if (-not $offered) { return }
     Add-Note $run ('log: [RECOVER] candidates=' + $offered)
-    if ([int]$offered -ge 1) { $run.Observed = 'recovery-offered' }
+    if ([int]$offered -lt 1) { return }
+    $run.Observed = 'recovery-offered'
+    Recover-AndProbe $run
 }
 
 # --- the same file in a second window ------------------------------------------------
@@ -833,11 +849,11 @@ function Open-Twice($options, $run) {
 function Press-UntilDialog($run, [string]$keys) {
     foreach ($attempt in 1..3) {
         $window = Get-MainWindow $run.ProcessId
-        if (-not (Set-Foreground $window)) { return 'not-in-foreground' }
+        if (-not (Test-InputReady $window)) { return 'not-in-foreground' }
         Start-Sleep -Milliseconds 500
-        Click-WindowCorner $window
+        Send-PageClick $run $window 'corner'
         Start-Sleep -Milliseconds 500
-        Send-Keys $keys
+        Send-PageKeys $run $keys
         if (Wait-Until 7 { Test-Dialog $run.ProcessId }) { return 'dialog' }
     }
     return 'open-no-dialog'
@@ -860,14 +876,10 @@ function Open-WithDialog($run) {
     }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]
     Add-Note $run ("dialog: '" + $dialog.Title + "'")
-    if (-not (Set-Foreground $dialog.Handle)) {
+    if (-not (Complete-FileDialog $run $dialog.Handle $run.Doc)) {
         $run.Observed = 'not-in-foreground'
         return $false
     }
-    Start-Sleep -Seconds 1
-    Send-Keys 'ctrl+a'
-    Send-Text $run.Doc
-    Send-Keys 'Return'
     # Get-OpenState takes a dialog for a failed open: this one must be gone first.
     $dialogGone = Wait-Until 20 { -not (Test-Dialog $run.ProcessId) }
     if (-not $dialogGone) {
@@ -896,6 +908,14 @@ function Observe-OpenDocument($options, $run) {
     }
     if ($action -eq 'edit-kill-recover') {
         Recover-AfterKill $options $run
+        return
+    }
+    if ($action -eq 'open-probe') {
+        Probe-Document $run
+        return
+    }
+    if ($action -eq 'refused-probe') {
+        $run.Observed = 'opens'
         return
     }
     if ($action -eq 'open-edit-save' -and -not (Edit-Document $run)) {
@@ -941,7 +961,11 @@ function Observe-Case($options, $run) {
     $fromStart = ((Get-CaseValue $run.Case 'action') -eq 'start-open-dialog')
     if ($fromStart -and -not (Open-WithDialog $run)) { return }
     $state = Wait-Open $run 120
-    if ($state -eq 'failed') { Observe-Rejection $run; return }
+    if ($state -eq 'failed') {
+        Observe-Rejection $run
+        Probe-AfterRejection $run
+        return
+    }
     if ($state -eq 'ready') { Observe-OpenDocument $options $run; return }
     $run.Observed = 'open-timeout'
 }
@@ -965,6 +989,7 @@ function Clear-NewRecovery($run) {
 
 # Closes the app of the case by its pid and keeps its log as app.log.
 function Complete-Case($run) {
+    Close-Cdp
     # A second app that is still there: it opened the file, or showed no dialog.
     if ($run.SecondProcessId) { Stop-ProcessTree $run.SecondProcessId }
     if ($run.ProcessId) {
@@ -1118,6 +1143,7 @@ function Invoke-Harness($options) {
     Set-InputSource $options
     Write-PdfToTextInUse
     Initialize-Native
+    Enable-CdpForApps
     if ($options.ClearDesktop) {
         # Set-Foreground reads it: the Start menu may open after the cases began.
         $script:ClearsDesktop = $true
