@@ -35,7 +35,7 @@ on describeWindow(targetPid, i)
 			try
 				set found to my nonEmpty({name})
 			end try
-			if windowRole is not "AXStandardWindow" then set found to found & my contentTexts(it)
+			if windowRole is not "AXStandardWindow" then set found to found & my dialogTexts(targetPid, it)
 			try
 				set sheetCount to count sheets
 			end try
@@ -55,11 +55,48 @@ on describeSheet(targetPid, i, j)
 			try
 				set found to my nonEmpty({name})
 			end try
-			set found to found & my contentTexts(it)
+			set found to found & my dialogTexts(targetPid, it)
 		end tell
 	end tell
 	return "AXSheet" & tab & my joined(found) & linefeed
 end describeSheet
+
+-- The texts of a dialog or sheet. A process that is not in front may give
+-- none for the elements of its sheet: it is brought to the front once and
+-- read again. Still without text, the roles of the elements inside stand for
+-- it, so the detail of a case says what the dialog holds.
+on dialogTexts(targetPid, element)
+	set found to my contentTexts(element)
+	if found is not {} then return found
+	tell application "System Events"
+		try
+			set frontmost of (first application process whose unix id is targetPid) to true
+		end try
+	end tell
+	delay 0.5
+	set found to my contentTexts(element)
+	if found is not {} then return found
+	return {"roles: " & my roleList(element)}
+end dialogTexts
+
+-- The roles of the elements inside the element, two levels down, in one text.
+on roleList(element)
+	set found to {}
+	tell application "System Events"
+		try
+			set found to found & my textsOf(role of every UI element of element)
+		end try
+		try
+			set found to found & my textsOf(role of every UI element of every UI element of element)
+		end try
+	end tell
+	set saved to AppleScript's text item delimiters
+	set AppleScript's text item delimiters to " "
+	set oneLine to found as text
+	set AppleScript's text item delimiters to saved
+	if oneLine is "" then return "none"
+	return oneLine
+end roleList
 
 -- The values and the names of the elements inside the element, four levels
 -- down, whatever their class: the message of an alert, the labels and buttons
