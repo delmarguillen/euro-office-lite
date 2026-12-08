@@ -208,11 +208,6 @@ impl Panel {
             panel.set_file_name(file_name);
         }
 
-        // With the extension hidden, the panel adds the extension of the
-        // offered name to the one typed: "report.pdf" is saved as
-        // "report.pdf.docx". Shown, the typed extension is kept.
-        panel.setExtensionHidden(false);
-
         if let Some(title) = &opt.title {
             panel.set_title(title);
         }
