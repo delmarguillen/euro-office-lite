@@ -1,0 +1,16 @@
+# The portal of a Flatpak without its document portal answers success with
+# no file (an empty `uris`, #85). GTK reports the dialog accepted and gives
+# no file name: the app must take it as a cancel, not crash.
+description = "Portal: Ctrl+O, the portal answers success with an empty uris; nothing opens, no crash"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "dialog.docx"
+action = "start-open-dialog"
+keys_before = "ctrl+o"
+dialog = "portal-mock"
+portal_response = "empty"
+portal_delay_ms = "200"
+expect = "kept-without-file"
+# 0.18.4, with rfd 0.16.0 as published, crashes on that answer.
+control_expect = "crashed-without-file"
+screenshot = "on-failure"

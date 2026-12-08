@@ -1,9 +1,11 @@
 #!/bin/bash
 # selftest.sh: checks, without the app, the parts of run.sh that ask the page
 # for its state and read the structure of a PDF, the validators and the second
-# readers of a saved package (xlsx-model, zip-xpath), fetch_release.py, and the
-# checks of upgrade.sh with the app replaced by stubs. Needs bash 4 and python3;
-# a check that needs node, pdffonts, mutool or pdftotext is skipped without it.
+# readers of a saved package (xlsx-model, zip-xpath), fetch_release.py, the
+# checks of upgrade.sh with the app replaced by stubs, and the fake desktop
+# portal with what run.sh makes of its answers. Needs bash 4 and python3; a
+# check that needs node, pdffonts, mutool, pdftotext or dbus-daemon is skipped
+# without it.
 # Exit status: 0 every check passed, 1 otherwise.
 
 HARNESS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -133,7 +135,10 @@ test_syntax() {
   bash -n "$HARNESS/run.sh" || return 1
   bash -n "$HARNESS/lib.sh" || return 1
   bash -n "$HARNESS/upgrade.sh" || return 1
-  python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/evaluate.py"
+  local script
+  for script in evaluate.py portal/fake_portal.py portal/test_fake_portal.py; do
+    python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$HARNESS/$script" || return 1
+  done
 }
 
 # fetch_release.py leaves a file under its name only when it has the digest.
@@ -808,6 +813,190 @@ test_upgrade_recent_partial_loss() {
   grep -q '^unexpected=0$' "$out"
 }
 
+# --- the fake desktop portal -----------------------------------------------------
+
+# The checks of portal/test_fake_portal.py, each a line of its own. With Xvfb
+# and the GTK 3 of python3-gi, the file chooser checks run on a display of
+# their own; without them they are left out and said so.
+# free_display: the first display from :97 up that no X server has taken.
+free_display() {
+  local n=97
+  while [ -e "/tmp/.X$n-lock" ]; do
+    n=$(( n + 1 ))
+  done
+  echo ":$n"
+}
+
+test_fake_portal() {
+  local display xvfb="" code
+  display=$(free_display)
+  if command -v Xvfb >/dev/null && python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
+    Xvfb "$display" -screen 0 800x600x24 >/dev/null 2>&1 &
+    xvfb=$!
+    sleep 1
+  else
+    echo "     no Xvfb or no GTK 3 for python3: the GTK checks are left out"
+    display=""
+  fi
+  python3 -I "$HARNESS/portal/test_fake_portal.py" "$T/portal" ${display:+--display "$display"} > "$T/portal.txt"
+  code=$?
+  [ -n "$xvfb" ] && kill "$xvfb" 2>/dev/null
+  sed 's/^/     /' "$T/portal.txt"
+  return "$code"
+}
+
+# in_portal_case KEY=VALUE... -- COMMAND...: COMMAND with the functions of
+# run.sh, a case of those keys, a portal log in $T and no waiting.
+in_portal_case() {
+  (
+    . "$HARNESS/run.sh"
+    sleep() { :; }
+    wait_for() { shift; "$@"; }
+    declare -A CASE=()
+    while [ "$1" != -- ]; do
+      CASE[${1%%=*}]=${1#*=}
+      shift
+    done
+    shift
+    PORTAL_LOG=$T/portal-case.log
+    "$@"
+  )
+}
+
+# Every case with a dialog key is for Linux alone and reads.
+test_portal_cases_are_for_linux() {
+  local file
+  for file in "$HARNESS"/cases/*.toml; do
+    grep -Eq '^(dialog|portal_[a-z_]+) = ' "$file" || continue
+    grep -q '^platforms = "linux"$' "$file" || { echo "     $file: not for linux alone"; return 1; }
+    grep -q '^dialog = "portal-mock"$' "$file" || { echo "     $file: portal keys without dialog"; return 1; }
+  done
+}
+
+test_portal_case_errors() {
+  local said
+  said=$(in_portal_case dialog=gtk -- portal_case_error)
+  [ "$said" = "dialog = gtk: only portal-mock is known" ] || return 1
+  said=$(in_portal_case dialog=portal-mock portal_response=maybe -- portal_case_error)
+  [ "$said" = "portal_response = maybe" ] || return 1
+  said=$(in_portal_case dialog=portal-mock portal_delay_ms=2s -- portal_case_error)
+  [ "$said" = "portal_delay_ms = 2s" ] || return 1
+  said=$(in_portal_case dialog=portal-mock -- portal_case_error)
+  [ -z "$said" ] || return 1
+  # A case without the key is none of its business.
+  [ -z "$(in_portal_case -- portal_case_error)" ]
+}
+
+# The method each action waits for, and the file its portal answers with.
+test_portal_methods() {
+  [ "$(in_portal_case action=start-open-dialog -- dialog_method)" = FileChooser.OpenFile ] || return 1
+  [ "$(in_portal_case action=open-export-pdf -- dialog_method)" = FileChooser.SaveFile ] || return 1
+  [ "$(in_portal_case action=open-save-as -- dialog_method)" = FileChooser.SaveFile ] || return 1
+  [ "$(in_portal_case action=open-print-twice -- dialog_method)" = Print.PreparePrint ] || return 1
+  [ "$(in_portal_case action=start-open-dialog -- portal_pick /c/a.docx)" = /c/a.docx ] || return 1
+  [ "$(in_portal_case action=open-export-pdf -- portal_pick /c/a.docx)" = /c/exported.pdf ] || return 1
+  [ "$(in_portal_case action=open-save-as save_as=b.odt -- portal_pick /c/a.docx)" = /c/b.odt ] || return 1
+  [ "$(in_portal_case action=start-probe -- dialog_method)" = FileChooser.OpenFile ] || return 1
+  # portal_file wins, and "." is the folder of the case.
+  [ "$(in_portal_case action=start-probe portal_file=. -- portal_pick /c/a.docx)" = /c ] || return 1
+  [ "$(in_portal_case action=open-export-pdf portal_file=x.pdf -- portal_pick /c/a.docx)" = /c/x.pdf ]
+}
+
+# A case puts default-folders.json back as it found it: the same bytes, or
+# no file.
+test_portal_user_files() {
+  local config=$T/config-folders dir=$T/case-folders
+  mkdir -p "$config" "$dir"
+  echo '{"documents":"/before"}' > "$config/default-folders.json"
+  CONFIG_DIR=$config in_portal_case -- eval '
+    keep_user_files "'"$dir"'"; echo changed > "$CONFIG_DIR/default-folders.json"; put_back_user_files "'"$dir"'"'
+  [ "$(cat "$config/default-folders.json")" = '{"documents":"/before"}' ] || return 1
+  rm -f "$config/default-folders.json"
+  CONFIG_DIR=$config in_portal_case -- eval '
+    keep_user_files "'"$dir"'"; echo new > "$CONFIG_DIR/default-folders.json"; put_back_user_files "'"$dir"'"'
+  [ ! -e "$config/default-folders.json" ]
+}
+
+# A GTK dialog where the portal was expected: portal-not-used, not the
+# outcome of a missing dialog.
+test_portal_not_used() {
+  local said
+  said=$(in_portal_case dialog=portal-mock -- eval 'has_dialog() { return 0; }; dialogs_of() { echo "7 Save File"; }; dialog_missing export-no-dialog 1; echo "$OBSERVED | $DETAIL"')
+  [ "$said" = "portal-not-used | dialog of GTK: 'Save File'" ] || return 1
+  said=$(in_portal_case -- eval 'has_dialog() { return 0; }; dialog_missing export-no-dialog 1; echo "$OBSERVED"')
+  [ "$said" = export-no-dialog ]
+}
+
+# no_file_outcome GONE ASKED FILE: the outcome of kept_without_file when the
+# app is gone after the answer (GONE: yes, no or after the second), asks
+# the portal again (ASKED: yes or no) and FILE exists or not.
+no_file_outcome() {
+  local gone=$1 asked=$2 file=$T/no-file/written.pdf
+  rm -rf "$T/no-file"
+  mkdir -p "$T/no-file"
+  [ "$3" = yes ] && : > "$file"
+  printf 'response FileChooser.SaveFile code=0 uris=\nresponse FileChooser.SaveFile code=0 uris=\n' > "$T/portal-case.log"
+  echo "[JS] last line" > "$T/no-file/app.log"
+  GONE=$gone ASKED=$asked in_portal_case dialog=portal-mock action=open-export-pdf portal_response=empty -- eval '
+    ANSWERS=0
+    process_gone() { [ "$GONE" = yes ] || { [ "$GONE" = after-second ] && [ "$ANSWERS" -gt 0 ]; }; }
+    ask_until_dialog() { ANSWERS=1; [ "$ASKED" = yes ] && [ "$GONE" != yes ]; }
+    windows_report() { echo "Euro-Office Lite; "; }
+    kept_without_file 1 "'"$file"'" "'"$T/no-file/app.log"'"
+    echo "$OBSERVED"'
+}
+
+test_no_file_outcomes() {
+  [ "$(no_file_outcome no yes no)" = kept-without-file ] || return 1
+  [ "$(no_file_outcome yes yes no)" = crashed-without-file ] || return 1
+  [ "$(no_file_outcome after-second yes no)" = crashed-without-file ] || return 1
+  [ "$(no_file_outcome no no no)" = stuck-without-file ] || return 1
+  [ "$(no_file_outcome no yes yes)" = wrote-without-file ]
+}
+
+# An Open answered with no file that opened a document all the same.
+test_no_file_open() {
+  local said
+  echo 'Document ready' > "$T/opened.log"
+  : > "$T/portal-case.log"
+  said=$(in_portal_case dialog=portal-mock action=start-open-dialog portal_response=cancel -- eval '
+    process_gone() { return 1; }; ask_until_dialog() { return 0; }
+    kept_without_file 1 /nowhere "'"$T/opened.log"'"; echo "$OBSERVED"')
+  [ "$said" = opened-without-file ]
+}
+
+# print_outcome APP-LOG-LINE PORTAL-LINES: the outcome of print_cancelled.
+print_outcome() {
+  echo "$1" > "$T/print-app.log"
+  printf '%s' "$2" > "$T/portal-case.log"
+  in_portal_case dialog=portal-mock action=open-print portal_response=cancel -- eval '
+    print_cancelled "'"$T/print-app.log"'"; echo "$OBSERVED"'
+}
+
+test_print_cancel_outcomes() {
+  local cancelled='[PRINT] system dialog: Ok(Cancelled)'
+  [ "$(print_outcome "$cancelled" '')" = print-cancelled ] || return 1
+  [ "$(print_outcome "$cancelled" $'call Print.Print title=x\n')" = printed-after-cancel ] || return 1
+  [ "$(print_outcome "$cancelled" $'call OpenURI.OpenFile sender=:1.2\n')" = viewer-after-cancel ] || return 1
+  [ "$(print_outcome '[PRINT] system dialog: Ok(Printed)' '')" = print-cancel-not-logged ]
+}
+
+# Accepted, with no Print call: print-not-sent; with one but no file:
+# print-empty.
+test_print_accept_outcomes() {
+  local said
+  mkdir -p "$T/printing"
+  rm -f "$T/printing/printed.pdf"
+  : > "$T/portal-case.log"
+  said=$(in_portal_case dialog=portal-mock action=open-print -- eval '
+    printed_by_portal "'"$T/printing"'" /dev/null; echo "$OBSERVED"')
+  [ "$said" = print-not-sent ] || return 1
+  echo 'call Print.Print title=x token=7 bytes=0' > "$T/portal-case.log"
+  said=$(in_portal_case dialog=portal-mock action=open-print -- eval '
+    printed_by_portal "'"$T/printing"'" /dev/null; echo "$OBSERVED"')
+  [ "$said" = print-empty ]
+}
+
 make_fake_inspector
 make_fake_validators
 
@@ -861,6 +1050,16 @@ else
 fi
 check "upgrade.sh: a new version that does not start fails the round" test_upgrade_start_failed
 check "upgrade.sh: recent-kept sees one recent file lost, before Recover adds it back" test_upgrade_recent_partial_loss
+check_with "dbus-daemon" "the fake portal: bus, protocol and GTK" test_fake_portal
+check "every case with portal keys is for Linux alone and has dialog = portal-mock" test_portal_cases_are_for_linux
+check "portal keys that do not read: bad-case-file with the reason" test_portal_case_errors
+check "each action waits for its method of the portal and answers its file" test_portal_methods
+check "a GTK dialog instead of the portal: portal-not-used" test_portal_not_used
+check "a portal case leaves default-folders.json as it found it" test_portal_user_files
+check "an answer with no file: kept, crashed, stuck or written" test_no_file_outcomes
+check "an Open answered with no file that opens all the same: opened-without-file" test_no_file_open
+check "a cancelled print: print-cancelled, unless the app prints or opens a viewer" test_print_cancel_outcomes
+check "an accepted print with no Print, or an empty one: print-not-sent, print-empty" test_print_accept_outcomes
 
 echo "$PASSED passed, $FAILED failed, $SKIPPED skipped"
 [ "$FAILED" -eq 0 ]

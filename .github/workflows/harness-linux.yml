@@ -27,6 +27,12 @@ name: Harness (Linux)
 # harness-linux-<arch>-validators-<attempt> with the saved files. That step
 # only reports: the cases with `validate` are the ones that fail.
 #
+# The cases with dialog = "portal-mock" run the app on a bus of their own with
+# a fake desktop portal (tests/harness/portal/fake_portal.py) that answers the
+# file dialogs and the print dialog by itself. It needs python3-gi; the self-
+# test also opens a GTK file chooser against it (gir1.2-gtk-3.0). The log of
+# the harness step says which GTK, python3-gi and dbus they used.
+#
 # By hand, `release` takes the .deb of a release of the public repository
 # instead of a build run: what the users of that release have.
 #
@@ -165,7 +171,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools
+            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools \
+            python3-gi gir1.2-gtk-3.0
 
       # OOXML-Validator, odfvalidator and openpyxl, each at a fixed version and
       # checked by its sha256; odfvalidator needs java 11 or later.
@@ -181,7 +188,7 @@ jobs:
           echo "HARNESS_VALIDATORS=$RUNNER_TEMP/validators" >> "$GITHUB_ENV"
 
       # The checks of the harness itself, without the app: the inspector, the
-      # probes, the reading of a PDF and the validators. A failed check stops
+      # probes, the reading of a PDF, the validators and the fake portal. A failed check stops
       # the job here.
       - name: Harness self-test
         run: bash tests/harness/selftest.sh
@@ -284,6 +291,9 @@ jobs:
             ${{ runner.temp }}/harness/*/validate.txt
             ${{ runner.temp }}/harness/*/probe.err
             ${{ runner.temp }}/harness/*/screen.png
+            ${{ runner.temp }}/harness/*/portal.log
+            ${{ runner.temp }}/harness/*/portal.log.err
+            ${{ runner.temp }}/harness/*/printed.txt
           if-no-files-found: warn
           retention-days: 7
 

@@ -270,6 +270,10 @@ inspector_env() {
   echo "WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:$HARNESS_INSPECT_PORT"
 }
 
+# What gives the next launch_app its session bus: a bus of its own, or
+# nothing when LAUNCH_ENV names the bus of the fake portal.
+LAUNCH_BUS=(dbus-run-session --)
+
 # launch_app FILE LOG: starts the app on FILE and prints its pid once it has a window.
 # With an empty FILE the app starts on its start screen, with no document.
 # Its own session bus: the desktop portal of a systemd user session without
@@ -281,7 +285,7 @@ launch_app() {
     cd "$(dirname "$file")" || exit 1
     env -u WAYLAND_DISPLAY DISPLAY="$HARNESS_DISPLAY" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
       "${LAUNCH_ENV[@]}" \
-      setsid nohup dbus-run-session -- "$APP_BIN" ${file:+"$file"} >"$out" 2>&1 </dev/null &
+      setsid nohup "${LAUNCH_BUS[@]}" "$APP_BIN" ${file:+"$file"} >"$out" 2>&1 </dev/null &
   )
   for (( i = 0; i < 120; i++ )); do
     pid=$(find_new_pid "$before") && break
@@ -348,6 +352,63 @@ close_app() {
   wait_for 10 process_gone "$pid" && { echo forced; return 0; }
   kill -9 "$pid" 2>/dev/null
   echo killed
+}
+
+# --- the fake desktop portal -----------------------------------------------------
+
+# portal/: fake_portal.py and the config of the bus it runs on.
+PORTAL_HOME=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/portal
+
+# Set while a case has its fake portal: the address of its bus, the pids to
+# stop and the log where the portal writes each call and each answer.
+PORTAL_ADDRESS=""
+PORTAL_BUS_PID=""
+PORTAL_PID=""
+PORTAL_LOG=""
+
+portal_ready() { grep -q '^ready ' "$PORTAL_LOG" 2>/dev/null; }
+
+# start_portal_bus: a session bus for one case, with no service started on
+# demand (portal/bus.conf). dbus-daemon prints its address, then its pid.
+start_portal_bus() {
+  local started
+  started=$(dbus-daemon --config-file="$PORTAL_HOME/bus.conf" --fork --print-address=1 --print-pid=1) || return 1
+  PORTAL_ADDRESS=$(sed -n 1p <<< "$started")
+  PORTAL_BUS_PID=$(sed -n 2p <<< "$started")
+  [ -n "$PORTAL_ADDRESS" ] && [ -n "$PORTAL_BUS_PID" ]
+}
+
+# start_portal LOG ARGS...: the bus and the fake portal on it, answering as
+# ARGS say (fake_portal.py). Fails when the portal does not own its name.
+start_portal() {
+  PORTAL_LOG=$1
+  shift
+  : > "$PORTAL_LOG"
+  start_portal_bus || return 1
+  DBUS_SESSION_BUS_ADDRESS=$PORTAL_ADDRESS setsid nohup python3 -I "$PORTAL_HOME/fake_portal.py" \
+    "$PORTAL_LOG" "$@" >"$PORTAL_LOG.err" 2>&1 </dev/null &
+  PORTAL_PID=$!
+  wait_for 10 portal_ready
+}
+
+stop_portal() {
+  [ -n "$PORTAL_PID" ] && kill "$PORTAL_PID" 2>/dev/null
+  [ -n "$PORTAL_BUS_PID" ] && kill "$PORTAL_BUS_PID" 2>/dev/null
+  PORTAL_PID=""
+  PORTAL_BUS_PID=""
+  PORTAL_ADDRESS=""
+  return 0
+}
+
+# portal_env: the bus of the fake portal, and GTK told to take its file
+# dialogs from the portal outside a Flatpak too (GtkFileChooserNative).
+# GLib then takes the proxy and the network from the portal as well, as in a
+# Flatpak: GLib 2.72 reads GTK_USE_PORTAL for that, GLib 2.76 and later
+# GIO_USE_PORTALS.
+portal_env() {
+  echo "DBUS_SESSION_BUS_ADDRESS=$PORTAL_ADDRESS"
+  echo "GTK_USE_PORTAL=1"
+  echo "GIO_USE_PORTALS=1"
 }
 
 # --- JSON ----------------------------------------------------------------------

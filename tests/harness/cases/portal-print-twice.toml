@@ -1,0 +1,15 @@
+# Ctrl+P a second time while the print dialog of the first is up: the
+# portal answers after 5 s, so the dialog stays. The second print is refused
+# with its notice and does not ask the portal; the first one then prints.
+description = "Portal: Ctrl+P twice; the second is refused with a notice, the first prints"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "print.docx"
+action = "open-print-twice"
+dialog = "portal-mock"
+portal_response = "file"
+portal_delay_ms = "5000"
+check = "pdf-text"
+match_1 = 'Paragraph 0: the quick brown fox'
+expect = "printed-as-expected"
+screenshot = "on-failure"
