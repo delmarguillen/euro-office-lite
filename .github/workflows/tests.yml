@@ -13,6 +13,9 @@ on:
       - 'patches/**'
       - 'scripts/apply-patches.mjs'
       - 'scripts/test-sdkjs-*.mjs'
+      - 'scripts/sdkjs-qunit.mjs'
+      - 'ci/sdkjs-qunit/**'
+      - 'src/sdkjs'
       - 'scripts/test-bridge-*.mjs'
       - 'scripts/test-frontend-*.mjs'
       - 'scripts/frontend-unused-files.mjs'
@@ -43,6 +46,9 @@ on:
       - 'patches/**'
       - 'scripts/apply-patches.mjs'
       - 'scripts/test-sdkjs-*.mjs'
+      - 'scripts/sdkjs-qunit.mjs'
+      - 'ci/sdkjs-qunit/**'
+      - 'src/sdkjs'
       - 'scripts/test-bridge-*.mjs'
       - 'scripts/test-frontend-*.mjs'
       - 'scripts/frontend-unused-files.mjs'
@@ -278,6 +284,58 @@ jobs:
           EO_X2T_BINARIES: ${{ github.workspace }}\src-tauri\binaries
           EO_SMALL_DISK: S:\small
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 real_x2t_save
+
+  # The QUnit pages of src/sdkjs/tests (the runAll.js list), first without
+  # patches/sdkjs and then with them. Only the second run decides: it fails on
+  # a failure that ci/sdkjs-qunit/known-failures.json does not list, and says
+  # whether it also failed without the patches (inherited) or not (ours).
+  sdkjs-qunit:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Fetch the sdkjs submodule
+        run: git submodule update --init --depth 1 src/sdkjs
+
+      # The runner's npm ci also installs the Chrome its lockfile pins.
+      - name: Install the runner and the sdkjs build tools
+        run: |
+          npm ci --prefix ci/sdkjs-qunit --no-audit --no-fund
+          npm ci --prefix src/sdkjs/build --no-audit --no-fund
+
+      # The pages load sdkjs from its sources through these script lists.
+      - name: Generate the sdkjs develop scripts
+        working-directory: src/sdkjs/build
+        run: npx grunt develop
+
+      - name: QUnit without the patches
+        run: |
+          node scripts/sdkjs-qunit.mjs --report \
+            --known ci/sdkjs-qunit/known-failures.json \
+            --json "$RUNNER_TEMP/qunit-without-patches.json"
+
+      - name: Apply the sdkjs patches
+        run: node scripts/apply-patches.mjs apply --only sdkjs
+
+      # grunt develop again, in case a patch changes the file lists.
+      - name: QUnit with the patches
+        run: |
+          (cd src/sdkjs/build && npx grunt develop)
+          node scripts/sdkjs-qunit.mjs \
+            --known ci/sdkjs-qunit/known-failures.json \
+            --baseline "$RUNNER_TEMP/qunit-without-patches.json" \
+            --json "$RUNNER_TEMP/qunit-with-patches.json"
+
+      - name: Upload the QUnit results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdkjs-qunit-results
+          path: ${{ runner.temp }}/qunit-*.json
+          if-no-files-found: ignore
 
   sdkjs-patch-tests:
     runs-on: ubuntu-22.04
