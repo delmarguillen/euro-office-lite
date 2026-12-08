@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/vcruntime140_1.dll": null
+    }
+  }
+}
