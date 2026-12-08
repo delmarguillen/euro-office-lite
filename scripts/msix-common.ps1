@@ -124,3 +124,23 @@ function Get-BundleManifestProblems([string]$BundleManifestText, [string]$Versio
     }
     return $problems
 }
+
+# x2t compiles each sdkjs bundle and writes its cache next to it. The app
+# cannot write them later, and without them every PDF export compiles again.
+function New-JsCaches([string]$Layout) {
+    $binaries = Join-Path $Layout "binaries"
+    Push-Location $binaries
+    try {
+        & (Join-Path $binaries "x2t.exe") -create-js-cache
+        if ($LASTEXITCODE -ne 0) { throw "x2t -create-js-cache exited $LASTEXITCODE" }
+    } finally { Pop-Location }
+    $caches = @(Get-ChildItem -LiteralPath (Join-Path $Layout "editors/sdkjs") -Recurse -File -Filter *.cache)
+    foreach ($editor in "word", "cell", "slide") {
+        if (-not ($caches | Where-Object { $_.Directory.Name -eq $editor })) {
+            throw "x2t -create-js-cache wrote no cache for $editor"
+        }
+    }
+    $empty = @($caches | Where-Object { $_.Length -eq 0 })
+    if ($empty.Count -gt 0) { throw "empty V8 caches: $($empty.FullName -join ', ')" }
+    Write-Host "V8 caches: $(($caches | ForEach-Object { "$($_.Directory.Name)/$($_.Name) $($_.Length)" }) -join ', ')"
+}

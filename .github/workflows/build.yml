@@ -222,9 +222,12 @@ jobs:
 
       # The Store package is packed from the executable and the resources the
       # installer was built from, as in the Windows dev build.
+      # The arm64 x2t cannot run here: msix-js-cache-arm64 writes its caches.
       - name: Stage MSIX layout
         shell: pwsh
-        run: .\scripts\stage-msix.ps1 -Target ${{ matrix.target }} -OutDir (Join-Path $env:RUNNER_TEMP "msix-layout")
+        run: |
+          $arm64 = '${{ matrix.target }}' -eq 'aarch64-pc-windows-msvc'
+          .\scripts\stage-msix.ps1 -Target ${{ matrix.target }} -OutDir (Join-Path $env:RUNNER_TEMP "msix-layout") -SkipJsCache:$arm64
 
       - name: Upload MSIX layout
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -243,12 +246,47 @@ jobs:
             ${{ runner.temp }}/doctrenderer-build.log
             ${{ runner.temp }}/tauri-build.log
 
+  # The x2t of the arm64 layout is an arm64 build, which the x64 runner of
+  # build-windows cannot run: its V8 caches are made here, on an arm64 runner,
+  # and the layout is uploaded again under the same name.
+  msix-js-cache-arm64:
+    needs: build-windows
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Download the arm64 MSIX layout
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: msix-layout-aarch64-pc-windows-msvc
+          path: ${{ runner.temp }}/msix-layout
+
+      - name: Write the V8 caches
+        shell: pwsh
+        run: .\scripts\msix-js-cache.ps1 -Layout (Join-Path $env:RUNNER_TEMP "msix-layout")
+
+      - name: Upload the arm64 MSIX layout with its caches
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: msix-layout-aarch64-pc-windows-msvc
+          path: ${{ runner.temp }}/msix-layout
+          overwrite: true
+          retention-days: 1
+          if-no-files-found: error
+
   # The unsigned Store bundle of the release, an artifact of the run to upload
   # to Partner Center by hand. Without the Partner Center values in the
   # manifest it is skipped with a warning that names them; the release does
   # not wait for it.
   package-msix:
-    needs: build-windows
+    needs: [build-windows, msix-js-cache-arm64]
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
