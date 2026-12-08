@@ -88,7 +88,7 @@ With the `.deb`, copy the desktop file to `~/.local/share/applications/` and cha
 
 Euro-Office Lite is alpha. A few things you will run into early:
 
-- **Only English and Spanish are checked out of the box** (#6). Dictionaries for both ship with the app (every regional Spanish variant is checked). Text in other languages is left unchecked, not marked as wrong, and you can add any other language yourself: see [Adding more spellcheck languages](#adding-more-spellcheck-languages).
+- **Only English and Spanish are checked out of the box** (#6). Dictionaries for both ship with the app (every regional Spanish variant is checked). Text in other languages is left unchecked, not marked as wrong: in the document and presentation editors the spell checking button in the status bar says so, and offers to add a dictionary. You can add any other language yourself: see [Adding more spellcheck languages](#adding-more-spellcheck-languages).
 - **The Windows installers are not signed yet**, so Windows may warn you or block the installer: see [Installing on Windows](#windows).
 - **Text files with emoji or other characters outside the Basic Multilingual Plane are refused** with a message instead of opening.
 
@@ -100,7 +100,7 @@ The spell checker works with any language from the [Euro-Office dictionaries rep
 - **macOS**: `~/Library/Application Support/org.euro-office.lite/dictionaries/`
 - **Linux**: `~/.local/share/org.euro-office.lite/dictionaries/`
 
-The easiest way is the "Add spell check language…" option in the settings gear on the start screen: choose the .aff and .dic files of a Hunspell dictionary (for example from LibreOffice's dictionaries) and the app copies them into the right folder. If that language is already installed, it asks before replacing it.
+The easiest way is the "Add spell check language…" option in the settings gear on the start screen, or "Add dictionary…" in the tip the editor shows when the text is in a language without one: choose the .aff and .dic files of a Hunspell dictionary (for example from LibreOffice's dictionaries) and the app copies them into the right folder. If that language is already installed, it asks before replacing it.
 
 To copy the files by hand instead, create the folder if it is not there yet, restart the app, and the language shows up in the language list with a dictionary indicator, checked like any other. Keep the folder name exactly as the repository spells it, because that name is how the app matches the folder to the language set on the text. A folder missing either file is ignored, and the reason is written to the log file listed below.
 
