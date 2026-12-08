@@ -9,13 +9,25 @@ name: Conversion corpus
 # explain, any change against a platform's tests/corpus/baseline/, and
 # anything x2t writes inside the macOS .app.
 # 8.2 against 9.4 alone never fails it.
+#
+# On Linux every OOXML and ODF file the first run saved goes through the
+# validators of tests/harness/validators: a finding their known.tsv does not
+# have fails the job. The table of the findings is in the job summary and in
+# validators/ of the artifact of the run.
+#
+# `release` takes the Linux .deb of a release of the public repository
+# instead of a build run (Linux platforms only).
 
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Run id of the build to take the installers from"
-        required: true
+        description: "Run id of the build to take the installers from (or give release)"
+        required: false
+        type: string
+      release:
+        description: "Instead of run_id: the tag of a release of the public repository (Linux platforms only)"
+        required: false
         type: string
       source:
         description: "release: a Build & Release run; dev: a Dev Build run (one OS per run)"
@@ -53,8 +65,14 @@ jobs:
           INPUT_RUN_ID: ${{ inputs.run_id }}
           INPUT_SOURCE: ${{ inputs.source }}
           INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
+          if [ -n "$INPUT_RELEASE" ]; then
+            [[ "$INPUT_RELEASE" =~ ^v[0-9A-Za-z.-]{1,40}$ ]] || { echo "ERROR: bad release tag"; exit 1; }
+            [[ "$INPUT_PLATFORMS" =~ ^linux-(x64|arm64)(,linux-(x64|arm64))?$ ]] || { echo "ERROR: release takes linux-x64 and linux-arm64 only"; exit 1; }
+            INPUT_RUN_ID=0
+          fi
           [[ "$INPUT_RUN_ID" =~ ^[0-9]{1,20}$ ]] || { echo "ERROR: run_id must be a number"; exit 1; }
           [[ "$INPUT_SOURCE" =~ ^(release|dev)$ ]] || { echo "ERROR: source must be release or dev"; exit 1; }
           ids='win-x64|win-arm64|mac-x64|mac-arm64|linux-x64|linux-arm64'
@@ -100,12 +118,25 @@ jobs:
           persist-credentials: false
 
       - name: Download the installer from the build run
+        if: ${{ !inputs.release }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: ${{ matrix.artifact }}
           path: installer/
           run-id: ${{ needs.plan.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release.
+      - name: Download the .deb of the release
+        if: ${{ inputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          arch=amd64
+          [ "$PLATFORM_ID" = linux-arm64 ] && arch=arm64
+          python3 tests/harness/fetch_release.py "$RELEASE" "_${arch}\.deb\$" installer
 
       # x2t scans the system fonts too, and one row per family wins: a system
       # Liberation or Carlito would replace the bundled one in every PDF.
@@ -340,6 +371,32 @@ jobs:
             $lines | Tee-Object -FilePath (Join-Path $out 'platform.txt') -Append
             if ($code -ne 0) { throw "corpus run $n exited $code" }
           }
+
+      - name: Install the validators (Linux)
+        if: runner.os == 'Linux'
+        # The token only reads the release of OOXML-Validator.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          command -v java >/dev/null || sudo apt-get install -y --no-install-recommends default-jre-headless
+          bash tests/harness/validators/install.sh "$RUNNER_TEMP/validators"
+
+      # What the app saves: the save and save_as files of the first run, not
+      # the originals.
+      - name: Validate the saved documents (Linux)
+        if: runner.os == 'Linux'
+        env:
+          HARNESS_VALIDATORS: ${{ runner.temp }}/validators
+        run: |
+          set -uo pipefail
+          OUT=$RUNNER_TEMP/corpus-out/validators
+          mkdir -p "$OUT"
+          mapfile -t saved < <(find "$RUNNER_TEMP/corpus-out/run1/files" -type f -name 'save*' | sort)
+          code=0
+          python3 tests/harness/validators/validate.py --report "$OUT/findings.tsv" --summary "$OUT/summary.md" "${saved[@]}" > /dev/null || code=$?
+          { echo "## Validators ($PLATFORM_ID)"; echo; cat "$OUT/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/summary.md"
+          [ "$code" -eq 0 ] || { echo "::error::validate.py exited $code: new findings (validators/findings.tsv) or no validator"; exit 1; }
 
       - name: Detach the installer (macOS)
         if: always() && runner.os == 'macOS'

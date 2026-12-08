@@ -15,6 +15,8 @@ Needs: `xvfb`, `openbox`, `xdotool`, `wmctrl`, `x11-utils`, `imagemagick`
 (screenshots), `unzip`, `python3` (input generators and the inspector
 client), `dbus-run-session`, `pdftotext` and `pdffonts` from `poppler-utils`
 and `mutool` from `mupdf-tools` (the `pdf-text` and `pdf-structure` checks),
+what `validators/install.sh` installs for the `validate` key and the
+`xlsx-model` check (see [Validators](#validators-linux)),
 and `sudo -n apt-get` when it has to install a package. The cases that ask
 the page for its state also need `ci/eo-inspect.py` of this repository, two
 folders above this one; `HARNESS_INSPECT` names it when the folder was
@@ -77,7 +79,18 @@ The jobs are red today because of known defects of the app (see
 open instead of being refused, and `open-twice-before-previous` shows two
 versions with the same file open.
 
-By hand the workflow also takes `build_repository`, when the build run is in
+The job installs the validators before the self-test
+(`validators/install.sh`, into `$RUNNER_TEMP/validators`). After the cases,
+"Validate every saved document" runs `validators/validate.py` on every OOXML
+and ODF file a case saved (the copy in the folder of the case, when it is no
+longer its input) and writes the table of the findings by format and cause,
+with the time each validator took per file, to the job summary and to the
+artifact `harness-linux-<arch>-validators-<attempt>`, with the saved files.
+That step only reports; the cases with `validate` are the ones that fail.
+
+By hand the workflow also takes `release`, the tag of a release of the public
+repository whose `.deb` is tested instead of a build run (`fetch_release.py`
+checks its digest), and `build_repository`, when the build run is in
 another repository than the one the workflow runs in; `cases`, to run some
 cases and not all; `jobs`, to run only `harness` or only `upgrade`; and
 `previous_release`, the release the upgrade test starts from and the cases
@@ -378,9 +391,10 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `dialog_match` | optional, for `open-export-pdf`, `open-twice` and `start-open-dialog`: an extended regex the text of the dialog the case waits for must contain. Other windows of the app are passed over, and the case goes on as if they were not there. The text is the title of the window on Linux and, on macOS, its name, the values of its static texts and the names of its buttons (`mac/windows.applescript`). run.ps1 does not read it |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
-| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
+| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`, and on Linux `xlsx-model` and `zip-xpath` (see [Validators](#validators-linux)); for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
-| `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure` and for a `probe`: `REGEX`, an extended regex a line of the state must contain. A case judged by a state needs at least one |
+| `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure`, `xlsx-model` and for a `probe`: `REGEX`, an extended regex a line of the state must contain; for `zip-xpath`: `PART PATH`, an ElementTree path that must find an element of the part. A case judged by a state needs at least one |
+| `validate` | optional, with `zip-match`, `xlsx-model` or `zip-xpath`, on Linux: `ooxml` or `odf`. Once the check passed, the saved file goes through that validator, and a finding `validators/known.tsv` does not have fails the case |
 | `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux and Windows: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `platforms` | optional: the systems the case is for, among `linux`, `windows` and `macos`, separated by spaces. Without it the case is for every system. On another system the case is skipped: `"ok": true`, `"observed": "skipped"`, `"skipped": true`, with the reason in `detail`, and the app is not started |
 | `expect` | the outcome that makes the case ok |
@@ -404,7 +418,16 @@ Outcomes:
   or is something else.
 - `saved-as-expected`, `saved-changed` (`expected-bytes`): the saved file is
   byte for byte the expected one, or not.
-- `saved-as-expected`, `saved-missing-content` (`zip-match`).
+- `saved-as-expected`, `saved-missing-content` (`zip-match`, `xlsx-model`,
+  `zip-xpath`). `model-failed`: openpyxl could not read the file, or the case
+  has no `match_N`. `xpath-failed`: a part is missing or is not XML, or a path
+  does not read.
+- `saved-invalid` (`validate`): the check passed and the validator found
+  something `validators/known.tsv` does not have, or could not read the file;
+  `detail` names the first three. `no-validator`: `validate.py` found no
+  validator under `$HARNESS_VALIDATORS`. A case that passes says in `detail`
+  the causes of its known findings. On Windows and macOS `validate` is not
+  run, and `detail` says so.
 - `save-not-written`: within 30 s Ctrl+S neither changed the file nor, for a
   `.md`, left a new `[SAVE] markdown` line in the log. The editors do not
   write a document with no changes, so a case that needs a save types
@@ -603,6 +626,71 @@ start-screen.js            start=shown                      or hidden behind an 
 | `press-tip.js LABEL` | for the harness: presses the button of the tip shown over the editor, when its text is LABEL (`+` for a space) |
 | `close-tip.js` | Windows, before typing: presses the button of every tip the editor shows over the document |
 
+### Validators (Linux)
+
+The second check of a saved file: whether other programs can read it. It
+does not compare the file with what was typed; the check of the case does.
+
+```
+validators/install.sh ~/eol-validators          # once; $HARNESS_VALIDATORS names the folder
+python3 validators/validate.py --summary table.md saved.docx saved.ods
+```
+
+`install.sh` puts in the folder, each at a fixed version and checked by its
+sha256, and nothing else: `bin/ooxml-validator`, OOXML-Validator v2.1.6 (the
+`OpenXmlValidator` of the Open XML SDK) from its GitHub release, through
+`fetch_release.py`; `bin/odfvalidator`, odfvalidator 0.13.0 of the ODF
+Toolkit from Maven Central, which needs java 11 or later; and `bin/python`,
+python3 with openpyxl 3.1.5 (`validators/requirements.txt`, pip with
+`--require-hashes`). Linux x64 and arm64 only.
+
+`validate.py FILE...` takes each file by its extension: DOCX, XLSX, PPTX and
+their templates to OOXML-Validator, checked as `Microsoft365`; ODT, ODS, ODP
+and theirs to odfvalidator with `-e` (extended conformance, which allows the
+`loext:` and `calcext:` LibreOffice writes) and `-w`. Before either, the
+package must be a whole ZIP with every CRC right and the parts every document
+has: odfvalidator reads a ZIP cut after its first parts and finds nothing
+wrong. It prints one line per finding: file, `known` or `new`, cause, tool,
+part, where (the XPath OOXML-Validator gives, without indices, or `-`), rule
+and message. Exit status: 0 no new finding, 1 some, 2 no
+validator.
+
+`validators/known.tsv` lists what x2t writes in every save of that kind, one
+line per rule of a cause: tool, formats, part and where (fnmatch), rule (the
+`Id` of OOXML-Validator, the severity of odfvalidator, or `*`), a Python regex
+the whole message must match, the cause, the reason and an issue. The lines of
+one cause give one reason. A finding no
+line covers is new, and so is a file the validator could not read (a Fatal
+of odfvalidator, a package that is not whole), whatever the list says.
+`--summary` lists the lines no file showed, to be removed.
+
+Two checks read the saved file with a second implementation instead of
+regexes on the XML, which depend on the order x2t writes attributes in:
+
+- `xlsx-model`: `xlsx_model.py` gives what openpyxl reads, one `key=value`
+  per line, kept as `model.txt` in the folder of the case; each `match_N` is
+  an extended regex a line must contain. Cells of the first sheet are named
+  `A1`, of the others `Sheet!A1`; an indexed colour reads as the ARGB of the
+  palette, as x2t writes a colour of the default palette by its index.
+
+  ```
+  A1.value=1234.5   A1.type=n   A1.style=Totals   A1.font=Arial 14 bold
+  A1.font.color=FF0000FF   A1.format=#,##0.00   A1.fill=FFFFFF00
+  A1.border.bottom=thin FFFF0000   A1.align=center top wrap   col.B.width=12.5
+  style.Totals.builtin=none   style.Totals.font=...   (and the other keys of a cell)
+  ```
+- `zip-xpath`: `zip_xpath.py` looks for each `PART PATH`, a path of the XPath
+  subset of Python's ElementTree relative to the root of the part, with the
+  prefixes it lists (`w`, `x`, `p`, `a`, `office`, `table`, `text`, `style`
+  and others): `content.xml .//table:table-row[1]/table:table-cell[1][@office:value='1234.5']`.
+  It needs nothing but python3.
+
+Both are for Linux alone today: `win/run.ps1` reads neither, and the macOS
+job installs no openpyxl. `xlsx-save`, `xlsx-cell-style-roundtrip` and
+`ods-open` use them, and their former form with regexes stays for Windows
+and macOS as `xlsx-save-zip`, `xlsx-cell-style-roundtrip-zip` and
+`ods-open-zip`, to merge when those systems read the new checks.
+
 ### The structure of a PDF (Linux)
 
 `check = "pdf-structure"` judges an exported PDF by lines of text made from
@@ -664,6 +752,12 @@ kept their own, and 0.18.6 announces its file in the cache folder. The case
 stays red until the installed app is also seen by earlier versions; its
 `control_expect` is what happens today.
 
+The cases that save a DOCX, PPTX, XLSX, ODT, ODP or ODS (`docx-edit-save`,
+`docx-empty`, `open-twice`, `pptx-edit-save`, `xlsx-save`,
+`xlsx-cell-style-roundtrip`, `odt-open`, `odp-open`, `ods-open` and
+`ods-column-without-style`) also have `validate`: on Linux, a finding of the
+validators that `validators/known.tsv` does not have fails them.
+
 One case is written with the result of today, and is ok with it:
 `ods-column-width`, a known defect with no fix yet. It fails when its fix
 arrives, and the comment of its file says what to change then. Its
@@ -707,7 +801,8 @@ arrives, and the comment of its file says what to change then. Its
 | `odp-open` | ODP with one page covered by a text box | the saved `content.xml` has the typed word and the text |
 | `ods-column-width` (Linux, Windows) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
-| `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
+| `ods-open` (Linux) | ODS with a number in A1 and a text in B1 | after typing in A2, `content.xml` has the number in the first cell of row 1, the text in the second and the typed text in the first of row 2 (`zip-xpath`); odfvalidator finds nothing new |
+| `ods-open-zip` (Windows, macOS) | the same ODS | after typing in A2, row 1 keeps its values (regexes on `content.xml`) |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
 | `open-twice` (Linux, Windows) | DOCX with two paragraphs | a second app on the same file refuses it with a dialog; the first app then types a word and saves it |
 | `open-twice-after-previous` (Linux, `--previous`) | the same DOCX | an earlier version has it open: the installed app refuses it with a dialog |
@@ -727,11 +822,13 @@ arrives, and the comment of its file says what to change then. Its
 | `txt-utf16-bom-emoji-linux` (Linux) | the TXT of `txt-utf16-bom-emoji` | saved with the `Z`, UTF-16 LE and BOM kept |
 | `txt-utf16be-nobom` | UTF-16 BE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `txt-utf16le-nobom` | UTF-16 LE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
-| `xlsx-cell-style-roundtrip` | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, `styles.xml` keeps the four styles with their fonts, borders, number format and alignment, and row 1 keeps its values |
+| `xlsx-cell-style-roundtrip` (Linux) | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, openpyxl reads the four styles with their fonts, borders and colours, number format and alignment, the cells keep their values and styles (`xlsx-model`); OOXML-Validator finds nothing new |
+| `xlsx-cell-style-roundtrip-zip` (Windows, macOS) | the same XLSX | the same, by regexes on `styles.xml` |
 | `xlsx-cell-style-border-side` (Linux, Windows) | the same XLSX | the left side of the style Totals gets a medium green line, and its cell keeps its other sides. Today: the editor cannot set one side of a cell style (`do-failed`) |
 | `xlsx-cell-style-state` (Linux, Windows) | the same XLSX | the editor holds each cell style with its font, number format, fill and the border of each side with its style and colour |
 | `xlsx-export-pdf` | the XLSX of `xlsx-save` | the text of the exported PDF has 1234.5 as `#,##0.00` shows it, with the separators of any locale |
-| `xlsx-save` | XLSX with a number, a formatted number and a date | after typing in A2, row 1 keeps its values |
+| `xlsx-save` (Linux) | XLSX with a number, a formatted number and a date | after typing in A2, openpyxl reads row 1 with its values, format and date and the typed text in A2 (`xlsx-model`); OOXML-Validator finds nothing new |
+| `xlsx-save-zip` (Windows, macOS) | the same XLSX | after typing in A2, row 1 keeps its values (regexes on the XML) |
 | `xltx-open` | XLTX template with a number and a text | opens |
 
 ## Upgrade test

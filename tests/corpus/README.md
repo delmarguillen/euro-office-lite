@@ -132,6 +132,16 @@ with the run, the platform and the signal. Any other crash fails, and a crash in
 both runs always fails. A flaky crash whose partial output fails its checks
 still fails; only an exact bug entry covers those checks.
 
+## Validators
+
+On Linux the workflow also runs `tests/harness/validators/validate.py` on
+every file the first run saved (`save*` under `files/`, not the originals):
+OOXML-Validator for DOCX, XLSX and PPTX, odfvalidator for ODT, ODS and ODP. A
+finding `tests/harness/validators/known.tsv` does not have fails the job; the
+table of the findings by format and cause is in the job summary and in
+`validators/` of the artifact of the run (see the harness README, section
+Validators).
+
 ## Limits
 
 `pdftotext` reads glyphs that a cell's clip hides: x2t 8.2 leaves the hidden

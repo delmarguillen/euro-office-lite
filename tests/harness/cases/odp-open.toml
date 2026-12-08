@@ -11,5 +11,6 @@ type = " Harness75odp"
 check = "zip-match"
 match_1 = 'content.xml Harness75odp'
 match_2 = 'content.xml Harness ODP text'
+validate = "odf"
 expect = "saved-as-expected"
 screenshot = "on-failure"
