@@ -1,5 +1,7 @@
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 // The folder the user drops language folders into, under the app data
@@ -11,6 +13,9 @@ pub const DIR_NAME: &str = "dictionaries";
 pub struct UserDictionaries {
     pub valid: Vec<String>,
     pub skipped: Vec<String>,
+    // Folders with no spelling pair that still carry hyph_<folder>.dic: the
+    // handler serves them for hyphenation only.
+    pub hyphenation_only: Vec<String>,
 }
 
 // A dictionary folder name as the dictionaries repo spells it: a locale like
@@ -66,11 +71,8 @@ pub fn split_request(path: &str) -> Option<(String, String)> {
 // de_AT and de_CH ship the same hyphenation patterns as de_DE upstream; only the
 // two header comment lines naming the file and the language differ. nn_NO's
 // hyph_nn_NO.dic is byte-for-byte nb_NO's hyph_nb_NO.dic.
-const HYPHENATION_ALIASES: &[(&str, &str)] = &[
-    ("de_AT", "de_DE"),
-    ("de_CH", "de_DE"),
-    ("nn_NO", "nb_NO"),
-];
+const HYPHENATION_ALIASES: &[(&str, &str)] =
+    &[("de_AT", "de_DE"), ("de_CH", "de_DE"), ("nn_NO", "nb_NO")];
 
 // The folder whose patterns answer <folder>/hyph_<folder>.dic, when that is an
 // aliased language. Spellcheck files never match: their names do not start
@@ -126,6 +128,14 @@ pub fn classify(folders: &[(String, Vec<String>)]) -> (Vec<String>, Vec<String>)
     (valid, skipped)
 }
 
+fn is_hyphenation_only(folders: &[(String, Vec<String>)], name: &str) -> bool {
+    let patterns = format!("hyph_{}.dic", name);
+    is_folder_name(name)
+        && folders
+            .iter()
+            .any(|(folder, files)| folder == name && files.contains(&patterns))
+}
+
 // Tauri's asset resolver does not answer "no such asset": when a path is
 // missing it falls back to <path>.html, then to <path>/index.html, and finally
 // to index.html itself, which is how a single page app keeps its routes
@@ -146,6 +156,10 @@ pub fn classify(folders: &[(String, Vec<String>)]) -> (Vec<String>, Vec<String>)
 // two apart with no ambiguity: the fallback is an HTML document, an .aff opens
 // with a comment or a directive and a .dic with its word count.
 pub fn is_dictionary_asset(bytes: &[u8]) -> bool {
+    asset_problem(bytes).is_none()
+}
+
+fn asset_problem(bytes: &[u8]) -> Option<&'static str> {
     let start = bytes
         .iter()
         .position(|b| !b.is_ascii_whitespace() && !matches!(b, 0xEF | 0xBB | 0xBF))
@@ -156,9 +170,12 @@ pub fn is_dictionary_asset(bytes: &[u8]) -> bool {
         .map(|b| b.to_ascii_lowercase())
         .collect();
     if head.is_empty() {
-        return false;
+        return Some("empty file");
     }
-    !(head.starts_with(b"<!doctype") || head.starts_with(b"<html"))
+    if head.starts_with(b"<!doctype") || head.starts_with(b"<html") {
+        return Some("an HTML page, not a dictionary");
+    }
+    None
 }
 
 // libhyphen reads the first line of a pattern file as the name of its
@@ -173,9 +190,12 @@ pub fn is_hyphenation_dictionary(bytes: &[u8]) -> bool {
     if first_line.is_empty() || first_line.len() > 32 {
         return false;
     }
-    first_line
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+    // Every encoding name has a letter; the word count opening a .dic does not.
+    let has_letter = first_line.iter().any(|b| b.is_ascii_alphabetic());
+    has_letter
+        && first_line
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 fn is_hyphenation_file(file: &str) -> bool {
@@ -186,22 +206,44 @@ fn is_hyphenation_file(file: &str) -> bool {
 // requested, not the one read: an aliased hyph_de_CH.dic is judged as
 // hyphenation patterns even though its bytes come from de_DE.
 pub fn is_servable(file: &str, bytes: &[u8]) -> bool {
-    if !is_dictionary_asset(bytes) {
-        return false;
+    rejection_reason(file, bytes).is_none()
+}
+
+fn rejection_reason(file: &str, bytes: &[u8]) -> Option<&'static str> {
+    if let Some(problem) = asset_problem(bytes) {
+        return Some(problem);
     }
-    if is_hyphenation_file(file) {
-        return is_hyphenation_dictionary(bytes);
+    if is_hyphenation_file(file) && !is_hyphenation_dictionary(bytes) {
+        return Some("no encoding name on the first line");
     }
-    true
+    None
+}
+
+// Once per file and session: the worker asks for the same file again for
+// every document, and a line each time would bury the others.
+fn is_first_report(folder: &str, file: &str) -> bool {
+    static REPORTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let reported = REPORTED.get_or_init(Mutex::default);
+    match reported.lock() {
+        Ok(mut seen) => seen.insert(format!("{}/{}", folder, file)),
+        Err(_) => false,
+    }
 }
 
 // A broken file in the user's folder is treated as absent, so the request
 // falls through to the bundled dictionary (or a 404) instead of hiding it.
-fn accept_user_bytes(file: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
-    if !is_servable(file, &bytes) {
-        return None;
+// The log is the only place the user can learn why theirs was not used.
+fn accept_user_bytes(folder: &str, file: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let Some(reason) = rejection_reason(file, &bytes) else {
+        return Some(bytes);
+    };
+    if is_first_report(folder, file) {
+        crate::temp_layout::append_log(&format!(
+            "[DICT] user file not used: {}/{}: {}",
+            folder, file, reason
+        ));
     }
-    Some(bytes)
+    None
 }
 
 pub fn user_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -210,7 +252,7 @@ pub fn user_dir(app: &AppHandle) -> Option<PathBuf> {
 
 pub fn read_user_file(app: &AppHandle, folder: &str, file: &str) -> Option<Vec<u8>> {
     let bytes = std::fs::read(user_dir(app)?.join(folder).join(file)).ok()?;
-    accept_user_bytes(file, bytes)
+    accept_user_bytes(folder, file, bytes)
 }
 
 // A missing directory is the normal case, not an error: almost nobody has one.
@@ -260,11 +302,20 @@ pub async fn list_user_dictionaries(app: AppHandle) -> UserDictionaries {
             return UserDictionaries {
                 valid: Vec::new(),
                 skipped: Vec::new(),
+                hyphenation_only: Vec::new(),
             }
         }
     };
-    let (valid, skipped) = classify(&scan(&dir));
-    UserDictionaries { valid, skipped }
+    let folders = scan(&dir);
+    let (valid, skipped) = classify(&folders);
+    let (hyphenation_only, skipped) = skipped
+        .into_iter()
+        .partition(|name| is_hyphenation_only(&folders, name));
+    UserDictionaries {
+        valid,
+        skipped,
+        hyphenation_only,
+    }
 }
 
 #[cfg(test)]
@@ -334,7 +385,10 @@ mod tests {
     fn refuses_traversal_around_a_hyphenation_file() {
         assert_eq!(split_request("dictionaries/../hyph_de_CH.dic"), None);
         assert_eq!(split_request("dictionaries/de_CH/../hyph_de_CH.dic"), None);
-        assert_eq!(split_request("dictionaries/de_CH/../../hyph_de_CH.dic"), None);
+        assert_eq!(
+            split_request("dictionaries/de_CH/../../hyph_de_CH.dic"),
+            None
+        );
         assert_eq!(split_request("dictionaries/de_CH/..hyph_de_CH.dic"), None);
         assert_eq!(split_request("dictionaries/de_CH/hyph_de_CH.dic/.."), None);
     }
@@ -379,6 +433,20 @@ mod tests {
         ]);
         assert_eq!(valid, vec!["uk_UA"]);
         assert_eq!(skipped, vec!["de_DE", "empty", "fr_FR"]);
+    }
+
+    #[test]
+    fn a_folder_with_only_hyphenation_patterns_is_not_a_skipped_one() {
+        let folders = [
+            folder("xx_YY", &["hyph_xx_YY.dic"]),
+            folder("de_DE", &["de_DE.aff"]),
+            folder("fr_FR", &["hyph_de_DE.dic"]),
+            folder("../evil", &["hyph_../evil.dic"]),
+        ];
+        assert!(is_hyphenation_only(&folders, "xx_YY"));
+        assert!(!is_hyphenation_only(&folders, "de_DE"));
+        assert!(!is_hyphenation_only(&folders, "fr_FR"));
+        assert!(!is_hyphenation_only(&folders, "../evil"));
     }
 
     #[test]
@@ -516,10 +584,40 @@ mod tests {
     #[test]
     fn a_file_without_an_encoding_line_is_not_hyphenation_patterns() {
         assert!(!is_hyphenation_dictionary(b""));
-        assert!(!is_hyphenation_dictionary(b"<!DOCTYPE html><html lang=\"es\">"));
+        assert!(!is_hyphenation_dictionary(
+            b"<!DOCTYPE html><html lang=\"es\">"
+        ));
+        assert!(!is_hyphenation_dictionary(b"49435\nabandon"));
+        assert!(!is_hyphenation_dictionary(b"1234-5_6\n"));
         assert!(!is_hyphenation_dictionary(b"\x00\x01\x02UTF-8\n"));
         assert!(!is_hyphenation_dictionary(b"\xff\xfeU\x00T\x00F\x00"));
-        assert!(!is_hyphenation_dictionary(b"Hello world, this is not a dictionary"));
+        assert!(!is_hyphenation_dictionary(
+            b"Hello world, this is not a dictionary"
+        ));
+    }
+
+    #[test]
+    fn a_rejected_user_file_says_why() {
+        assert_eq!(rejection_reason("de_CH.dic", b""), Some("empty file"));
+        assert_eq!(rejection_reason("de_CH.aff", b" \n"), Some("empty file"));
+        assert_eq!(
+            rejection_reason("de_CH.dic", b"<!DOCTYPE html>"),
+            Some("an HTML page, not a dictionary")
+        );
+        assert_eq!(
+            rejection_reason("hyph_de_CH.dic", b"49435\nabandon"),
+            Some("no encoding name on the first line")
+        );
+        assert_eq!(rejection_reason("hyph_de_CH.dic", b"UTF-8\n.ab1"), None);
+        assert_eq!(rejection_reason("de_CH.dic", b"49435\nabandon"), None);
+    }
+
+    #[test]
+    fn a_rejected_file_is_reported_once_per_session() {
+        assert!(is_first_report("report_once", "a.dic"));
+        assert!(!is_first_report("report_once", "a.dic"));
+        assert!(is_first_report("report_once", "b.dic"));
+        assert!(is_first_report("report_other", "a.dic"));
     }
 
     #[test]
@@ -527,14 +625,25 @@ mod tests {
         assert!(is_hyphenation_dictionary(b"UTF-8\n.a1b"));
         assert!(is_hyphenation_dictionary(b"ISO8859-1\r\nLEFTHYPHENMIN 2"));
         assert!(is_hyphenation_dictionary(b"\xef\xbb\xbfmicrosoft-cp1251\n"));
+        assert!(is_hyphenation_dictionary(b"KOI8-R\n"));
     }
 
     #[test]
     fn a_broken_user_hyphenation_file_counts_as_absent() {
-        assert_eq!(accept_user_bytes("hyph_de_CH.dic", Vec::new()), None);
-        assert_eq!(accept_user_bytes("hyph_de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
         assert_eq!(
-            accept_user_bytes("hyph_de_CH.dic", b"Hello world, this is not a dictionary".to_vec()),
+            accept_user_bytes("de_CH", "hyph_de_CH.dic", Vec::new()),
+            None
+        );
+        assert_eq!(
+            accept_user_bytes("de_CH", "hyph_de_CH.dic", b"<!DOCTYPE html>".to_vec()),
+            None
+        );
+        assert_eq!(
+            accept_user_bytes(
+                "de_CH",
+                "hyph_de_CH.dic",
+                b"Hello world, this is not a dictionary".to_vec()
+            ),
             None
         );
     }
@@ -542,16 +651,28 @@ mod tests {
     #[test]
     fn a_valid_user_file_is_served() {
         let patterns = b"UTF-8\nLEFTHYPHENMIN 2\n.ab1".to_vec();
-        assert_eq!(accept_user_bytes("hyph_de_CH.dic", patterns.clone()), Some(patterns));
+        assert_eq!(
+            accept_user_bytes("de_CH", "hyph_de_CH.dic", patterns.clone()),
+            Some(patterns)
+        );
         let aff = b"SET UTF-8\nTRY esiaonrtlc".to_vec();
-        assert_eq!(accept_user_bytes("de_CH.aff", aff.clone()), Some(aff));
+        assert_eq!(
+            accept_user_bytes("de_CH", "de_CH.aff", aff.clone()),
+            Some(aff)
+        );
         let dic = b"49435\nabandon".to_vec();
-        assert_eq!(accept_user_bytes("de_CH.dic", dic.clone()), Some(dic));
+        assert_eq!(
+            accept_user_bytes("de_CH", "de_CH.dic", dic.clone()),
+            Some(dic)
+        );
     }
 
     #[test]
     fn a_user_spellcheck_file_with_html_counts_as_absent() {
-        assert_eq!(accept_user_bytes("de_CH.dic", b"<!DOCTYPE html>".to_vec()), None);
+        assert_eq!(
+            accept_user_bytes("de_CH", "de_CH.dic", b"<!DOCTYPE html>".to_vec()),
+            None
+        );
     }
 
     // The bundle is judged by the requested name: de_DE's patterns answer

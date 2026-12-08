@@ -101,12 +101,29 @@ case "$EXPECTED_SHA256" in
         ;;
 esac
 
+# Some sandboxes block the GraphQL API that gh release download needs while
+# the REST API still answers: there the asset is fetched by its id.
+download_with_rest() {
+    local asset_id
+    asset_id="$(gh api "repos/$REPO/releases/tags/dependencies" \
+        --jq ".assets[] | select(.name == \"$ZIP_NAME\") | .id")" || return 1
+    [ -n "$asset_id" ] || return 1
+    gh api -H "Accept: application/octet-stream" \
+        "repos/$REPO/releases/assets/$asset_id" > "$TEMP_ZIP"
+}
+
+download_zip() {
+    gh release download dependencies --repo "$REPO" --pattern "$ZIP_NAME" --output "$TEMP_ZIP" --clobber && return 0
+    log "gh release download failed; trying the REST API"
+    download_with_rest
+}
+
 # Retry only the download (transient API/network errors); a checksum
 # mismatch below is never retried.
 log "Downloading $ZIP_NAME from 'dependencies' release..."
 attempt=1
 delay=10
-until gh release download dependencies --repo "$REPO" --pattern "$ZIP_NAME" --output "$TEMP_ZIP" --clobber; do
+until download_zip; do
     if [ "$attempt" -ge 3 ]; then
         log "ERROR: download of $ZIP_NAME failed after $attempt attempts"
         exit 1
