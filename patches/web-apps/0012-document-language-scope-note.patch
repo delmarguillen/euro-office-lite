@@ -1,0 +1,272 @@
+Origin: own (the document language dialog says that the language applies to new text and to text without a language of its own, and where existing text changes language)
+
+diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/view/LanguageDialog.js
+index 6ae71bb84c..f615dba2e6 100644
+--- a/apps/common/main/lib/view/LanguageDialog.js
++++ b/apps/common/main/lib/view/LanguageDialog.js
+@@ -50,11 +50,15 @@ define([], function () { 'use strict';
+         '</div>' +
+         '<div class="input-row" id="id-document-language">' +
+         '</div>' +
++        '<div class="input-row" style="margin-top: 10px;">' +
++        '<label class="light" style="white-space: normal;"><%= scope %></label>' +
++        '</div>' +
+         '</div>',
+ 
+     initialize : function(options) {
+         _.extend(this.options, options || {}, {
+-            label: this.labelSelect
++            label: this.labelSelect,
++            scope: this.textScope
+         });
+         this.options.tpl = _.template(this.template)(this.options);
+ 
+@@ -157,6 +161,7 @@ define([], function () { 'use strict';
+         return false;
+     },
+ 
+-    labelSelect     : 'Select document language'
++    labelSelect     : 'Select document language',
++    textScope       : 'Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.'
+     }, Common.Views.LanguageDialog || {}))
+ });
+diff --git a/apps/documenteditor/main/locale/de.json b/apps/documenteditor/main/locale/de.json
+index efea647699..07b71f731f 100644
+--- a/apps/documenteditor/main/locale/de.json
++++ b/apps/documenteditor/main/locale/de.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Größe der Tabelle",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Zelle teilen",
+   "Common.Views.LanguageDialog.labelSelect": "Sprache des Dokuments wählen",
++  "Common.Views.LanguageDialog.textScope": "Gilt für neuen Text und für Text ohne eigene Sprache. Um die Sprache von vorhandenem Text zu ändern, markieren Sie ihn und wählen Sie in der Statusleiste eine Sprache.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Geben Sie eine Eingabeaufforderung für die Abfrage ein",
+   "Common.Views.MacrosAiDialog.textCreate": "Erstellen",
+   "Common.Views.MacrosDialog.textAutostart": "Autostart",
+diff --git a/apps/documenteditor/main/locale/en.json b/apps/documenteditor/main/locale/en.json
+index 4e5499b12e..1601c4a2d4 100644
+--- a/apps/documenteditor/main/locale/en.json
++++ b/apps/documenteditor/main/locale/en.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Table size",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Split cell",
+   "Common.Views.LanguageDialog.labelSelect": "Select document language",
++  "Common.Views.LanguageDialog.textScope": "Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Input a prompt for the query",
+   "Common.Views.MacrosAiDialog.textCreate": "Create",
+   "Common.Views.MacrosDialog.textAutostart": "Autostart",
+diff --git a/apps/documenteditor/main/locale/es.json b/apps/documenteditor/main/locale/es.json
+index 8d7cb1c062..d0d52784cf 100644
+--- a/apps/documenteditor/main/locale/es.json
++++ b/apps/documenteditor/main/locale/es.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamaño de tabla",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir celda",
+   "Common.Views.LanguageDialog.labelSelect": "Seleccionar el idioma del documento",
++  "Common.Views.LanguageDialog.textScope": "Se aplica al texto nuevo y al texto que no tiene un idioma propio. Para cambiar el idioma de un texto existente, selecciónelo y elija un idioma en la barra de estado.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Introduzca un prompt para la consulta",
+   "Common.Views.MacrosAiDialog.textCreate": "Crear",
+   "Common.Views.MacrosDialog.textAutostart": "Inicio automático",
+diff --git a/apps/documenteditor/main/locale/fr.json b/apps/documenteditor/main/locale/fr.json
+index a0e395fee5..d6b3be5429 100644
+--- a/apps/documenteditor/main/locale/fr.json
++++ b/apps/documenteditor/main/locale/fr.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Taille du tableau",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Fractionner la cellule",
+   "Common.Views.LanguageDialog.labelSelect": "Sélectionner la langue du document",
++  "Common.Views.LanguageDialog.textScope": "S'applique au nouveau texte et au texte qui n'a pas de langue propre. Pour changer la langue d'un texte existant, sélectionnez-le et choisissez une langue dans la barre d'état.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Saisissez le texte de la requête",
+   "Common.Views.MacrosAiDialog.textCreate": "Créer",
+   "Common.Views.MacrosDialog.textAutostart": "Démarrage automatique",
+diff --git a/apps/documenteditor/main/locale/it.json b/apps/documenteditor/main/locale/it.json
+index 76c4e7a768..85b5d3be08 100644
+--- a/apps/documenteditor/main/locale/it.json
++++ b/apps/documenteditor/main/locale/it.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Dimensione della tabella",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividi cella",
+   "Common.Views.LanguageDialog.labelSelect": "Seleziona lingua del documento",
++  "Common.Views.LanguageDialog.textScope": "Si applica al testo nuovo e al testo senza una lingua propria. Per cambiare la lingua di un testo esistente, selezionarlo e scegliere una lingua nella barra di stato.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Immetti un prompt per la query",
+   "Common.Views.MacrosAiDialog.textCreate": "Crea",
+   "Common.Views.MacrosDialog.textAutostart": "Autostart",
+diff --git a/apps/documenteditor/main/locale/ja.json b/apps/documenteditor/main/locale/ja.json
+index c9da652215..7bc23af1be 100644
+--- a/apps/documenteditor/main/locale/ja.json
++++ b/apps/documenteditor/main/locale/ja.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "テーブルのサイズ",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "セルを分割",
+   "Common.Views.LanguageDialog.labelSelect": "ドキュメントの言語の選択",
++  "Common.Views.LanguageDialog.textScope": "新しいテキストと、言語が指定されていないテキストに適用されます。既存のテキストの言語を変更するには、そのテキストを選択してステータスバーで言語を選択してください。",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "クエリのプロンプトを入力してください",
+   "Common.Views.MacrosAiDialog.textCreate": "作成",
+   "Common.Views.MacrosDialog.textAutostart": "自動起動",
+diff --git a/apps/documenteditor/main/locale/pt.json b/apps/documenteditor/main/locale/pt.json
+index e2eec38653..89b8841c3e 100644
+--- a/apps/documenteditor/main/locale/pt.json
++++ b/apps/documenteditor/main/locale/pt.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamanho da tabela",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir célula",
+   "Common.Views.LanguageDialog.labelSelect": "Selecionar idioma do documento",
++  "Common.Views.LanguageDialog.textScope": "Aplica-se ao texto novo e ao texto sem idioma próprio. Para alterar o idioma de um texto existente, selecione-o e escolha um idioma na barra de status.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Insira um prompt para a consulta",
+   "Common.Views.MacrosAiDialog.textCreate": "Criar",
+   "Common.Views.MacrosDialog.textAutostart": "Início automático",
+diff --git a/apps/documenteditor/main/locale/ru.json b/apps/documenteditor/main/locale/ru.json
+index ebf2bd347a..dc8b537de9 100644
+--- a/apps/documenteditor/main/locale/ru.json
++++ b/apps/documenteditor/main/locale/ru.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Размер таблицы",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Разделить ячейку",
+   "Common.Views.LanguageDialog.labelSelect": "Выбрать язык документа",
++  "Common.Views.LanguageDialog.textScope": "Применяется к новому тексту и к тексту без собственного языка. Чтобы изменить язык существующего текста, выделите его и выберите язык в строке состояния.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Введите текст запроса",
+   "Common.Views.MacrosAiDialog.textCreate": "Создать",
+   "Common.Views.MacrosDialog.textAutostart": "Автозапуск",
+diff --git a/apps/documenteditor/main/locale/uk.json b/apps/documenteditor/main/locale/uk.json
+index eb0bb61978..45c0d143e6 100644
+--- a/apps/documenteditor/main/locale/uk.json
++++ b/apps/documenteditor/main/locale/uk.json
+@@ -417,6 +417,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Розмір таблиці",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Розділити комірки",
+   "Common.Views.LanguageDialog.labelSelect": "Виберіть мову документа",
++  "Common.Views.LanguageDialog.textScope": "Застосовується до нового тексту й до тексту без власної мови. Щоб змінити мову наявного тексту, виділіть його й виберіть мову в рядку стану.",
+   "Common.Views.MacrosAiDialog.textCreate": "Створити",
+   "Common.Views.MacrosDialog.textAutostart": "Автоматичний старт",
+   "Common.Views.MacrosDialog.textCopy": "Копіювати",
+diff --git a/apps/documenteditor/main/locale/zh.json b/apps/documenteditor/main/locale/zh.json
+index 55abe77e0d..c3a682275d 100644
+--- a/apps/documenteditor/main/locale/zh.json
++++ b/apps/documenteditor/main/locale/zh.json
+@@ -972,6 +972,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表格大小",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "拆分单元格",
+   "Common.Views.LanguageDialog.labelSelect": "选择文档语言",
++  "Common.Views.LanguageDialog.textScope": "适用于新文本以及没有指定语言的文本。要更改现有文本的语言，请选中该文本，然后在状态栏中选择语言。",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "输入查询提示",
+   "Common.Views.MacrosAiDialog.textCreate": "创建",
+   "Common.Views.MacrosDialog.textAutostart": "自动启动",
+diff --git a/apps/presentationeditor/main/locale/de.json b/apps/presentationeditor/main/locale/de.json
+index d11958acaa..e16d24f365 100644
+--- a/apps/presentationeditor/main/locale/de.json
++++ b/apps/presentationeditor/main/locale/de.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Größe der Tabelle",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Zelle teilen",
+   "Common.Views.LanguageDialog.labelSelect": "Sprache des Dokuments wählen",
++  "Common.Views.LanguageDialog.textScope": "Gilt für neuen Text und für Text ohne eigene Sprache. Um die Sprache von vorhandenem Text zu ändern, markieren Sie ihn und wählen Sie in der Statusleiste eine Sprache.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Aufzählung",
+   "Common.Views.ListSettingsDialog.textFromFile": "Aus einer Datei",
+   "Common.Views.ListSettingsDialog.textFromStorage": "Aus dem Speicher",
+diff --git a/apps/presentationeditor/main/locale/en.json b/apps/presentationeditor/main/locale/en.json
+index d8bdfe769a..7c969ed4c2 100644
+--- a/apps/presentationeditor/main/locale/en.json
++++ b/apps/presentationeditor/main/locale/en.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Table size",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Split cell",
+   "Common.Views.LanguageDialog.labelSelect": "Select document language",
++  "Common.Views.LanguageDialog.textScope": "Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Bulleted",
+   "Common.Views.ListSettingsDialog.textFromFile": "From file",
+   "Common.Views.ListSettingsDialog.textFromStorage": "From storage",
+diff --git a/apps/presentationeditor/main/locale/es.json b/apps/presentationeditor/main/locale/es.json
+index 591aa48218..65aedea624 100644
+--- a/apps/presentationeditor/main/locale/es.json
++++ b/apps/presentationeditor/main/locale/es.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamaño de la tabla",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir celda",
+   "Common.Views.LanguageDialog.labelSelect": "Seleccionar el idioma del documento",
++  "Common.Views.LanguageDialog.textScope": "Se aplica al texto nuevo y al texto que no tiene un idioma propio. Para cambiar el idioma de un texto existente, selecciónelo y elija un idioma en la barra de estado.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Con viñetas",
+   "Common.Views.ListSettingsDialog.textFromFile": "Desde archivo",
+   "Common.Views.ListSettingsDialog.textFromStorage": "Desde almacenamiento",
+diff --git a/apps/presentationeditor/main/locale/fr.json b/apps/presentationeditor/main/locale/fr.json
+index 1f8153b790..f5fd26b8d9 100644
+--- a/apps/presentationeditor/main/locale/fr.json
++++ b/apps/presentationeditor/main/locale/fr.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Taille du tableau",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Fractionner la cellule",
+   "Common.Views.LanguageDialog.labelSelect": "Sélectionner la langue du document",
++  "Common.Views.LanguageDialog.textScope": "S'applique au nouveau texte et au texte qui n'a pas de langue propre. Pour changer la langue d'un texte existant, sélectionnez-le et choisissez une langue dans la barre d'état.",
+   "Common.Views.ListSettingsDialog.textBulleted": "À puces",
+   "Common.Views.ListSettingsDialog.textFromFile": "À partir du fichier",
+   "Common.Views.ListSettingsDialog.textFromStorage": "À partir de l'espace de stockage",
+diff --git a/apps/presentationeditor/main/locale/it.json b/apps/presentationeditor/main/locale/it.json
+index 48fb536afe..1e82dd5e86 100644
+--- a/apps/presentationeditor/main/locale/it.json
++++ b/apps/presentationeditor/main/locale/it.json
+@@ -731,6 +731,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Dimensioni tabella",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividi cella",
+   "Common.Views.LanguageDialog.labelSelect": "Seleziona la lingua del documento",
++  "Common.Views.LanguageDialog.textScope": "Si applica al testo nuovo e al testo senza una lingua propria. Per cambiare la lingua di un testo esistente, selezionarlo e scegliere una lingua nella barra di stato.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Elenco puntato",
+   "Common.Views.ListSettingsDialog.textFromFile": "Da file",
+   "Common.Views.ListSettingsDialog.textFromStorage": "Da spazio di archiviazione",
+diff --git a/apps/presentationeditor/main/locale/ja.json b/apps/presentationeditor/main/locale/ja.json
+index 27f27ee369..f77131e11c 100644
+--- a/apps/presentationeditor/main/locale/ja.json
++++ b/apps/presentationeditor/main/locale/ja.json
+@@ -796,6 +796,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表のサイズ",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "セルの分割",
+   "Common.Views.LanguageDialog.labelSelect": "文書の言語を選択する",
++  "Common.Views.LanguageDialog.textScope": "新しいテキストと、言語が指定されていないテキストに適用されます。既存のテキストの言語を変更するには、そのテキストを選択してステータスバーで言語を選択してください。",
+   "Common.Views.ListSettingsDialog.textBulleted": "箇条書き形式",
+   "Common.Views.ListSettingsDialog.textFromFile": "ファイルから",
+   "Common.Views.ListSettingsDialog.textFromStorage": "ストレージから",
+diff --git a/apps/presentationeditor/main/locale/pt.json b/apps/presentationeditor/main/locale/pt.json
+index c63ddfc9d5..26d0cdf837 100644
+--- a/apps/presentationeditor/main/locale/pt.json
++++ b/apps/presentationeditor/main/locale/pt.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamanho da tabela",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir célula",
+   "Common.Views.LanguageDialog.labelSelect": "Selecionar idioma do documento",
++  "Common.Views.LanguageDialog.textScope": "Aplica-se ao texto novo e ao texto sem idioma próprio. Para alterar o idioma de um texto existente, selecione-o e escolha um idioma na barra de status.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Marcadores",
+   "Common.Views.ListSettingsDialog.textFromFile": "Do Arquivo",
+   "Common.Views.ListSettingsDialog.textFromStorage": "De armazenamento",
+diff --git a/apps/presentationeditor/main/locale/ru.json b/apps/presentationeditor/main/locale/ru.json
+index 41d4d697cb..2d983757c4 100644
+--- a/apps/presentationeditor/main/locale/ru.json
++++ b/apps/presentationeditor/main/locale/ru.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Размер таблицы",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Разделить ячейку",
+   "Common.Views.LanguageDialog.labelSelect": "Выбрать язык документа",
++  "Common.Views.LanguageDialog.textScope": "Применяется к новому тексту и к тексту без собственного языка. Чтобы изменить язык существующего текста, выделите его и выберите язык в строке состояния.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Маркированный",
+   "Common.Views.ListSettingsDialog.textFromFile": "Из файла",
+   "Common.Views.ListSettingsDialog.textFromStorage": "Из хранилища",
+diff --git a/apps/presentationeditor/main/locale/uk.json b/apps/presentationeditor/main/locale/uk.json
+index 2348f7579d..5d1d991f14 100644
+--- a/apps/presentationeditor/main/locale/uk.json
++++ b/apps/presentationeditor/main/locale/uk.json
+@@ -404,6 +404,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Розмір таблиці",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Розділити комірку",
+   "Common.Views.LanguageDialog.labelSelect": "Виберіть мову документа",
++  "Common.Views.LanguageDialog.textScope": "Застосовується до нового тексту й до тексту без власної мови. Щоб змінити мову наявного тексту, виділіть його й виберіть мову в рядку стану.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Маркований",
+   "Common.Views.ListSettingsDialog.textNumbering": "Нумерований",
+   "Common.Views.ListSettingsDialog.textSelect": "Вибрати з",
+diff --git a/apps/presentationeditor/main/locale/zh.json b/apps/presentationeditor/main/locale/zh.json
+index 4c4f17cf47..f45aaaa191 100644
+--- a/apps/presentationeditor/main/locale/zh.json
++++ b/apps/presentationeditor/main/locale/zh.json
+@@ -1052,6 +1052,7 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表格大小",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "拆分单元格",
+   "Common.Views.LanguageDialog.labelSelect": "选择文档语言",
++  "Common.Views.LanguageDialog.textScope": "适用于新文本以及没有指定语言的文本。要更改现有文本的语言，请选中该文本，然后在状态栏中选择语言。",
+   "Common.Views.ListSettingsDialog.textBulleted": "项目符号",
+   "Common.Views.ListSettingsDialog.textFromFile": "从文件导入",
+   "Common.Views.ListSettingsDialog.textFromStorage": "来自存储设备",

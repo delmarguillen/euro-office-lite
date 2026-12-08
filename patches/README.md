@@ -36,6 +36,7 @@ usually means upstream already has the change: remove that patch from here.
 | `web-apps/0009-menu-search-before-first-show.patch` | own, a menu with type-ahead search ignores a letter key that reaches it before its first show |
 | `web-apps/0010-spreadsheet-quick-print-all-visible-sheets.patch` | own, the spreadsheet quick print warning (`SSE.Controllers.Main.textTryQuickPrint`) says all visible sheets of the workbook will be printed, in the ten interface languages of `src/bridge.js` (en, es, fr, de, it, pt, ru, uk, zh, ja); the question after `<br>` is the one each locale already had |
 | `web-apps/0011-spelling-no-dictionary-tip.patch` | own, the spell checking button says when the text is in a language without a dictionary; "Add dictionary…" calls `AddSpellCheckDictionary`, which `src/bridge.js` provides |
+| `web-apps/0012-document-language-scope-note.patch` | own, the document language dialog says what the document language applies to |
 | `sdkjs/0001-document-custom-functions-follow-macros.patch` | own |
 | `sdkjs/0002-speech-text-as-plain-text.patch` | own |
 | `sdkjs/0003-pdf-no-document-javascript.patch` | own |
