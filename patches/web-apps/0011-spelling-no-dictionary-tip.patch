@@ -1,0 +1,644 @@
+Origin: own (the spell checking button says when the text at the cursor is in a language without a dictionary, and a tip offers to add one where the desktop host can)
+
+diff --git a/apps/common/main/lib/controller/ReviewChanges.js b/apps/common/main/lib/controller/ReviewChanges.js
+index c3993fcc2e..4f32104f3f 100644
+--- a/apps/common/main/lib/controller/ReviewChanges.js
++++ b/apps/common/main/lib/controller/ReviewChanges.js
+@@ -107,7 +107,9 @@ define([
+                                 isFormsOnly: false,
+                                 isCommentsOnly: false
+                             },
+-                            sdkchange: null
++                            sdkchange: null,
++                            textLang: undefined,
++                            noDictionaryTips: {}
+                           };
+ 
+             Common.NotificationCenter.on('reviewchanges:turn', this.onTurnPreview.bind(this));
+@@ -150,6 +152,7 @@ define([
+                     this.api.asc_registerCallback('asc_onOnTrackRevisionsChange', _.bind(this.onApiTrackRevisionsChange, this));
+                 this.api.asc_registerCallback('asc_onAcceptChangesBeforeCompare',_.bind(this.onAcceptChangesBeforeCompare, this));
+                 this.api.asc_registerCallback('asc_onCoAuthoringDisconnect',_.bind(this.onCoAuthoringDisconnect, this));
++                this.api.asc_registerCallback('asc_onTextLanguage', _.bind(this.onTextLanguage, this));
+ 
+                 Common.Gateway.on('setrevisedfile', _.bind(this.setRevisedFile, this));
+                 if (this.appConfig.canFeatureComparison) {
+@@ -668,6 +671,75 @@ define([
+                 this.api.asc_setSpellCheck(state);
+                 Common.Utils.InternalSettings.set(this.appPrefix + "settings-spellcheck", state);
+             }
++            this.updateSpellingDictionary(state && !suspend);
++        },
++
++        onTextLanguage: function (langId) {
++            this._state.textLang = langId;
++            this.updateSpellingDictionary(false);
++        },
++
++        // The language of the text at the cursor, when spell checking is on and
++        // the spell checker has no dictionary for it. Null in every other case.
++        getLanguageWithoutDictionary: function () {
++            if (!Common.Utils.InternalSettings.get(this.appPrefix + "settings-spellcheck"))
++                return null;
++            if (!this.langs || this._state.textLang === undefined)
++                return null;
++            // No language with a dictionary: there is no spell checker to speak of
++            if (!_.findWhere(this.langs, {spellcheck: true}))
++                return null;
++            var record = _.findWhere(this.langs, {code: this._state.textLang});
++            return (record && !record.spellcheck) ? record : null;
++        },
++
++        // The tip shows once per language, or again when the user turns spell checking on.
++        updateSpellingDictionary: function (force) {
++            if (!this.view) return;
++            var record = this.getLanguageWithoutDictionary();
++            this.view.markSpellingDictionary(record ? record.displayValue : null);
++            if (!record) {
++                this.hideNoDictionaryTip();
++                return;
++            }
++            if (!force && this._state.noDictionaryTips[record.code]) return;
++            this.showNoDictionaryTip(record);
++        },
++
++        showNoDictionaryTip: function (record) {
++            var button = this.view.getVisibleSpellingButton();
++            if (!button) return;
++            this._state.noDictionaryTips[record.code] = true;
++            this.hideNoDictionaryTip();
++
++            var me = this,
++                desktop = Common.Controllers.Desktop,
++                canAdd = !!desktop && desktop.isFeatureAvailable('AddSpellCheckDictionary');
++            var tip = new Common.UI.SynchronizeTip({
++                target  : button.$el,
++                text    : Common.Utils.String.format(this.textNoDictionary, Common.Utils.String.htmlEncode(record.displayValue)),
++                textLink: this.textAddDictionary,
++                showLink: canAdd,
++                placement: Common.UI.isRTL() ? 'top-right' : 'top-left',
++                style: 'max-width: 300px;'
++            });
++            tip.on({
++                'dontshowclick': function() {
++                    me.hideNoDictionaryTip();
++                    desktop.call('AddSpellCheckDictionary');
++                },
++                'closeclick': function() {
++                    me.hideNoDictionaryTip();
++                }
++            });
++            this.noDictionaryTip = tip;
++            tip.show();
++        },
++
++        hideNoDictionaryTip: function () {
++            if (!this.noDictionaryTip) return;
++            this.noDictionaryTip.close();
++            this.noDictionaryTip = null;
+         },
+ 
+         onReviewViewClick: function(menu, item, e) {
+@@ -1035,6 +1107,7 @@ define([
+         setLanguages: function (array) {
+             this.langs = array;
+             this.lockToolbar(Common.enumLock.noSpellcheckLangs, this.langs.length<1, {array: this.view.btnsDocLang});
++            this.updateSpellingDictionary(false);
+         },
+ 
+         onDocLanguage: function() {
+@@ -1247,7 +1320,9 @@ define([
+         textOnGlobal: '{0} enabled Track Changes for everyone.',
+         textOffGlobal: '{0} disabled Track Changes for everyone.',
+         textOn: '{0} is now using Track Changes.',
+-        textOff: '{0} is no longer using Track Changes.'
++        textOff: '{0} is no longer using Track Changes.',
++        textNoDictionary: 'There is no spell check dictionary for {0}, so text in this language is not checked.',
++        textAddDictionary: 'Add dictionary…'
+ 
+     }, Common.Controllers.ReviewChanges || {}));
+ });
+\ No newline at end of file
+diff --git a/apps/common/main/lib/view/ReviewChanges.js b/apps/common/main/lib/view/ReviewChanges.js
+index 64d4576d10..f4f1f1878d 100644
+--- a/apps/common/main/lib/view/ReviewChanges.js
++++ b/apps/common/main/lib/view/ReviewChanges.js
+@@ -950,6 +950,20 @@ define([
+                 }, this);
+             },
+ 
++            // Null puts back the usual hint.
++            markSpellingDictionary: function (langName) {
++                var hint = langName ? Common.Utils.String.format(this.tipNoDictionary, langName) : this.tipSetSpelling;
++                this.btnsSpelling && this.btnsSpelling.forEach(function(button) {
++                    button.updateHint(hint);
++                });
++            },
++
++            getVisibleSpellingButton: function () {
++                return _.find(this.btnsSpelling || [], function(button) {
++                    return button.$el && button.$el.is(':visible') && !button.isDisabled();
++                });
++            },
++
+             turnSpelling: function (state) {
+                 this.btnsSpelling && this.btnsSpelling.forEach(function(button) {
+                     if ( button && button.pressed != state ) {
+@@ -997,6 +1011,7 @@ define([
+             txtDocLang: 'Language',
+             tipSetDocLang: 'Set Document Language',
+             tipSetSpelling: 'Spell checking',
++            tipNoDictionary: 'Spell checking: no dictionary for {0}',
+             tipReview: 'Review',
+             txtAcceptChanges: 'Accept Changes',
+             txtRejectChanges: 'Reject Changes',
+diff --git a/apps/documenteditor/main/locale/de.json b/apps/documenteditor/main/locale/de.json
+index 0ffcdb4f24..efea647699 100644
+--- a/apps/documenteditor/main/locale/de.json
++++ b/apps/documenteditor/main/locale/de.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Installierte Plugins starten",
+   "Common.Controllers.Plugins.textRunPlugin": "Plugin starten",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Um Dokumente zu vergleichen, gelten alle nachverfolgten Änderungen als akzeptiert. Möchten Sie weiter machen?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Wörterbuch hinzufügen…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "Mindestens",
+   "Common.Controllers.ReviewChanges.textAuto": "Automatisch",
+   "Common.Controllers.ReviewChanges.textBaseline": "Grundlinie",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "Mehrfach",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Keinen Seitenumbruch vorher",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Intervall zwischen den Absätzen im gleichen Stil hinzufügen",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Für {0} gibt es kein Wörterbuch für die Rechtschreibprüfung, daher wird Text in dieser Sprache nicht geprüft.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Halten Sie Linien nicht zusammen",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Mit der nächsten nicht halten",
+   "Common.Controllers.ReviewChanges.textNot": "Nicht",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Das aktuelle Dokument mit einem anderen vergleichen",
+   "Common.Views.ReviewChanges.tipHistory": "Versionshistorie anzeigen",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Serienbrief",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Rechtschreibprüfung: kein Wörterbuch für {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Aktuelle Änderungen ablehnen",
+   "Common.Views.ReviewChanges.tipReview": "Nachverfolgen von Änderungen",
+   "Common.Views.ReviewChanges.tipReviewView": "Wählen Sie den Modus aus, in dem die Änderungen angezeigt werden sollen",
+diff --git a/apps/documenteditor/main/locale/en.json b/apps/documenteditor/main/locale/en.json
+index afdde995ef..4e5499b12e 100644
+--- a/apps/documenteditor/main/locale/en.json
++++ b/apps/documenteditor/main/locale/en.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Run installed plugins",
+   "Common.Controllers.Plugins.textRunPlugin": "Run plugin",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "In order to compare documents all the tracked changes in them will be considered to have been accepted. Do you want to continue?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Add dictionary…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "at least",
+   "Common.Controllers.ReviewChanges.textAuto": "auto",
+   "Common.Controllers.ReviewChanges.textBaseline": "Baseline",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "multiple",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "No page break before",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Add interval between paragraphs of the same style",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "There is no spell check dictionary for {0}, so text in this language is not checked.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Don't keep lines together",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Don't keep with next",
+   "Common.Controllers.ReviewChanges.textNot": "Not ",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Compare current document with another one",
+   "Common.Views.ReviewChanges.tipHistory": "Show version history",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Mail merge",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Spell checking: no dictionary for {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Reject current change and move to next",
+   "Common.Views.ReviewChanges.tipReview": "Track changes",
+   "Common.Views.ReviewChanges.tipReviewView": "Select the mode you want the changes to be displayed",
+diff --git a/apps/documenteditor/main/locale/es.json b/apps/documenteditor/main/locale/es.json
+index eb729ca200..8d7cb1c062 100644
+--- a/apps/documenteditor/main/locale/es.json
++++ b/apps/documenteditor/main/locale/es.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Ejecutar plugins instalados",
+   "Common.Controllers.Plugins.textRunPlugin": "Ejecutar plugin",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "A fin de comparar los documentos, se considerará que todos los cambios registrados en ellos han sido aceptados. ¿Quiere continuar?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Añadir diccionario…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "al menos",
+   "Common.Controllers.ReviewChanges.textAuto": "auto",
+   "Common.Controllers.ReviewChanges.textBaseline": "Línea de base",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "Múltiple",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Sin salto de página antes",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Añadir espacio entre párrafos del mismo estilo",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "No hay diccionario del corrector para {0}, así que el texto en este idioma no se revisa.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "No mantener líneas juntas",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "No mantener con el siguiente",
+   "Common.Controllers.ReviewChanges.textNot": "No",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Comparar el documento actual con otro",
+   "Common.Views.ReviewChanges.tipHistory": "Mostrar historial de versiones",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Combinación de correspondencia",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Corrección ortográfica: no hay diccionario para {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rechazar el cambio actual y pasar al siguiente",
+   "Common.Views.ReviewChanges.tipReview": "Rastrear cambios",
+   "Common.Views.ReviewChanges.tipReviewView": "Seleccionar modo en que presentar los cambios",
+diff --git a/apps/documenteditor/main/locale/fr.json b/apps/documenteditor/main/locale/fr.json
+index 31bd089f5a..a0e395fee5 100644
+--- a/apps/documenteditor/main/locale/fr.json
++++ b/apps/documenteditor/main/locale/fr.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Lancer les plugins installés",
+   "Common.Controllers.Plugins.textRunPlugin": "Lancer le plugin",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Pour comparer les documents, toutes les modifications apportées seront considérées comme acceptées. Voulez-vous continuer ?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Ajouter un dictionnaire…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "au moins ",
+   "Common.Controllers.ReviewChanges.textAuto": "auto",
+   "Common.Controllers.ReviewChanges.textBaseline": "Ligne de base",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "multiple ",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Pas de saut de page avant",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Ajouter un intervalle entre les paragraphes du même style",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Il n'y a pas de dictionnaire de vérification orthographique pour {0} : le texte dans cette langue n'est pas vérifié.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Ne gardez pas de lignes ensemble",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Ne gardez pas avec la prochaine",
+   "Common.Controllers.ReviewChanges.textNot": "Non",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Comparer le document actif avec un autre document",
+   "Common.Views.ReviewChanges.tipHistory": "Afficher versions",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Fusion et publipostage",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Vérification orthographique : pas de dictionnaire pour {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rejeter la modification en cours et passer à la suivante",
+   "Common.Views.ReviewChanges.tipReview": "Suivi des modifications",
+   "Common.Views.ReviewChanges.tipReviewView": "Sélectionner le mode souhaité.",
+diff --git a/apps/documenteditor/main/locale/it.json b/apps/documenteditor/main/locale/it.json
+index b778f1ca9a..76c4e7a768 100644
+--- a/apps/documenteditor/main/locale/it.json
++++ b/apps/documenteditor/main/locale/it.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Esegui i componenti installati",
+   "Common.Controllers.Plugins.textRunPlugin": "Esegui componenti",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Al fine di confrontare i documenti, tutte le modifiche rilevate verranno considerate accettate. Vuoi continuare?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Aggiungi dizionario…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "almeno",
+   "Common.Controllers.ReviewChanges.textAuto": "Automatico",
+   "Common.Controllers.ReviewChanges.textBaseline": "Linea di base",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "multiplo",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Nessuna interruzione di pagina prima",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Aggiungi intervallo tra paragrafi dello stesso stile",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Non c'è un dizionario per il controllo ortografico di {0}, quindi il testo in questa lingua non viene controllato.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Non tenere insieme le linee",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Non tenere dal prossimo",
+   "Common.Controllers.ReviewChanges.textNot": "Non",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Confronta documento corrente con un'altro",
+   "Common.Views.ReviewChanges.tipHistory": "Mostra cronologia delle versioni",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Stampa unione",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Controllo ortografico: nessun dizionario per {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rifiuta la modifica attuale e vai alla prossima",
+   "Common.Views.ReviewChanges.tipReview": "Traccia cambiamenti",
+   "Common.Views.ReviewChanges.tipReviewView": "Seleziona il modo in cui si desidera visualizzare le modifiche",
+diff --git a/apps/documenteditor/main/locale/ja.json b/apps/documenteditor/main/locale/ja.json
+index 299c8379e0..c9da652215 100644
+--- a/apps/documenteditor/main/locale/ja.json
++++ b/apps/documenteditor/main/locale/ja.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "インストールされたプラグインの実行",
+   "Common.Controllers.Plugins.textRunPlugin": "プラグインの実行",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "文書を比較するために、文書内のすべての変更履歴が承認されたと見なされます。続行しますか？",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "辞書を追加…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "最小",
+   "Common.Controllers.ReviewChanges.textAuto": "自動",
+   "Common.Controllers.ReviewChanges.textBaseline": "ベースライン",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "倍数",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "前にページ区切りなし",
+   "Common.Controllers.ReviewChanges.textNoContextual": "同じスタイルの段落の間に間隔を追加する",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "{0}のスペルチェック辞書がないため、この言語のテキストはチェックされません。",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "段落を分割する",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "次の段落と分離する",
+   "Common.Controllers.ReviewChanges.textNot": "ではない",
+@@ -1075,6 +1077,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "現在の文書を別の文書と比較する",
+   "Common.Views.ReviewChanges.tipHistory": "バージョン履歴を表示する",
+   "Common.Views.ReviewChanges.tipMailRecepients": "差し込み印刷",
++  "Common.Views.ReviewChanges.tipNoDictionary": "スペルチェック: {0}の辞書がありません",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "現在の変更を拒否する",
+   "Common.Views.ReviewChanges.tipReview": "変更履歴",
+   "Common.Views.ReviewChanges.tipReviewView": "変更内容を表示するモードを選択してください",
+diff --git a/apps/documenteditor/main/locale/pt.json b/apps/documenteditor/main/locale/pt.json
+index 6fa5ae5ccb..e2eec38653 100644
+--- a/apps/documenteditor/main/locale/pt.json
++++ b/apps/documenteditor/main/locale/pt.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Execute plug-ins instalados",
+   "Common.Controllers.Plugins.textRunPlugin": "Executar plugin",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Para comparar os documentos, todas as alterações neles serão consideradas aceitas. Deseja continuar?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Adicionar dicionário…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "pelo menos",
+   "Common.Controllers.ReviewChanges.textAuto": "auto",
+   "Common.Controllers.ReviewChanges.textBaseline": "Linha de base",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "múltiplo",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Sem quebra de página antes",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Adicionar intervalo entre parágrafos do mesmo estilo",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Não há dicionário de verificação ortográfica para {0}, então o texto neste idioma não é verificado.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Não mantenha linhas juntas",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Não mantenha com o próximo",
+   "Common.Controllers.ReviewChanges.textNot": "Não",
+@@ -1090,6 +1092,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Comparar o documento atual com outro",
+   "Common.Views.ReviewChanges.tipHistory": "Exibir histórico de versão",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Mala direta",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Verificação ortográfica: sem dicionário para {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rejeitar a alteração atual e passar para a próxima",
+   "Common.Views.ReviewChanges.tipReview": "Rastrear alterações",
+   "Common.Views.ReviewChanges.tipReviewView": "Selecione o modo que você quiser que as alterações sejam exibidas",
+diff --git a/apps/documenteditor/main/locale/ru.json b/apps/documenteditor/main/locale/ru.json
+index 1c1c999ac4..ebf2bd347a 100644
+--- a/apps/documenteditor/main/locale/ru.json
++++ b/apps/documenteditor/main/locale/ru.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Запустить установленные плагины",
+   "Common.Controllers.Plugins.textRunPlugin": "Запустить плагин",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Для сравнения документов все отслеживаемые изменения в них будут считаться принятыми. Вы хотите продолжить?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Добавить словарь…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "Минимум",
+   "Common.Controllers.ReviewChanges.textAuto": "Авто",
+   "Common.Controllers.ReviewChanges.textBaseline": "Базовая линия",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "Множитель",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Не с новой страницы",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Добавлять интервал между абзацами одного стиля",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Нет словаря для проверки орфографии на языке «{0}», поэтому текст на этом языке не проверяется.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Разрешить разрывать абзац",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Разрешить отрывать от следующего",
+   "Common.Controllers.ReviewChanges.textNot": "Не",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Сравнить текущий документ с другим",
+   "Common.Views.ReviewChanges.tipHistory": "Показать историю версий",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Слияние",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Проверка орфографии: нет словаря для языка «{0}»",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Отклонить текущее изменение и перейти к следующему",
+   "Common.Views.ReviewChanges.tipReview": "Отслеживать изменения",
+   "Common.Views.ReviewChanges.tipReviewView": "Выберите режим, в котором вы хотите отображать изменения",
+diff --git a/apps/documenteditor/main/locale/uk.json b/apps/documenteditor/main/locale/uk.json
+index 1266f629b2..eb0bb61978 100644
+--- a/apps/documenteditor/main/locale/uk.json
++++ b/apps/documenteditor/main/locale/uk.json
+@@ -13,6 +13,7 @@
+   "Common.Controllers.History.notcriticalErrorTitle": "Застереження",
+   "Common.Controllers.Plugins.textRunPlugin": "Виконати плаґін",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "Для порівняння документів всі відстежувані зміни в них будуть вважатись прийнятими. Ви бажаєте продовжити?",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Додати словник…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "принаймн",
+   "Common.Controllers.ReviewChanges.textAuto": "Авто",
+   "Common.Controllers.ReviewChanges.textBaseline": "Базова лінія",
+@@ -45,6 +46,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "Багаторазовий",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "Немає розриву сторінки",
+   "Common.Controllers.ReviewChanges.textNoContextual": "Додати інтервал між параграфами тотожнього стилю",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Немає словника для перевірки правопису мовою «{0}», тому текст цією мовою не перевіряється.",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "Не тримайте лінії разом",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "Не тримайте з наступним",
+   "Common.Controllers.ReviewChanges.textNot": "Не",
+@@ -501,6 +503,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "Порівняти поточний документ з іншим",
+   "Common.Views.ReviewChanges.tipHistory": "Показати історію версій",
+   "Common.Views.ReviewChanges.tipMailRecepients": "Розсилка листів",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Перевірка правопису: немає словника для мови «{0}»",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Відхилити поточну зміну",
+   "Common.Views.ReviewChanges.tipReview": "Відстежувати зміни",
+   "Common.Views.ReviewChanges.tipReviewView": "Виберіть режим показу змін",
+diff --git a/apps/documenteditor/main/locale/zh.json b/apps/documenteditor/main/locale/zh.json
+index a29f4b9772..55abe77e0d 100644
+--- a/apps/documenteditor/main/locale/zh.json
++++ b/apps/documenteditor/main/locale/zh.json
+@@ -32,6 +32,7 @@
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "运行已安装的插件",
+   "Common.Controllers.Plugins.textRunPlugin": "运行插件",
+   "Common.Controllers.ReviewChanges.textAcceptBeforeCompare": "比较文档时，文档中所有跟踪到的更改都将被视作已同意。您想要继续吗？",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "添加词典…",
+   "Common.Controllers.ReviewChanges.textAtLeast": "最小值",
+   "Common.Controllers.ReviewChanges.textAuto": "自动",
+   "Common.Controllers.ReviewChanges.textBaseline": "基准线",
+@@ -64,6 +65,7 @@
+   "Common.Controllers.ReviewChanges.textMultiple": "多倍行距",
+   "Common.Controllers.ReviewChanges.textNoBreakBefore": "不段前分页",
+   "Common.Controllers.ReviewChanges.textNoContextual": "在相同样式的段落之间添加间隔",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "没有{0}的拼写检查词典，因此不会检查该语言的文本。",
+   "Common.Controllers.ReviewChanges.textNoKeepLines": "段中可分页",
+   "Common.Controllers.ReviewChanges.textNoKeepNext": "不与下段同页",
+   "Common.Controllers.ReviewChanges.textNot": "不",
+@@ -1091,6 +1093,7 @@
+   "Common.Views.ReviewChanges.tipCompare": "将当前文档与另一个文档进行比较",
+   "Common.Views.ReviewChanges.tipHistory": "显示版本历史",
+   "Common.Views.ReviewChanges.tipMailRecepients": "邮件合并",
++  "Common.Views.ReviewChanges.tipNoDictionary": "拼写检查：没有{0}的词典",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "否决当前更改并跳转到下一个更改",
+   "Common.Views.ReviewChanges.tipReview": "跟踪更改",
+   "Common.Views.ReviewChanges.tipReviewView": "选择要显示更改的模式",
+diff --git a/apps/presentationeditor/main/locale/de.json b/apps/presentationeditor/main/locale/de.json
+index 99e258c538..d11958acaa 100644
+--- a/apps/presentationeditor/main/locale/de.json
++++ b/apps/presentationeditor/main/locale/de.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> wurde erfolgreich installiert. Sie können hier auf alle Hintergrund-Plugins zugreifen.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Installierte Plugins starten",
+   "Common.Controllers.Plugins.textRunPlugin": "Plugin starten",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Wörterbuch hinzufügen…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Für {0} gibt es kein Wörterbuch für die Rechtschreibprüfung, daher wird Text in dieser Sprache nicht geprüft.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Eine neue Zeile unten in der Tabelle hinzufügen.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Die Pfeiltasten auf der Tastatur verwenden, um das ausgewählte Objekt einen großen Schritt nach unten zu verschieben.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Die Pfeiltasten auf der Tastatur verwenden, um das ausgewählte Objekt einen großen Schritt nach links zu verschieben.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Kommentare lösen",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Gültige Kommentare lösen",
+   "Common.Views.ReviewChanges.tipHistory": "Versionshistorie anzeigen",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Rechtschreibprüfung: kein Wörterbuch für {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Aktuelle Änderungen ablehnen",
+   "Common.Views.ReviewChanges.tipReview": "Nachverfolgen von Änderungen",
+   "Common.Views.ReviewChanges.tipReviewView": "Wählen Sie den Modus aus, in dem die Änderungen angezeigt werden sollen",
+diff --git a/apps/presentationeditor/main/locale/en.json b/apps/presentationeditor/main/locale/en.json
+index 213673b4ec..d8bdfe769a 100644
+--- a/apps/presentationeditor/main/locale/en.json
++++ b/apps/presentationeditor/main/locale/en.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> is successfully installed. You can access all background plugins here.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Run installed plugins",
+   "Common.Controllers.Plugins.textRunPlugin": "Run plugin",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Add dictionary…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "There is no spell check dictionary for {0}, so text in this language is not checked.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Add a new row at the bottom of the table.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Use the keyboard arrow to move the selected object by a big step down.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Use the keyboard arrow to move the selected object by a big step to the left.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Resolve comments",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Resolve current comments",
+   "Common.Views.ReviewChanges.tipHistory": "Show version history",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Spell checking: no dictionary for {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Reject current change",
+   "Common.Views.ReviewChanges.tipReview": "Track changes",
+   "Common.Views.ReviewChanges.tipReviewView": "Select the mode you want the changes to be displayed",
+diff --git a/apps/presentationeditor/main/locale/es.json b/apps/presentationeditor/main/locale/es.json
+index 95863c05e7..591aa48218 100644
+--- a/apps/presentationeditor/main/locale/es.json
++++ b/apps/presentationeditor/main/locale/es.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> se ha instalado correctamente. Puede acceder a todos los plugins de fondo aquí.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Ejecutar plugins instalados",
+   "Common.Controllers.Plugins.textRunPlugin": "Ejecutar plugin",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Añadir diccionario…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "No hay diccionario del corrector para {0}, así que el texto en este idioma no se revisa.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Añadir una nueva fila al final de la tabla.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Utilice la flecha del teclado para mover el objeto seleccionado un paso grande hacia abajo.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Utilice la flecha del teclado para mover el objeto seleccionado un paso grande hacia la izquierda.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Resolver comentarios",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Resolver los comentarios actuales",
+   "Common.Views.ReviewChanges.tipHistory": "Mostrar historial de versiones",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Corrección ortográfica: no hay diccionario para {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rechazar cambio actual",
+   "Common.Views.ReviewChanges.tipReview": "Rastrear cambios",
+   "Common.Views.ReviewChanges.tipReviewView": "Seleccionar modo en que presentar los cambios",
+diff --git a/apps/presentationeditor/main/locale/fr.json b/apps/presentationeditor/main/locale/fr.json
+index 772c50cb71..1f8153b790 100644
+--- a/apps/presentationeditor/main/locale/fr.json
++++ b/apps/presentationeditor/main/locale/fr.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> est installé avec succès. Vous pouvez accéder à tous les plugins d'arrière-plan ici.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Lancer les plugins installés",
+   "Common.Controllers.Plugins.textRunPlugin": "Lancer le plugin",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Ajouter un dictionnaire…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Il n'y a pas de dictionnaire de vérification orthographique pour {0} : le texte dans cette langue n'est pas vérifié.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Ajouter une nouvelle ligne en bas du tableau.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Utiliser la flèche du clavier pour déplacer l’objet sélectionné d’un grand pas vers le bas.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Utiliser la flèche du clavier pour déplacer l’objet sélectionné d’un grand pas vers la gauche.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Résoudre les commentaires",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Résoudre les commentaires actuels",
+   "Common.Views.ReviewChanges.tipHistory": "Afficher versions",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Vérification orthographique : pas de dictionnaire pour {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rejeter cette modification",
+   "Common.Views.ReviewChanges.tipReview": "Suivre des modifications",
+   "Common.Views.ReviewChanges.tipReviewView": "Sélectionner le mode souhaité.",
+diff --git a/apps/presentationeditor/main/locale/it.json b/apps/presentationeditor/main/locale/it.json
+index 3b8d595791..48fb536afe 100644
+--- a/apps/presentationeditor/main/locale/it.json
++++ b/apps/presentationeditor/main/locale/it.json
+@@ -22,6 +22,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> è stato installato con successo. È possibile accedere a tutti i componenti in sittofondo qui.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Esegui i componente installati ",
+   "Common.Controllers.Plugins.textRunPlugin": "Esegui componente",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Aggiungi dizionario…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Non c'è un dizionario per il controllo ortografico di {0}, quindi il testo in questa lingua non viene controllato.",
+   "Common.define.chartData.textArea": "Area",
+   "Common.define.chartData.textAreaStacked": "Area impilata",
+   "Common.define.chartData.textAreaStackedPer": "Area impilata al 100%",
+@@ -840,6 +842,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "‎Risolvere i commenti‎",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "‎Risolvere i commenti correnti‎",
+   "Common.Views.ReviewChanges.tipHistory": "Mostra Cronologia versioni",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Controllo ortografico: nessun dizionario per {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Annulla la modifica attuale",
+   "Common.Views.ReviewChanges.tipReview": "Traccia cambiamenti",
+   "Common.Views.ReviewChanges.tipReviewView": "Selezionare il modo in cui si desidera visualizzare le modifiche",
+diff --git a/apps/presentationeditor/main/locale/ja.json b/apps/presentationeditor/main/locale/ja.json
+index d2d742d93c..27f27ee369 100644
+--- a/apps/presentationeditor/main/locale/ja.json
++++ b/apps/presentationeditor/main/locale/ja.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b>は正常にインストールされました。すべてのバックグラウンドプラグインは、ここにアクセスできます。",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "インストールされたプラグインの実行",
+   "Common.Controllers.Plugins.textRunPlugin": "プラグインの実行",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "辞書を追加…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "{0}のスペルチェック辞書がないため、この言語のテキストはチェックされません。",
+   "Common.define.chartData.textArea": "面グラフ",
+   "Common.define.chartData.textAreaStacked": "積み上げ面",
+   "Common.define.chartData.textAreaStackedPer": "スタック領域 100%",
+@@ -905,6 +907,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "コメントを解決する",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "現在のコメントを解決する",
+   "Common.Views.ReviewChanges.tipHistory": "バージョン履歴を表示",
++  "Common.Views.ReviewChanges.tipNoDictionary": "スペルチェック: {0}の辞書がありません",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "現在の変更を拒否する",
+   "Common.Views.ReviewChanges.tipReview": "変更履歴",
+   "Common.Views.ReviewChanges.tipReviewView": "変更内容を表示するモードを選択してください",
+diff --git a/apps/presentationeditor/main/locale/pt.json b/apps/presentationeditor/main/locale/pt.json
+index 01e9f47770..c63ddfc9d5 100644
+--- a/apps/presentationeditor/main/locale/pt.json
++++ b/apps/presentationeditor/main/locale/pt.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> foi instalado com sucesso. Você pode acessar todos os plugins de fundo aqui.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Execute plug-ins instalados",
+   "Common.Controllers.Plugins.textRunPlugin": "Executar plugin",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Adicionar dicionário…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Não há dicionário de verificação ortográfica para {0}, então o texto neste idioma não é verificado.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Adicione uma nova linha na parte inferior da tabela.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Use a seta do teclado para mover o objeto selecionado um passo grande para baixo.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Use a seta do teclado para mover o objeto selecionado um grande passo para a esquerda.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Resolver comentários",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Resolver comentários atuais",
+   "Common.Views.ReviewChanges.tipHistory": "Exibir histórico de versão",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Verificação ortográfica: sem dicionário para {0}",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Rejeitar alterações atuais",
+   "Common.Views.ReviewChanges.tipReview": "Rastrear alterações",
+   "Common.Views.ReviewChanges.tipReviewView": "Selecione o modo em que você deseja que as alterações sejam exibidas",
+diff --git a/apps/presentationeditor/main/locale/ru.json b/apps/presentationeditor/main/locale/ru.json
+index e0fa72c084..41d4d697cb 100644
+--- a/apps/presentationeditor/main/locale/ru.json
++++ b/apps/presentationeditor/main/locale/ru.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b> успешно установлен. Здесь вы можете получить доступ ко всем фоновым плагинам.",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "Запустить установленные плагины",
+   "Common.Controllers.Plugins.textRunPlugin": "Запустить плагин",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Добавить словарь…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Нет словаря для проверки орфографии на языке «{0}», поэтому текст на этом языке не проверяется.",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "Добавить новую строку внизу таблицы.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "Используйте стрелку на клавиатуре, чтобы перемещать выбранный объект большим шагом вниз.",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "Используйте стрелку на клавиатуре, чтобы перемещать выбранный объект большим шагом влево.",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Решить комментарии",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Решить текущие комментарии",
+   "Common.Views.ReviewChanges.tipHistory": "Показать историю версий",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Проверка орфографии: нет словаря для языка «{0}»",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Отклонить текущее изменение",
+   "Common.Views.ReviewChanges.tipReview": "Отслеживать изменения",
+   "Common.Views.ReviewChanges.tipReviewView": "Выберите режим, в котором вы хотите отображать изменения",
+diff --git a/apps/presentationeditor/main/locale/uk.json b/apps/presentationeditor/main/locale/uk.json
+index 6daf13a267..2348f7579d 100644
+--- a/apps/presentationeditor/main/locale/uk.json
++++ b/apps/presentationeditor/main/locale/uk.json
+@@ -4,6 +4,8 @@
+   "Common.Controllers.ExternalDiagramEditor.textClose": "Закрити",
+   "Common.Controllers.ExternalDiagramEditor.warningText": "Об'єкт вимкнено, оскільки його редагує інший користувач.",
+   "Common.Controllers.ExternalDiagramEditor.warningTitle": "Застереження",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "Додати словник…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "Немає словника для перевірки правопису мовою «{0}», тому текст цією мовою не перевіряється.",
+   "Common.define.chartData.textArea": "Площа",
+   "Common.define.chartData.textAreaStacked": "Діаграма з областями із накопиченням",
+   "Common.define.chartData.textAreaStackedPer": "Нормована з областями та накопиченням",
+@@ -461,6 +463,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "Вирішити коментарі",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "Вирішити поточні коментарі",
+   "Common.Views.ReviewChanges.tipHistory": "Показати історію версій",
++  "Common.Views.ReviewChanges.tipNoDictionary": "Перевірка правопису: немає словника для мови «{0}»",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "Відхилити поточну зміну",
+   "Common.Views.ReviewChanges.tipReview": "Відстежувати зміни",
+   "Common.Views.ReviewChanges.tipReviewView": "Виберіть режим показу змін",
+diff --git a/apps/presentationeditor/main/locale/zh.json b/apps/presentationeditor/main/locale/zh.json
+index f2ffd21265..4c4f17cf47 100644
+--- a/apps/presentationeditor/main/locale/zh.json
++++ b/apps/presentationeditor/main/locale/zh.json
+@@ -27,6 +27,8 @@
+   "Common.Controllers.Plugins.textPluginSuccessfullyInstalled": "<b>{0}</b>已成功安装。您可以在这里访问所有后台插件。",
+   "Common.Controllers.Plugins.textRunInstalledPlugins": "运行已安装的插件",
+   "Common.Controllers.Plugins.textRunPlugin": "运行插件",
++  "Common.Controllers.ReviewChanges.textAddDictionary": "添加词典…",
++  "Common.Controllers.ReviewChanges.textNoDictionary": "没有{0}的拼写检查词典，因此不会检查该语言的文本。",
+   "Common.Controllers.Shortcuts.txtDescriptionAddNewRow": "在表格底部插入新行。",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectDown": "使用键盘方向键将所选对象大步向下移动。",
+   "Common.Controllers.Shortcuts.txtDescriptionBigMoveObjectLeft": "使用键盘方向键将所选对象大步向左移动。",
+@@ -1161,6 +1163,7 @@
+   "Common.Views.ReviewChanges.tipCommentResolve": "标记批注为已解决",
+   "Common.Views.ReviewChanges.tipCommentResolveCurrent": "将当前批注标记为已解决",
+   "Common.Views.ReviewChanges.tipHistory": "显示历史版本",
++  "Common.Views.ReviewChanges.tipNoDictionary": "拼写检查：没有{0}的词典",
+   "Common.Views.ReviewChanges.tipRejectCurrent": "否决当前更改",
+   "Common.Views.ReviewChanges.tipReview": "跟踪更改",
+   "Common.Views.ReviewChanges.tipReviewView": "选择要显示更改的模式",
