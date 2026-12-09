@@ -297,6 +297,31 @@ jobs:
           path: ${{ runner.temp }}\replaced-files
           if-no-files-found: ignore
 
+      # The same files in the log, for a reader who cannot download artifacts:
+      # the parts of the first and the last package with their sizes, and the
+      # ends of their XML.
+      - name: Show the replaced files
+        if: failure()
+        shell: python
+        env:
+          REPLACED_FILES: ${{ runner.temp }}\replaced-files
+        run: |
+          import os, zipfile
+          folder = os.environ["REPLACED_FILES"]
+          names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+          for name in sorted(set(names[:1] + names[-1:])):
+              path = os.path.join(folder, name)
+              print(f"== {name}: {os.path.getsize(path)} bytes")
+              if not zipfile.is_zipfile(path):
+                  continue
+              with zipfile.ZipFile(path) as package:
+                  for info in package.infolist():
+                      data = package.read(info)
+                      print(f"-- {info.filename}: {info.file_size} bytes, {info.compress_size} packed, crc {info.CRC:08x}")
+                      if info.filename.endswith((".xml", ".rels")):
+                          print("   start:", data[:300])
+                          print("   end:  ", data[-300:])
+
   # The QUnit pages of src/sdkjs/tests (the runAll.js list), first without
   # patches/sdkjs and then with them. Only the second run decides: it fails on
   # a failure that ci/sdkjs-qunit/known-failures.json does not list, and says
