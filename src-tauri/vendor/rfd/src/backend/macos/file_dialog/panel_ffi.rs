@@ -83,6 +83,14 @@ impl Panel {
         }
     }
 
+    // Temporary: the path the save panel returns, to set against what it was
+    // given (log_save_panel).
+    pub fn get_save_result(&self) -> PathBuf {
+        let path = self.get_result();
+        eprintln!("[rfd-save] chosen={path:?}");
+        path
+    }
+
     pub fn get_results(&self) -> Vec<PathBuf> {
         unsafe {
             let urls = self.as_open_panel().unwrap().URLs();
@@ -95,6 +103,17 @@ impl Panel {
             res
         }
     }
+}
+
+// Temporary: what the save panel is given and the types it then allows, to
+// set against the path it returns (get_save_result).
+fn log_save_panel(opt: &FileDialog, panel: &NSSavePanel) {
+    #[allow(deprecated)]
+    let allowed = panel.allowedFileTypes();
+    eprintln!(
+        "[rfd-save] filters={:?} file_name={:?} starting_directory={:?} allowed={allowed:?}",
+        opt.filters, opt.file_name, opt.starting_directory
+    );
 }
 
 trait PanelExt {
@@ -215,6 +234,8 @@ impl Panel {
         if let Some(can) = opt.can_create_directories {
             panel.set_can_create_directories(can);
         }
+
+        log_save_panel(opt, &panel);
 
         Self::new(panel, opt.parent.as_ref())
     }
