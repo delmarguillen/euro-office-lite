@@ -2,11 +2,11 @@ source	doc	variant	step	check	value
 env				fonts.bundled	16
 env				fonts.check	ok
 env				host.arch	aarch64
-env				pdf_x2t.arch	x86_64
-env				pdf_x2t.sha256	ae90a0513aa51ce834ab9386ad951c9420c995f59be2adbf3101dd3d18f4a58f
+env				pdf_x2t.arch	aarch64
+env				pdf_x2t.sha256	e816f90624ebd2b4ec4ffbd4ae74967fd9536f2f372c030154a5dc037c40b7c6
 env				pdf_x2t.version	OOX/binary file converter. Version: 10.0.0.169
-env				sidecar.arch	x86_64
-env				sidecar.sha256	ae90a0513aa51ce834ab9386ad951c9420c995f59be2adbf3101dd3d18f4a58f
+env				sidecar.arch	aarch64
+env				sidecar.sha256	e816f90624ebd2b4ec4ffbd4ae74967fd9536f2f372c030154a5dc037c40b7c6
 env				sidecar.version	OOX/binary file converter. Version: 10.0.0.169
 env				x2t_same_file	yes
 report	@empty:empty.csv	plain	open	status	expected-fail
@@ -22,7 +22,7 @@ report	@empty:empty.docx	plain	save	part:word/_rels/document.xml.rels	648f164e75
 report	@empty:empty.docx	plain	save	part:word/document.xml	f9dd62e3ef1f7c852f25965ddc407d2c5d0837212b91104b715ffa18ea9aa490
 report	@empty:empty.docx	plain	save	part:word/settings.xml	71baec76e64016ccf85903067c6c7bfadf9e6b96298a14082f7f53a221953e01
 report	@empty:empty.docx	plain	save	part:word/styles.xml	dd1ea2243421b7928dd6adf4a8b22d17cd8e8199ff94e5748e25206de6149429
-report	@empty:empty.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	@empty:empty.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	@empty:empty.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	@empty:empty.docx	plain	save	status	ok
 report	@empty:empty.docx	plain	save	text.sha256	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -45,7 +45,7 @@ report	@templates/blank.docx	plain	save	part:word/_rels/document.xml.rels	648f16
 report	@templates/blank.docx	plain	save	part:word/document.xml	f9dd62e3ef1f7c852f25965ddc407d2c5d0837212b91104b715ffa18ea9aa490
 report	@templates/blank.docx	plain	save	part:word/settings.xml	71baec76e64016ccf85903067c6c7bfadf9e6b96298a14082f7f53a221953e01
 report	@templates/blank.docx	plain	save	part:word/styles.xml	dd1ea2243421b7928dd6adf4a8b22d17cd8e8199ff94e5748e25206de6149429
-report	@templates/blank.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	@templates/blank.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	@templates/blank.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	@templates/blank.docx	plain	save	roundtrip.text	equal
 report	@templates/blank.docx	plain	save	status	ok
@@ -113,7 +113,7 @@ report	amp-name.docx	special-name	save	part:word/_rels/document.xml.rels	648f164
 report	amp-name.docx	special-name	save	part:word/document.xml	ed8bb9ce9e75964adccbd4bab39460c121ed6d9874919b999d9a5a4b2675d803
 report	amp-name.docx	special-name	save	part:word/settings.xml	2006767d3c62f5a2bc619526504360de2f81a4c665bba775ad86a89f56db3cef
 report	amp-name.docx	special-name	save	part:word/styles.xml	a4695e0930ee99dd792980a30e04fada5f1b59481c5d91747f4e4fb6d515235a
-report	amp-name.docx	special-name	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	amp-name.docx	special-name	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	amp-name.docx	special-name	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	amp-name.docx	special-name	save	roundtrip.text	equal
 report	amp-name.docx	special-name	save	status	ok
@@ -139,7 +139,7 @@ report	amp-name.docx	special-temp	save	part:word/_rels/document.xml.rels	648f164
 report	amp-name.docx	special-temp	save	part:word/document.xml	ed8bb9ce9e75964adccbd4bab39460c121ed6d9874919b999d9a5a4b2675d803
 report	amp-name.docx	special-temp	save	part:word/settings.xml	2006767d3c62f5a2bc619526504360de2f81a4c665bba775ad86a89f56db3cef
 report	amp-name.docx	special-temp	save	part:word/styles.xml	a4695e0930ee99dd792980a30e04fada5f1b59481c5d91747f4e4fb6d515235a
-report	amp-name.docx	special-temp	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	amp-name.docx	special-temp	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	amp-name.docx	special-temp	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	amp-name.docx	special-temp	save	roundtrip.text	equal
 report	amp-name.docx	special-temp	save	status	ok
@@ -231,7 +231,7 @@ report	cyrillic-greek.docx	plain	save	part:word/_rels/document.xml.rels	648f164e
 report	cyrillic-greek.docx	plain	save	part:word/document.xml	a443aa67b4f532cbe3f1b806e62cff187b288f5d9c1c55ca81b38f1d664a4331
 report	cyrillic-greek.docx	plain	save	part:word/settings.xml	2006767d3c62f5a2bc619526504360de2f81a4c665bba775ad86a89f56db3cef
 report	cyrillic-greek.docx	plain	save	part:word/styles.xml	a4695e0930ee99dd792980a30e04fada5f1b59481c5d91747f4e4fb6d515235a
-report	cyrillic-greek.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	cyrillic-greek.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	cyrillic-greek.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	cyrillic-greek.docx	plain	save	roundtrip.text	equal
 report	cyrillic-greek.docx	plain	save	status	ok
@@ -277,7 +277,7 @@ report	liberation-carlito.docx	plain	save	part:word/_rels/document.xml.rels	648f
 report	liberation-carlito.docx	plain	save	part:word/document.xml	07e6626c6bc36dd0d9069e872e3a9b849a767dfe486318934ae8a50b6ea194a4
 report	liberation-carlito.docx	plain	save	part:word/settings.xml	2006767d3c62f5a2bc619526504360de2f81a4c665bba775ad86a89f56db3cef
 report	liberation-carlito.docx	plain	save	part:word/styles.xml	ac053bbcf8f0864065d1d83b86dc57b97f8b76936ae647afd95c3a58e5bf61c2
-report	liberation-carlito.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	liberation-carlito.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	liberation-carlito.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	liberation-carlito.docx	plain	save	roundtrip.text	equal
 report	liberation-carlito.docx	plain	save	status	ok
@@ -295,7 +295,7 @@ report	metadata.docx	plain	save	part:word/_rels/document.xml.rels	648f164e75dcfd
 report	metadata.docx	plain	save	part:word/document.xml	2166e77bdd4c4ea6bebe3b80a6ceb23ce303aa6c912455552a5fb389b3c0888e
 report	metadata.docx	plain	save	part:word/settings.xml	2006767d3c62f5a2bc619526504360de2f81a4c665bba775ad86a89f56db3cef
 report	metadata.docx	plain	save	part:word/styles.xml	a4695e0930ee99dd792980a30e04fada5f1b59481c5d91747f4e4fb6d515235a
-report	metadata.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	metadata.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	metadata.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	metadata.docx	plain	save	roundtrip.text	equal
 report	metadata.docx	plain	save	status	ok
@@ -335,12 +335,12 @@ report	rich.docx	plain	save	part:word/media/image1.png	206add055411331a128a0f784
 report	rich.docx	plain	save	part:word/numbering.xml	f48f34b98ba49d46fa55bb4013bed8c0fefb9f82e8e5c00567c57d02c92d063f
 report	rich.docx	plain	save	part:word/settings.xml	a030168d8891dd377f444f667d73d9304a7de1bd1fe069f974ae0079beac7780
 report	rich.docx	plain	save	part:word/styles.xml	f6a643887b6f1dc0e054c713159de23827b4acb94f39a3d82fc6ef9f76ce5ad5
-report	rich.docx	plain	save	part:word/theme/theme1.xml	8035703ceada063ee1609c7ecae820d99c3046d3eb7f6f9496925bf4e1675a91
+report	rich.docx	plain	save	part:word/theme/theme1.xml	cdfa73c96c20b10a5c1932b290bd5bb8ddbb82cf20c1d12700e0471637367584
 report	rich.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b14278703970b61337371966c5e615b4b08b245fc3c
 report	rich.docx	plain	save	roundtrip.text	equal
 report	rich.docx	plain	save	status	ok
 report	rich.docx	plain	save	text.sha256	147704956b2a24489de8f9e7dc9533c833f390673d5fb9c35d0a2daa4142ef13
-report	sheet.ods	plain	open	editor.size	3633
+report	sheet.ods	plain	open	editor.size	3658
 report	sheet.ods	plain	open	status	ok
 report	sheet.ods	plain	pdf	class	comparable
 report	sheet.ods	plain	pdf	expected	ok
@@ -355,11 +355,11 @@ report	sheet.ods	plain	save	part:META-INF/manifest.xml	7adb1c8b7b29d60628f40be20
 report	sheet.ods	plain	save	part:meta.xml	4e4666a5a321e1bf9364cec9f8ba68abf116fd0407083bfe9f045feb0c3beb3e
 report	sheet.ods	plain	save	part:mimetype	252a8b94d7a7231935a1e64b941040221ebe10b640ba182f6780fbb89be1d8b1
 report	sheet.ods	plain	save	part:settings.xml	b3b728cbe831eb084d13e0a69503a989c6413e25ee433106e6c1adc39d66d095
-report	sheet.ods	plain	save	part:styles.xml	b70c13356f11e279cf6c3a42cc7a8fc439fe3bcb55b893f022d2ef8d98da3bab
+report	sheet.ods	plain	save	part:styles.xml	265db6bd59f7713625ab31ff0df475236a9d46cb22536b9ea475609c8eeb0291
 report	sheet.ods	plain	save	roundtrip.text	diff
 report	sheet.ods	plain	save	status	ok
 report	sheet.ods	plain	save	text.sha256	b2a9935a6d7f8d01bd4a7a0faffb5616921585d869fbbe09cfa38773e86f1c3b
-report	sheet.ods	plain	save_as.csv	bytes.sha256	ec2fae88431c0b2e9097fbfaaa301ee4235f23fa68b4ace48d06474c8a2da800
+report	sheet.ods	plain	save_as.csv	bytes.sha256	867ac8d4b1b0ff084bf79328195ccf4f054d6149ad79087ba5e643532aec8efb
 report	sheet.ods	plain	save_as.csv	class	comparable
 report	sheet.ods	plain	save_as.csv	status	ok
 report	sheet.ods	plain	save_as.xlsx	status	ok
@@ -722,7 +722,7 @@ run	rich.docx	plain	save	status	ok
 run	sheet.ods	plain	open	exit	0
 run	sheet.ods	plain	open	output	
 run	sheet.ods	plain	open	signal	
-run	sheet.ods	plain	open	size	3633
+run	sheet.ods	plain	open	size	3658
 run	sheet.ods	plain	open	status	ok
 run	sheet.ods	plain	pdf	exit	0
 run	sheet.ods	plain	pdf	output	files/sheet.ods/plain/export.pdf
@@ -734,9 +734,9 @@ run	sheet.ods	plain	save	signal
 run	sheet.ods	plain	save	status	ok
 run	sheet.ods	plain	save_as.csv	exit	0
 run	sheet.ods	plain	save_as.csv	output	files/sheet.ods/plain/save_as.csv
-run	sheet.ods	plain	save_as.csv	sha256	ec2fae88431c0b2e9097fbfaaa301ee4235f23fa68b4ace48d06474c8a2da800
+run	sheet.ods	plain	save_as.csv	sha256	867ac8d4b1b0ff084bf79328195ccf4f054d6149ad79087ba5e643532aec8efb
 run	sheet.ods	plain	save_as.csv	signal	
-run	sheet.ods	plain	save_as.csv	size	172
+run	sheet.ods	plain	save_as.csv	size	178
 run	sheet.ods	plain	save_as.csv	status	ok
 run	sheet.ods	plain	save_as.xlsx	exit	0
 run	sheet.ods	plain	save_as.xlsx	signal	

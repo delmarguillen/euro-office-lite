@@ -3,10 +3,10 @@ env				fonts.bundled	16
 env				fonts.check	ok
 env				host.arch	aarch64
 env				pdf_x2t.arch	aarch64
-env				pdf_x2t.sha256	464346684b66ba4b2bd451088fa48c48111652cde531f0d19329ca7f850bd9cf
+env				pdf_x2t.sha256	361676caeb164456ff9a80de101451608fd810e3040233ea8cc7711343b888a9
 env				pdf_x2t.version	OOX/binary file converter. Version: 10.0.0.169
 env				sidecar.arch	aarch64
-env				sidecar.sha256	464346684b66ba4b2bd451088fa48c48111652cde531f0d19329ca7f850bd9cf
+env				sidecar.sha256	361676caeb164456ff9a80de101451608fd810e3040233ea8cc7711343b888a9
 env				sidecar.version	OOX/binary file converter. Version: 10.0.0.169
 env				x2t_same_file	yes
 report	@empty:empty.csv	plain	open	status	expected-fail
@@ -342,7 +342,7 @@ report	rich.docx	plain	save	part:word/webSettings.xml	a04f5c27ac024c4601ef7b1427
 report	rich.docx	plain	save	roundtrip.text	equal
 report	rich.docx	plain	save	status	ok
 report	rich.docx	plain	save	text.sha256	147704956b2a24489de8f9e7dc9533c833f390673d5fb9c35d0a2daa4142ef13
-report	sheet.ods	plain	open	editor.size	3633
+report	sheet.ods	plain	open	editor.size	3658
 report	sheet.ods	plain	open	status	ok
 report	sheet.ods	plain	pdf	class	comparable
 report	sheet.ods	plain	pdf	expected	ok
@@ -357,11 +357,11 @@ report	sheet.ods	plain	save	part:META-INF/manifest.xml	7adb1c8b7b29d60628f40be20
 report	sheet.ods	plain	save	part:meta.xml	4e4666a5a321e1bf9364cec9f8ba68abf116fd0407083bfe9f045feb0c3beb3e
 report	sheet.ods	plain	save	part:mimetype	252a8b94d7a7231935a1e64b941040221ebe10b640ba182f6780fbb89be1d8b1
 report	sheet.ods	plain	save	part:settings.xml	b3b728cbe831eb084d13e0a69503a989c6413e25ee433106e6c1adc39d66d095
-report	sheet.ods	plain	save	part:styles.xml	b70c13356f11e279cf6c3a42cc7a8fc439fe3bcb55b893f022d2ef8d98da3bab
+report	sheet.ods	plain	save	part:styles.xml	265db6bd59f7713625ab31ff0df475236a9d46cb22536b9ea475609c8eeb0291
 report	sheet.ods	plain	save	roundtrip.text	diff
 report	sheet.ods	plain	save	status	ok
 report	sheet.ods	plain	save	text.sha256	b2a9935a6d7f8d01bd4a7a0faffb5616921585d869fbbe09cfa38773e86f1c3b
-report	sheet.ods	plain	save_as.csv	bytes.sha256	ec2fae88431c0b2e9097fbfaaa301ee4235f23fa68b4ace48d06474c8a2da800
+report	sheet.ods	plain	save_as.csv	bytes.sha256	867ac8d4b1b0ff084bf79328195ccf4f054d6149ad79087ba5e643532aec8efb
 report	sheet.ods	plain	save_as.csv	class	comparable
 report	sheet.ods	plain	save_as.csv	status	ok
 report	sheet.ods	plain	save_as.xlsx	status	ok
@@ -724,7 +724,7 @@ run	rich.docx	plain	save	status	ok
 run	sheet.ods	plain	open	exit	0
 run	sheet.ods	plain	open	output	
 run	sheet.ods	plain	open	signal	
-run	sheet.ods	plain	open	size	3633
+run	sheet.ods	plain	open	size	3658
 run	sheet.ods	plain	open	status	ok
 run	sheet.ods	plain	pdf	exit	0
 run	sheet.ods	plain	pdf	output	files/sheet.ods/plain/export.pdf
@@ -736,9 +736,9 @@ run	sheet.ods	plain	save	signal
 run	sheet.ods	plain	save	status	ok
 run	sheet.ods	plain	save_as.csv	exit	0
 run	sheet.ods	plain	save_as.csv	output	files/sheet.ods/plain/save_as.csv
-run	sheet.ods	plain	save_as.csv	sha256	ec2fae88431c0b2e9097fbfaaa301ee4235f23fa68b4ace48d06474c8a2da800
+run	sheet.ods	plain	save_as.csv	sha256	867ac8d4b1b0ff084bf79328195ccf4f054d6149ad79087ba5e643532aec8efb
 run	sheet.ods	plain	save_as.csv	signal	
-run	sheet.ods	plain	save_as.csv	size	172
+run	sheet.ods	plain	save_as.csv	size	178
 run	sheet.ods	plain	save_as.csv	status	ok
 run	sheet.ods	plain	save_as.xlsx	exit	0
 run	sheet.ods	plain	save_as.xlsx	signal	
