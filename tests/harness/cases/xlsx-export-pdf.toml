@@ -6,6 +6,8 @@ description = "XLSX: open, Save As with a .pdf name; the text of the PDF has the
 generate = "mkxlsx.py"
 input = "number.xlsx"
 action = "open-export-pdf"
+# The name goes into the Save As dialog, not into another window of the app.
+dialog_match = 'Save'
 check = "pdf-text"
 match_1 = '1[^0-9]{0,3}234[.,]50'
 expect = "exported-as-expected"

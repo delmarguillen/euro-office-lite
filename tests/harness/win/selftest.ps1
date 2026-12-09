@@ -84,25 +84,45 @@ function Test-Scripts {
     Assert-Equal 'the user32 declarations compile' ($null -ne ('EolNative' -as [type])) $true
 }
 
+# What the case files say, read without run.ps1: the cases that run on Windows
+# are those without a platforms line or with windows in it, and none that needs
+# an earlier version next to the installed one.
+function Get-ExpectedCaseCounts {
+    $names = @()
+    $skipped = @()
+    $files = @(Get-ChildItem -LiteralPath (Join-Path $HarnessDir 'cases') -Filter '*.toml')
+    foreach ($file in $files) {
+        $names += $file.BaseName
+        $text = [System.IO.File]::ReadAllText($file.FullName)
+        $platforms = [regex]::Match($text, '(?m)^platforms\s*=\s*["'']([^"'']*)["'']')
+        $notWindows = $platforms.Success -and -not ($platforms.Groups[1].Value -split '\s+' -ccontains 'windows')
+        $needsPrevious = [regex]::IsMatch($text, '(?m)^(first|second)_app\s*=\s*["'']previous["'']')
+        if ($notWindows -or $needsPrevious) { $skipped += $file.BaseName }
+    }
+    [Array]::Sort($skipped, [StringComparer]::Ordinal)
+    return @{ Count = $names.Count; Skipped = $skipped }
+}
+
 function Test-CaseFiles {
     $names = @(Get-SelectedCases 'all')
-    Assert-Equal 'number of cases' $names.Count 56
+    Assert-Equal 'number of cases' $names.Count (Get-ExpectedCaseCounts).Count
     foreach ($name in $names) {
         $case = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') ($name + '.toml'))
         $complete = ($null -ne $case) -and (Get-CaseValue $case 'input') -and (Get-CaseValue $case 'generate') -and (Get-CaseValue $case 'expect')
         Assert-Equal ('case reads: ' + $name) ([bool]$complete) $true
         Assert-Equal ('case keys have codes: ' + $name) (Test-CaseKeys $case) $true
     }
-    $xlsx = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'xlsx-save.toml')
+    $xlsx = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'xlsx-save-zip.toml')
     $matches4 = @(Get-CaseMatches $xlsx)
-    Assert-Equal 'xlsx-save has four matches' $matches4.Count 4
+    Assert-Equal 'xlsx-save-zip has four matches' $matches4.Count 4
     Assert-Equal 'matches come in order' $matches4[3] 'xl/sharedStrings.xml Harness75'
     Assert-Equal 'a single-quoted value is literal' (Get-CaseValue $xlsx 'match_1') 'xl/worksheets/sheet1.xml <c r="A1"[^>]*>[[:space:]]*<v>1234.5</v>'
     $emoji = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') 'txt-emoji.toml')
     Assert-Equal 'expect' (Get-ExpectedOutcome $emoji $false) 'rejected-with-dialog'
     Assert-Equal 'control_expect with -Control' (Get-ExpectedOutcome $emoji $true) 'opens-empty'
     Assert-Equal 'expect when the case has no control_expect' (Get-ExpectedOutcome $xlsx $true) 'saved-as-expected'
-    Assert-Equal 'a case without platforms runs on Windows' (Get-PlatformSkipReason $xlsx) ''
+    Assert-Equal 'a case without platforms runs on Windows' (Get-PlatformSkipReason @{}) ''
+    Assert-Equal 'a case for windows and macos runs on Windows' (Get-PlatformSkipReason $xlsx) ''
     Assert-Equal 'a case for linux is skipped on Windows' (Get-PlatformSkipReason @{ platforms = 'linux' }) 'the case is for linux'
     Assert-Equal 'a case for linux and windows runs on Windows' (Get-PlatformSkipReason @{ platforms = 'linux windows' }) ''
     $options = New-Options 'all' '' '' $true $false (Join-Path $Work 'options')
@@ -155,7 +175,7 @@ function Test-ByteChecks {
 
 function Test-ZipChecks([string]$inputs) {
     $docx = Join-Path (Join-Path $inputs 'docx-edit-save') 'edit.docx'
-    $xlsx = Join-Path (Join-Path $inputs 'xlsx-save') 'cells.xlsx'
+    $xlsx = Join-Path (Join-Path $inputs 'xlsx-save-zip') 'cells.xlsx'
     Assert-Equal 'docx part has a paragraph' (Test-ZipPartMatch $docx 'word/document.xml' 'Paragraph 2: the quick brown fox') $true
     Assert-Equal 'docx part lacks the typed word' (Test-ZipPartMatch $docx 'word/document.xml' 'Harness75edit') $false
     Assert-Equal 'a missing part does not match' (Test-ZipPartMatch $docx 'word/none.xml' 'Paragraph') $false
@@ -308,9 +328,113 @@ function Test-ShellPanels {
     Assert-Equal 'the Start menu is left alone unless -ClearDesktop is given' $ClearsDesktop $false
 }
 
+# The log of a pid that an earlier process had: only a log that began after
+# the harness started the app is its own.
+function Test-InstanceLogs {
+    $root = Get-TempRoot
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    $old = Join-Path $root 'js-debug-1700000001000-777.log'
+    $own = Join-Path $root 'js-debug-1700000060000-777.log'
+    [System.IO.File]::WriteAllText($old, '[EO] Document ready')
+    Assert-Equal 'log: without a recorded start, the newest of the pid' (Find-InstanceLog 777) $old
+    $LaunchedAt[777] = [long]1700000050000
+    Assert-Equal 'log: one of an earlier process with the pid is left out' (Find-InstanceLog 777) ''
+    [System.IO.File]::WriteAllText($own, '[STARTUP] begin')
+    Assert-Equal 'log: the one that began after the start' (Find-InstanceLog 777) $own
+    $LaunchedAt[777] = [long]1700000060500
+    Assert-Equal 'log: a second of margin for the clocks' (Find-InstanceLog 777) $own
+    Assert-Equal 'log: the start of a log name' (Get-LogStartMs 'js-debug-1700000060000-777.log') 1700000060000
+    $LaunchedAt.Remove(777)
+    Remove-Item -LiteralPath $old, $own -Force
+}
+
+# The keys of the Input domain for the key names of the case files, and the
+# events of a chord, with the commands to the page recorded instead of sent.
+function Test-CdpKeys {
+    $sentEvents = New-Object System.Collections.ArrayList
+    function Invoke-Cdp([string]$method, $params) {
+        $text = $method
+        if ($params.ContainsKey('type')) {
+            $text = $params['type'] + ' ' + $params['key'] + ' ' + $params['modifiers']
+            if ($params.ContainsKey('text')) { $text += ' text=' + $params['text'] }
+        }
+        [void]$sentEvents.Add($text)
+        return $null
+    }
+    Assert-Equal 'cdp key: End' ((Get-CdpKey 'End') -join ' ') 'End End 35'
+    Assert-Equal 'cdp key: Return' ((Get-CdpKey 'Return') -join ' ') 'Enter Enter 13'
+    Assert-Equal 'cdp key: a letter' ((Get-CdpKey 's') -join ' ') 's KeyS 83'
+    Assert-Equal 'cdp key: a digit' ((Get-CdpKey '7') -join ' ') '7 Digit7 55'
+    $refused = $false
+    try { [void](Get-CdpKey 'NoSuchKey') } catch { $refused = $true }
+    Assert-Equal 'cdp key: an unknown name is refused' $refused $true
+    Assert-Equal 'cdp chord: ctrl+s, keydown events' (Send-CdpChord 'ctrl+s') 2
+    Assert-Equal 'cdp chord: ctrl+s, events' ($sentEvents -join ', ') 'rawKeyDown Control 2, rawKeyDown s 2, keyUp s 2, keyUp Control 0'
+    $sentEvents.Clear()
+    [void](Send-CdpChord 'shift')
+    Assert-Equal 'cdp chord: a lone shift' ($sentEvents -join ', ') 'rawKeyDown Shift 0, keyUp Shift 0'
+    $sentEvents.Clear()
+    [void](Send-CdpChord 'shift+z')
+    Assert-Equal 'cdp chord: shift and a letter write it' ($sentEvents -join ', ') 'rawKeyDown Shift 8, keyDown z 8 text=Z, keyUp z 8, keyUp Shift 0'
+    $sentEvents.Clear()
+    [void](Send-CdpCharacter 'Z')
+    [void](Send-CdpCharacter ([char]0x0409))
+    Assert-Equal 'cdp text: a letter and a character of another script' ($sentEvents -join ', ') 'keyDown Z 0 text=Z, keyUp Z 0, Input.insertText'
+    Assert-Equal 'cdp: the port and its argument' (Get-CdpBrowserArguments) '--remote-debugging-port=9222'
+    Assert-Equal 'page input: keys unless told' (Get-PageInput) 'keys'
+    $env:HARNESS_PAGE_INPUT = 'cdp'
+    Assert-Equal 'page input: keys without the channel' (Get-PageInput) 'keys'
+    $Cdp.Enabled = $true
+    Assert-Equal 'page input: cdp with the channel' (Get-PageInput) 'cdp'
+    $Cdp.Broken = $true
+    Assert-Equal 'page input: keys once the channel is broken' (Get-PageInput) 'keys'
+    $Cdp.Enabled = $false
+    $Cdp.Broken = $false
+    Remove-Item -Path Env:HARNESS_PAGE_INPUT
+}
+
+# The JavaScript of a probe, and how a case is judged by what it answers.
+function Test-ProbeParts {
+    $expression = Get-ProbeExpression 'sheet-cells.js A1 B1'
+    Assert-Equal 'probe: the arguments of the call' $expression.Contains('    )(["A1", "B1"], editor, win, need);') $true
+    Assert-Equal 'probe: the function of the file' $expression.Contains('sheet-cells.js') $true
+    Assert-Equal 'probe: a file that is not there' (Get-ProbeExpression 'none.js') ''
+    $fakeAnswer = @{ Text = '' }
+    function Invoke-PageFunction($run, [string]$spec) { return $fakeAnswer.Text }
+    $run = New-Run 'probe'
+    $run.Dir = $Work
+    $run.Case = @{ probe = 'word-text.js'; probe_seconds = '0'; match_1 = '^text=a$'; match_2 = '^pages=1$' }
+    $fakeAnswer.Text = 'pages=1' + [char]10 + 'text=a'
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: every match' $run.Observed 'state-as-expected'
+    Assert-Equal 'probe: the state is kept' ([System.IO.File]::ReadAllText((Join-Path $Work 'state.txt'))) ('pages=1' + [char]10 + 'text=a' + [char]10)
+    $run = New-Run 'probe'
+    $run.Dir = $Work
+    $run.Case = @{ probe = 'word-text.js'; probe_seconds = '0'; match_1 = '^text=b$' }
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: a match missing' ($run.Observed + ' ' + $run.Detail.Contains('not found: ^text=b$')) 'state-mismatch True'
+    $fakeAnswer.Text = 'PROBE-ERROR no Asc.editor in the page'
+    $run.Detail = ''
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: an error of the page' ($run.Observed + ' ' + $run.Detail) 'probe-failed probe: PROBE-ERROR no Asc.editor in the page'
+    $run = New-Run 'probe'
+    $run.Case = @{ probe = 'word-text.js' }
+    Invoke-CaseProbe $run
+    Assert-Equal 'probe: a case without match_N' $run.Observed 'bad-case-file'
+    $fakeAnswer.Text = 'no asc_setBorderSide in the editor'
+    $run = New-Run 'do'
+    $run.Case = @{ do = 'sheet-style-border.js Totals left Medium 00B050' }
+    Assert-Equal 'do: an answer that is not OK' ((Invoke-CaseDo $run 'do').ToString() + ' ' + $run.Observed) 'False do-failed'
+    $fakeAnswer.Text = 'OK updated'
+    $run = New-Run 'do'
+    $run.Case = @{ do = 'word-update-fields.js' }
+    Assert-Equal 'do: OK' ((Invoke-CaseDo $run 'do').ToString() + ' ' + $run.Detail) 'True do: OK updated'
+    Assert-Equal 'do: a case without one goes on' (Invoke-CaseDo (New-Run 'none') 'do') $true
+}
+
 # --- a stand-in for the app -----------------------------------------------------
 
-$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; Session = ''; KeepsRecovery = $true }
+$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; OpenDialog = $false; Session = ''; KeepsRecovery = $true; Second = 0; SecondAlive = $false; SecondDialogs = @(); Scripts = @() }
 
 function Start-Sleep { }
 function Test-Windows { return $true }
@@ -318,12 +442,52 @@ function Stop-Harness([string]$message) { throw ('stopped: ' + $message) }
 function Get-AppExe { return (Join-Path $Work 'fake-app.exe') }
 function Get-InstalledVersion { return '0.0.0-selftest' }
 function Get-AppProcessIds { return @() }
-function Test-ProcessAlive([int]$processId) { return $Fake.Alive }
+function Enable-CdpForApps { }
+
+# The second app of an open-twice case lives apart from the first.
+function Test-ProcessAlive([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) { return $Fake.SecondAlive }
+    return $Fake.Alive
+}
 function Set-Foreground([IntPtr]$window) { return $true }
 function Click-WindowCenter([IntPtr]$window) { }
+function Click-WindowCorner([IntPtr]$window) { }
 function Click-YesButton([IntPtr]$dialog) { return $false }
-function Stop-ProcessTree([int]$processId) { $Fake.Alive = $false }
-function Get-Dialogs([int]$processId) { return $Fake.Dialogs }
+function Stop-ProcessTree([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) {
+        $Fake.SecondAlive = $false
+        $Fake.SecondDialogs = @()
+        return
+    }
+    $Fake.Alive = $false
+}
+function Get-Dialogs([int]$processId) {
+    if ($Fake.Second -and $processId -eq $Fake.Second) { return $Fake.SecondDialogs }
+    return $Fake.Dialogs
+}
+
+# The lines a probe of the case answers on a fixed build: each match_N made
+# into a line it matches.
+function Get-FakeState($case) {
+    $lines = @()
+    foreach ($pattern in (Get-CaseMatches $case)) {
+        $line = $pattern.TrimStart('^').TrimEnd('$').Replace('[0-9]+', '1')
+        $lines += [regex]::Replace($line, '\\(.)', '$1')
+    }
+    return ($lines -join [string][char]10)
+}
+
+# The page through the debugging channel: a `do` acts and answers OK, and
+# start-click.js opens the recovered document; a probe answers the state.
+function Invoke-PageFunction($run, [string]$spec) {
+    $name = @($spec -split '\s+')[0]
+    $Fake.Scripts += $name
+    if ($name -eq 'start-click.js') {
+        [System.IO.File]::AppendAllLines((Find-InstanceLog $run.ProcessId), [string[]]@('[RECOVER] load session=1', '[EO] Document ready: docType=word'))
+    }
+    if ('close-tip.js', 'start-click.js', 'word-update-fields.js', 'sheet-style-border.js' -contains $name) { return ('OK ' + $name) }
+    return (Get-FakeState $run.Case)
+}
 
 function Remove-FakeSession {
     if (-not $Fake.Session) { return }
@@ -346,10 +510,10 @@ function Stop-AppAbruptly([int]$processId) {
 }
 
 # What is typed in the document is recorded in its recovery session; what is
-# typed in the Save As dialog is not.
+# typed in the Save As or Open dialog is not.
 function Send-Text([string]$text) {
     $Fake.Typed += $text
-    if ($Fake.SaveDialog) { return }
+    if ($Fake.SaveDialog -or $Fake.OpenDialog) { return }
     $changes = Get-RecoveryChanges $Fake.Session
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $changes) | Out-Null
     [System.IO.File]::AppendAllText($changes, '"' + $text + '"')
@@ -377,11 +541,12 @@ function Save-Screenshot([string]$path) {
 }
 
 # The .docx inputs a fixed build refuses. Current builds open sheet-inside.docx.
-$FakeNeverOpens = @('encrypted.docx', 'plain-text.docx', 'sheet-inside.docx', 'truncated.docx')
+$FakeNeverOpens = @('document-cut.docx', 'document-missing.docx', 'document-text.docx', 'encrypted.docx', 'plain-text.docx', 'sheet-inside.docx', 'truncated.docx')
 
 # The error a fixed build refuses the file with, or nothing when it opens it.
 function Get-FakeOpenError([string]$name) {
     if ($FakeNeverOpens -contains $name) { return 'This file is not a valid .docx' }
+    if ($name -eq 'text-with-nul.txt') { return 'the file is not text' }
     if ($Fake.Refuses -and $name -like '*emoji*.txt') { return 'character above U+FFFF' }
     if ($Fake.Refuses -and $name -eq 'latin1.md') { return 'markdown-not-utf8: the file is not UTF-8' }
     return ''
@@ -398,6 +563,7 @@ function Get-FakeFailedLine([string]$name, [string]$openError) {
 # that fix, and a .md opens in the Markdown page, which logs only the
 # backend's line.
 function Start-App([string]$exe, [string]$file) {
+    if ($Fake.Alive -and $file -eq $Fake.File) { return (Start-FakeSecond $file) }
     $Fake.ProcessId++
     $Fake.Alive = $true
     $Fake.File = $file
@@ -421,6 +587,36 @@ function Start-App([string]$exe, [string]$file) {
     [System.IO.File]::WriteAllLines($log, [string[]]$lines)
     $Fake.Log = $log
     return $Fake.ProcessId
+}
+
+# A second app on the file the first has open: the backend refuses it and
+# shows its dialog.
+function Start-FakeSecond([string]$file) {
+    $Fake.ProcessId++
+    $Fake.Second = $Fake.ProcessId
+    $Fake.SecondAlive = $true
+    $Fake.SecondDialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]4; Title = 'Already open' })
+    $log = Join-Path (Get-TempRoot) ('js-debug-1700000000002-{0}.log' -f $Fake.Second)
+    [System.IO.File]::WriteAllLines($log, [string[]]@('[OPEN] the file is open in another window: ' + $file))
+    return $Fake.Second
+}
+
+# Ctrl+O on the start screen: the Open dialog. What is typed next is the
+# path it opens.
+function Open-FakeOpenDialog {
+    $Fake.OpenDialog = $true
+    $Fake.Typed = ''
+    $Fake.Dialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]5; Title = 'Open' })
+}
+
+# Return in the Open dialog: the document opens in the window of the start screen.
+function Open-FakeTyped {
+    $Fake.OpenDialog = $false
+    $Fake.File = $Fake.Typed
+    $Fake.Typed = ''
+    $Fake.Session = '1700000000001-{0}' -f $Fake.ProcessId
+    $log = Find-InstanceLog $Fake.ProcessId
+    [System.IO.File]::AppendAllLines($log, [string[]]@('[OPEN] success editor_bin=10 bytes media_files=0', ('[RECOVER] begin session=' + $Fake.Session + ' bytes=10'), '[EO] Document ready: docType=word'))
 }
 
 # The Markdown page writes the text it has, the same bytes without an edit,
@@ -458,11 +654,18 @@ function Save-FakeDocument {
         return
     }
     if ($name -like '*.docx') {
-        New-Zip $Fake.File @{ 'word/document.xml' = '<w:t>Paragraph 0: the quick brown fox</w:t><w:t>Paragraph 2: the quick brown fox' + $Fake.Typed + '</w:t>' }
+        New-Zip $Fake.File @{ 'word/document.xml' = '<w:t>Paragraph 0: the quick brown fox</w:t><w:t>Paragraph 1: the quick brown fox</w:t><w:t>Paragraph 2: the quick brown fox' + $Fake.Typed + '</w:t>' }
         return
     }
     if ($name -like '*.pptx') {
         New-Zip $Fake.File @{ 'ppt/slides/slide1.xml' = '<a:t>Harness slide text' + $Fake.Typed + '</a:t>' }
+        return
+    }
+    if ($name -like '*.ods') {
+        # Row 1 of the input, and the text typed in the first cell of row 2.
+        $first = '<table:table-row><table:table-cell office:value="1234.5"/><table:table-cell><text:p>Harness ODS text</text:p></table:table-cell></table:table-row>'
+        $second = '<table:table-row><table:table-cell><text:p>' + $Fake.Typed + '</text:p></table:table-cell></table:table-row>'
+        New-Zip $Fake.File @{ 'content.xml' = $first + $second }
         return
     }
     if ($name -like '*.od?') {
@@ -481,6 +684,14 @@ function Save-FakeDocument {
     }
     $row = '<row r="1"><c r="A1"><v>1234.5</v></c><c r="B1" s="1">  <v>1234.5</v></c><c r="C1" s="2"><v>46086</v></c></row>'
     New-Zip $Fake.File @{ 'xl/worksheets/sheet1.xml' = $row; 'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>' }
+}
+
+# The file name given to the Open or Save As dialog with window messages:
+# the stand-in takes it as the name typed and Return.
+function Submit-FileDialog([IntPtr]$dialog, [string]$path) {
+    $Fake.Typed = $path
+    Send-KeyChord ([int[]]@(0x0D))
+    return 'set: Edit id 1001'
 }
 
 # Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns.
@@ -504,9 +715,11 @@ function Send-KeyChord([int[]]$codes) {
     $chord = Format-Codes $codes
     $Fake.Chords += $chord
     if ($chord -eq '0D' -and $Fake.SaveDialog) { Save-FakeExport }
+    if ($chord -eq '0D' -and $Fake.OpenDialog) { Open-FakeTyped }
     if ($chord -eq '0D') { $Fake.Dialogs = @() }
     if ($chord -eq '11 53') { Save-FakeDocument }
     if ($chord -eq '11 10 53') { Open-FakeSaveDialog }
+    if ($chord -eq '11 4F') { Open-FakeOpenDialog }
 }
 
 function New-FakeOptions([string]$selection, [string]$inputs, [bool]$control, [string]$outName) {
@@ -532,11 +745,11 @@ function Test-FullRun([string]$inputs) {
         $wantedNotOk = 'docx-export-pdf=no-pdftotext xlsx-export-pdf=no-pdftotext'
     }
     Assert-Equal 'all: exit status' $status $wantedStatus
-    Assert-Equal 'all: cases in result.json' @($result.cases).Count 56
+    Assert-Equal 'all: cases in result.json' @($result.cases).Count (Get-ExpectedCaseCounts).Count
     # The cases that ask the page for its state or read the structure of a PDF are for Linux.
     $skipped = @($result.cases | Where-Object { $_.observed -eq 'skipped' } | ForEach-Object { $_.case })
-    Assert-Equal 'all: cases skipped on Windows' ($skipped -join ' ') 'docx-fonts-glyphs docx-recover-text docx-refused-start docx-symbols-export-pdf docx-toc-fields ods-column-width txt-big-emoji-end-linux txt-emoji-linux txt-utf16-bom-emoji-linux xlsx-cell-style-border-side xlsx-cell-style-state'
-    Assert-Equal 'all: a skipped case has no folder' (Test-Path -LiteralPath (Join-Path $options.Out 'docx-toc-fields')) $false
+    Assert-Equal 'all: cases skipped on Windows' ($skipped -join ' ') ((Get-ExpectedCaseCounts).Skipped -join ' ')
+    Assert-Equal 'all: a skipped case has no folder' (Test-Path -LiteralPath (Join-Path $options.Out 'docx-symbols-export-pdf')) $false
     $export = Join-Path (Join-Path $options.Out 'docx-export-pdf') 'exported.pdf'
     Assert-Equal 'all: the export of a case is a PDF' (Test-PdfHeader $export) $true
     Assert-Equal 'all: cases not ok' ($notOk -join ' ') $wantedNotOk
@@ -549,13 +762,21 @@ function Test-FullRun([string]$inputs) {
     Assert-Equal 'all: no screenshot for a case that is ok' ($null -eq $first.screenshot) $true
     Assert-Equal 'all: the log of a case is kept' (Test-Path -LiteralPath (Join-Path (Join-Path $options.Out 'csv-bmp') 'app.log')) $true
     Assert-Equal 'all: the app of the last case was closed' $Fake.Alive $false
+    $byName = @{}
+    foreach ($case in $result.cases) { $byName[$case.case] = $case.observed }
+    Assert-Equal 'all: open-twice, the second app refused' $byName['open-twice'] 'second-refused-open-elsewhere'
+    Assert-Equal 'all: Ctrl+O and the Open dialog' $byName['docx-open-dialog'] 'opens'
+    Assert-Equal 'all: a probe after Recover' $byName['docx-recover-text'] 'state-as-expected'
+    Assert-Equal 'all: a probe after a refused open' $byName['docx-refused-start'] 'state-as-expected'
+    Assert-Equal 'all: a do and a probe' $byName['xlsx-cell-style-border-side'] 'state-as-expected'
+    Assert-Equal 'all: the probe of a case is kept' (Test-Path -LiteralPath (Join-Path (Join-Path $options.Out 'docx-toc-fields') 'state.txt')) $true
 }
 
 function Test-KeysOfACase([string]$inputs) {
-    $options = New-FakeOptions 'xlsx-save' $inputs $false 'run-keys'
+    $options = New-FakeOptions 'xlsx-save-zip' $inputs $false 'run-keys'
     $status = Invoke-Harness $options
     Assert-Equal 'keys: exit status' $status 0
-    Assert-Equal 'keys: chords sent for xlsx-save' ($Fake.Chords -join ', ') '11 24, 28, 0D, 11 53'
+    Assert-Equal 'keys: chords sent for xlsx-save-zip' ($Fake.Chords -join ', ') '11 24, 28, 0D, 11 53'
 }
 
 # A Markdown case presses Edit with its keys, four Shift+Tab (10 09) and Space
@@ -613,7 +834,7 @@ function Test-ExportNotWritten([string]$inputs) {
     $only = (Read-Result $options).cases[0]
     Assert-Equal 'no export: exit status' $status 1
     Assert-Equal 'no export: observed' $only.observed 'export-not-written'
-    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 11 41, 0D'
+    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 0D'
 }
 
 function Test-RecoveryRun([string]$inputs) {
@@ -799,6 +1020,9 @@ Test-ZipChecks $TestInputs
 Test-PdfChecks
 Test-RecoverySignals
 Test-Json
+Test-InstanceLogs
+Test-CdpKeys
+Test-ProbeParts
 Test-OpenSignals
 Test-FullRun $TestInputs
 Test-KeysOfACase $TestInputs

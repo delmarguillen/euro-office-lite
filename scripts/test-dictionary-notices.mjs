@@ -110,6 +110,12 @@ const rustAliases = readHyphenationAliases(
 check(results, 'the aliases are read from the Rust table',
   JSON.stringify(rustAliases) === JSON.stringify([{ from: 'de_AT', to: 'de_DE' }, { from: 'nn_NO', to: 'nb_NO' }]));
 
+const rustfmtAliases = readHyphenationAliases(
+  'const HYPHENATION_ALIASES: &[(&str, &str)] =\n    &[("de_AT", "de_DE"), ("nn_NO", "nb_NO")];\n',
+);
+check(results, 'the aliases are read from the Rust table as rustfmt writes it on two lines',
+  JSON.stringify(rustfmtAliases) === JSON.stringify([{ from: 'de_AT', to: 'de_DE' }, { from: 'nn_NO', to: 'nb_NO' }]));
+
 const committed = await readFile(NOTICES_PATH, 'utf8').catch(() => null);
 check(results, 'the committed notices file is up to date (node scripts/dictionary-notices.mjs)',
   committed === await generateDictionaryNotices());

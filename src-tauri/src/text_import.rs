@@ -734,7 +734,9 @@ impl CopyFormat {
 // x2t 10.0.0.169 does not read from it on every system:
 // - A CSV reads whole from UTF-32 LE on Linux and macOS. On Windows it reads as
 //   an empty sheet, and whole from UTF-16 LE with a BOM without its final line
-//   break. On Linux it reads with other characters from UTF-32 BE.
+//   break. On Linux it reads with other characters from UTF-32 BE. On Windows
+//   a CSV whose copy with a BOM starts with "<" is read from UTF-16 LE without
+//   one, which the CSV reader takes the same way and libxml2 does not decode.
 // - A TXT reads whole from UTF-16 LE and BE without a BOM on Linux, and loses
 //   all but its first character with one. The x2t of Windows and of macOS has
 //   not been tried with them, so there the TXT is not opened: no format.
@@ -743,7 +745,7 @@ fn read_copy_formats(kind: TextKind, text: &str, platform: Platform) -> &'static
         return &[CopyFormat::Utf32Le, CopyFormat::Utf32Be];
     }
     match (kind, platform) {
-        (TextKind::Csv, Platform::Windows) => &[CopyFormat::Utf16LeWithBom],
+        (TextKind::Csv, Platform::Windows) => &[CopyFormat::Utf16LeWithBom, CopyFormat::Utf16LeWithoutBom],
         (TextKind::Csv, _) => &[CopyFormat::Utf32Le, CopyFormat::Utf16LeWithBom],
         (TextKind::Txt, Platform::Linux) => &[CopyFormat::Utf16LeWithoutBom, CopyFormat::Utf16BeWithoutBom],
         (TextKind::Txt, _) => &[],
@@ -787,15 +789,21 @@ fn write_utf32_text(copy: &Path, text: &str, format: CopyFormat) -> std::io::Res
     out.flush()
 }
 
-// `cut` is what final_break_to_cut has already cut from a UTF-8 original.
-fn write_text_copy(copy: &Path, text: &str, format: CopyFormat, cut: usize) -> std::io::Result<()> {
+// The text of the copy: a UTF-16 copy of a CSV goes without its final line
+// break. `cut` is what final_break_to_cut has already cut from a UTF-8 original.
+fn copy_text(text: &str, kind: TextKind, format: CopyFormat, cut: usize) -> &str {
+    let utf16 = matches!(format, CopyFormat::Utf16LeWithBom | CopyFormat::Utf16LeWithoutBom);
+    if kind != TextKind::Csv || !utf16 || cut != 0 {
+        return text;
+    }
+    without_final_break(text)
+}
+
+fn write_text_copy(copy: &Path, text: &str, kind: TextKind, format: CopyFormat, cut: usize) -> std::io::Result<()> {
+    let text = copy_text(text, kind, format, cut);
     match format {
         CopyFormat::Utf32Le | CopyFormat::Utf32Be => write_utf32_text(copy, text, format),
-        CopyFormat::Utf16LeWithoutBom | CopyFormat::Utf16BeWithoutBom => write_utf16_text(copy, text, format),
-        CopyFormat::Utf16LeWithBom => {
-            let text = if cut == 0 { without_final_break(text) } else { text };
-            write_utf16_text(copy, text, format)
-        }
+        _ => write_utf16_text(copy, text, format),
     }
 }
 
@@ -811,12 +819,13 @@ fn copy_signature(copy: &Path, format: CopyFormat) -> std::io::Result<Option<&'s
 fn write_copy_read_as_text(
     copy: &Path,
     text: &str,
+    kind: TextKind,
     formats: &[CopyFormat],
     cut: usize,
 ) -> std::io::Result<CopyFormat> {
     let mut read_as = "another format";
     for &format in formats {
-        remove_if_failed(copy, write_text_copy(copy, text, format, cut))?;
+        remove_if_failed(copy, write_text_copy(copy, text, kind, format, cut))?;
         let Some(found) = remove_if_failed(copy, copy_signature(copy, format))? else {
             return Ok(format);
         };
@@ -913,7 +922,7 @@ fn prepare_read_copy_on(
         return Ok(Some(ReadCopy { path: copy, options }));
     }
 
-    let format = write_copy_read_as_text(&copy, text, formats, cut)?;
+    let format = write_copy_read_as_text(&copy, text, kind, formats, cut)?;
     let options = TextOptions { encoding: format.encoding(), ..options };
     Ok(Some(ReadCopy { path: copy, options }))
 }
@@ -1843,10 +1852,17 @@ mod tests {
         let source = dir.join("lje-word.csv");
         let text = format!("\u{409}\u{443},\u{1F600}\n{WORD_2003_NAMESPACE},2\n");
         std::fs::write(&source, &text).unwrap();
-        for platform in [Platform::Windows, Platform::Macos, Platform::Linux] {
+        // The error names what the last copy tried reads as: on Windows the one
+        // without a BOM, whose 09 04 starts like an Excel sheet.
+        let cases = [
+            (Platform::Windows, "Excel 97-2003 without a container"),
+            (Platform::Macos, "an Office document in a single XML"),
+            (Platform::Linux, "an Office document in a single XML"),
+        ];
+        for (platform, expected) in cases {
             let error = try_prepared_on(&source, &temp, platform).expect_err("refused");
             let format = format_read_instead_of_text(&error);
-            assert_eq!(format, Some("an Office document in a single XML"), "{:?}", platform);
+            assert_eq!(format, Some(expected), "{:?}", platform);
             assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0, "no copy for x2t");
         }
         assert_eq!(std::fs::read(&source).unwrap(), text.as_bytes(), "the original is left alone");
@@ -1951,6 +1967,24 @@ mod tests {
         let options = csv(original.as_bytes());
         let written = format!("\u{FEFF}{}", original);
         assert_eq!(rebuild_csv(written.as_bytes(), options), original.as_bytes());
+    }
+
+    // x2t reads the copy with a BOM as HTML on Windows, and the one without a
+    // BOM as the CSV it is.
+    #[test]
+    fn on_windows_a_csv_outside_the_bmp_that_starts_with_markup_is_read_from_utf16_without_a_bom() {
+        let text = "<html>,x\nsmile,\u{1F600}\n";
+        let expected = utf16le("<html>,x\nsmile,\u{1F600}");
+        let originals = [
+            ("html-utf8.csv", text.as_bytes().to_vec()),
+            ("html-utf8-bom.csv", [UTF8_BOM, text.as_bytes()].concat()),
+            ("html-utf16.csv", utf16le_with_bom(text)),
+        ];
+        for (name, bytes) in originals {
+            let copy = copy_on(name, &bytes, Platform::Windows);
+            assert_eq!(copy, (ENCODING_UTF16_LE, expected.clone()), "{name}");
+            assert_eq!(copy_on(name, &bytes, Platform::Linux).0, ENCODING_UTF32_LE, "{name}");
+        }
     }
 
     #[test]

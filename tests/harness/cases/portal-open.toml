@@ -1,0 +1,14 @@
+# The Open dialog through the desktop portal (GTK_USE_PORTAL=1 on the bus of
+# the fake portal): Ctrl+O on the start screen, the portal answers with the
+# DOCX after 200 ms and the document opens in that window.
+description = "Portal: Ctrl+O on the start screen, the portal picks the DOCX; the document opens"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "dialog.docx"
+action = "start-open-dialog"
+keys_before = "ctrl+o"
+dialog = "portal-mock"
+portal_response = "file"
+portal_delay_ms = "200"
+expect = "opens"
+screenshot = "on-failure"

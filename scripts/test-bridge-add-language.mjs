@@ -172,4 +172,17 @@ async function addLanguage(env) {
   check(results, 'a cancelled dialog shows nothing', lang === null && env.messages.length === 0);
 }
 
+// "Add dictionary…" in the editor's no-dictionary tip reaches the bridge as a
+// desktop call, through the copy of AscDesktopEditor the editor frame gets.
+{
+  const env = await setup(['uk_UA']);
+  const lang = await env.bridge.run(
+    'var frameCopy = Object.assign({}, AscDesktopEditor); frameCopy.AddSpellCheckDictionary()');
+  env.bridge.stopTimers();
+  check(results, 'the editor tip runs the same import as the start screen',
+    lang === 'uk_UA' && env.imports.length === 1, `lang ${lang}, imports ${env.imports.length}`);
+  check(results, 'the editor tip announces the language like the start screen',
+    env.messages.length === 1 && env.messages[0].text === env.t('languageAdded').replace('{lang}', 'uk_UA'));
+}
+
 finish(results);

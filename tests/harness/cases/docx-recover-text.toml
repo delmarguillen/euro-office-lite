@@ -6,7 +6,7 @@
 description = "DOCX: type, kill the app, start it again and press Recover; the editor holds the typed text"
 generate = "mkdocx.py 2"
 input = "recover.docx"
-platforms = "linux"
+platforms = "linux windows"
 action = "edit-kill-recover"
 keys_before = "ctrl+End"
 type = " Harness75recover"

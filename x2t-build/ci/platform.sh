@@ -2,6 +2,8 @@
 # Writes to $GITHUB_ENV what depends on the platform: the system and the short name
 # of the architecture, the official zip with its sha256 and the name of our zip.
 # The sha256 are the ones scripts/get-x2t-ci.sh pins.
+# win_arm64 has no official zip in the release: ci/get-official.sh makes it from
+# the Desktop Editors zip of ONLYOFFICE, which DESKTOP_ZIP_URL and its sha256 name.
 # Usage: platform.sh PLATFORM
 set -euo pipefail
 case "$1" in
@@ -20,8 +22,13 @@ case "$1" in
     win_64)
         OS="windows"; ARCH="x64"
         SHA256="f7d0a6f1e467d04ffec3c1313acc53a80fca528c7667ad565362672d180cafe4" ;;
+    win_arm64)
+        OS="windows"; ARCH="arm64"
+        SHA256=""
+        DESKTOP_ZIP_URL="https://github.com/ONLYOFFICE/DesktopEditors/releases/download/v10.0.0/DesktopEditors_arm64.zip"
+        DESKTOP_ZIP_SHA256="02bb5cdf8458bbffac5c7d7c031cbbc98f839874babdb293cfee5aa32ede0e1e" ;;
     *)
-        echo "ERROR: unknown platform $1 (linux_64, linux_arm64, mac_64, mac_arm64 or win_64)" >&2
+        echo "ERROR: unknown platform $1 (linux_64, linux_arm64, mac_64, mac_arm64, win_64 or win_arm64)" >&2
         exit 1 ;;
 esac
 {
@@ -29,5 +36,7 @@ esac
     echo "ARCH=$ARCH"
     echo "OFFICIAL_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169.zip"
     echo "OFFICIAL_ZIP_SHA256=$SHA256"
-    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own2.zip"
+    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own3.zip"
+    echo "DESKTOP_ZIP_URL=${DESKTOP_ZIP_URL:-}"
+    echo "DESKTOP_ZIP_SHA256=${DESKTOP_ZIP_SHA256:-}"
 } >> "$GITHUB_ENV"

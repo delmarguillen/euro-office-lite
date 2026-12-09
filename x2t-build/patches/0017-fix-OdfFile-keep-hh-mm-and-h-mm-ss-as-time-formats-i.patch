@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Mon, 7 Dec 2026 21:00:54 +0000
+Subject: [PATCH 17/17] fix(OdfFile): keep hh:mm and [h]:mm:ss as time formats
+ in ODS
+
+XLSX to ODS and back. Two time formats came back as General, so that
+08:05 showed as 0.336805555555556:
+
+- hh:mm: a custom format is a time when it has three parts of a time
+  (hh, mm and ss). With two it was taken for no known type and got no
+  data style at all. mm:ss, which the reader writes as a custom format,
+  lost its style in the same way on the next save.
+- [h]:mm:ss: the bracket was written as text, "]:", and the value of
+  the cell, 1.25, as the date 1900-01-01T06:00:00. The reader drops the
+  format of a cell whose value type is not the type of its style, and
+  LibreOffice read the date as 2.25 and showed 54:00:00.
+
+Writer: a format with two parts of a time and no second part of a date
+is a time. [h], [m] and [s] become the plain part and
+number:truncate-on-overflow="false" on the time style, which is how ODF
+says that the first part is not taken modulo 24 or 60. A cell with a
+time format and a value of one day or more is written as a duration,
+office:time-value="PT30H00M00S", as LibreOffice writes it, instead of
+as a date.
+
+Reader: a time style with number:truncate-on-overflow="false" puts its
+first part in brackets, [h] or [hh].
+
+Tested with one cell for each of hh:mm:ss, h:mm:ss AM/PM, [h]:mm:ss,
+hh:mm, dd/mm/yyyy hh:mm, mm:ss and h:mm, through Editor.bin as the app
+saves: each format and value comes back from the ODS as from the XLSX
+(the reader still writes h as hh), and LibreOffice shows 30:00:00 and
+08:05. A workbook with 19 other common formats gives the same ODS.
+
+Origin: own
+---
+ OdfFile/Common/odf_date_time_utils.h          | 10 ++++--
+ OdfFile/Reader/Format/number_style.cpp        | 35 ++++++++++++++++++-
+ OdfFile/Reader/Format/number_style.h          |  2 ++
+ OdfFile/Writer/Format/number_style.cpp        |  1 +
+ OdfFile/Writer/Format/number_style.h          |  1 +
+ .../Format/odf_number_styles_context.cpp      | 16 +++++++++
+ 6 files changed, 62 insertions(+), 3 deletions(-)
+
+diff --git a/OdfFile/Common/odf_date_time_utils.h b/OdfFile/Common/odf_date_time_utils.h
+index d54126ae..7f88f241 100644
+--- a/OdfFile/Common/odf_date_time_utils.h
++++ b/OdfFile/Common/odf_date_time_utils.h
+@@ -289,12 +289,18 @@ inline bool convert_date_time(const std::wstring & oox_date_time, odf_types::off
+ 		nTime += 86400000;
+ 		--nDate;
+ 	}
+-	const bool bPT = (nDate < 1);	
++	// A cell with a time format holds a duration: 1.25 in [h]:mm:ss is 30:00:00, not a date.
++	const bool bDuration = (odf_type == odf_types::office_value_type::Time) && nDate >= 1;
++	const bool bPT = (nDate < 1) || bDuration;
+ 
+ 	std::wstring sDate, sTime;
+ 	bool res = true;
+ 
+-	if (nTime > 0)
++	if (bDuration)
++	{
++		sTime = convert_time((double)ms / 86400000., true);
++	}
++	else if (nTime > 0)
+ 	{
+ 		sTime = convert_time((double)nTime / 86400000., bPT);
+ 	}
+diff --git a/OdfFile/Reader/Format/number_style.cpp b/OdfFile/Reader/Format/number_style.cpp
+index 08928c6b..c49f1ea2 100644
+--- a/OdfFile/Reader/Format/number_style.cpp
++++ b/OdfFile/Reader/Format/number_style.cpp
+@@ -63,6 +63,24 @@ std::wstring number_style_base::get_style_name() const
+     return common_data_style_attlist_.style_name_.get_value_or(L"");
+ }
+ 
++namespace
++{
++// Hours, minutes or seconds: the parts of a time that truncate-on-overflow is about.
++bool is_time_part(const number_element * element)
++{
++    return dynamic_cast<const number_hours *>(element) ||
++           dynamic_cast<const number_minutes *>(element) ||
++           dynamic_cast<const number_seconds *>(element);
++}
++
++// A time style with truncate-on-overflow="false" shows its first part whole, as [h] does in OOXML.
++bool shows_elapsed_time(const number_style_base * style)
++{
++    const number_time_style * time_style = dynamic_cast<const number_time_style *>(style);
++    return time_style && time_style->number_truncate_on_overflow_ && !*time_style->number_truncate_on_overflow_;
++}
++}
++
+ void number_style_base::oox_convert_impl(oox::num_format_context & Context) 
+ {
+     std::wstring style_name = common_data_style_attlist_.style_name_.get_value_or(L"");
+@@ -96,6 +114,8 @@ void number_style_base::oox_convert_impl(oox::num_format_context & Context)
+     case typeNumberNumberStyle:		Context.type(odf_types::office_value_type::Float);			break;
+     }
+ 
++	bool elapsed = shows_elapsed_time(this);
++
+ 	for (size_t i = 0; i < content_.size(); i++)
+     {
+ 		number_style_base	*number_style_		= dynamic_cast<number_style_base *>	(content_[i].get());
+@@ -106,7 +126,19 @@ void number_style_base::oox_convert_impl(oox::num_format_context & Context)
+ 			Context.type(odf_types::office_value_type::Float);
+ 			number_style_->oox_convert(Context);
+ 		}
+-		if (number_element_)
++		if (number_element_ && elapsed && is_time_part(number_element_))
++		{
++			elapsed = false;
++
++			std::wostream & strm = Context.output();
++			strm << L"[";
++			if (number_hours * hours = dynamic_cast<number_hours *>(number_element_))
++				strm << (hours->is_long() ? L"hh" : L"h");
++			else
++				number_element_->oox_convert(Context);
++			strm << L"]";
++		}
++		else if (number_element_)
+ 		{
+ 			number_element_->oox_convert(Context);
+ 		}
+@@ -200,6 +232,7 @@ void number_date_style::add_attributes( const xml::attributes_wc_ptr & Attribute
+ void number_time_style::add_attributes( const xml::attributes_wc_ptr & Attributes )
+ {
+ 	CP_APPLY_ATTR(L"number:automatic-order", number_automatic_order_);
++	CP_APPLY_ATTR(L"number:truncate-on-overflow", number_truncate_on_overflow_);
+ 	
+ 	number_style_base::add_attributes(Attributes);
+ }
+diff --git a/OdfFile/Reader/Format/number_style.h b/OdfFile/Reader/Format/number_style.h
+index 22ccf888..c0beefcf 100644
+--- a/OdfFile/Reader/Format/number_style.h
++++ b/OdfFile/Reader/Format/number_style.h
+@@ -184,6 +184,7 @@ public:
+ 
+     virtual void add_attributes( const xml::attributes_wc_ptr & Attributes );
+ 	_CP_OPT(bool) number_automatic_order_;
++	_CP_OPT(bool) number_truncate_on_overflow_;
+ };
+ 
+ CP_REGISTER_OFFICE_ELEMENT2(number_time_style);
+@@ -566,6 +567,7 @@ public:
+     CPDOCCORE_OFFICE_DOCUMENT_IMPL_NAME_FUNCS_;
+ 
+     void oox_convert(oox::num_format_context & Context);
++    bool is_long() const { return number_style_.get_value_or(L"short") == L"long"; }
+ private:
+     virtual void add_attributes		( const xml::attributes_wc_ptr & Attributes );
+     virtual void add_child_element	( xml::sax * Reader, const std::wstring & Ns, const std::wstring & Name);
+diff --git a/OdfFile/Writer/Format/number_style.cpp b/OdfFile/Writer/Format/number_style.cpp
+index 93a2b2ef..78b8c802 100644
+--- a/OdfFile/Writer/Format/number_style.cpp
++++ b/OdfFile/Writer/Format/number_style.cpp
+@@ -103,6 +103,7 @@ void number_time_style::serialize(std::wostream & strm)
+ 		CP_XML_NODE_SIMPLE()
+         {  
+ 			CP_XML_ATTR_OPT(L"number:automatic-order", number_automatic_order_);
++			CP_XML_ATTR_OPT(L"number:truncate-on-overflow", number_truncate_on_overflow_);
+ 	
+ 			number_style_base::serialize(CP_GET_XML_NODE());	//attr
+ 			number_style_base::serialize(CP_XML_STREAM());		//nodes
+diff --git a/OdfFile/Writer/Format/number_style.h b/OdfFile/Writer/Format/number_style.h
+index 6abde1b2..ee4819da 100644
+--- a/OdfFile/Writer/Format/number_style.h
++++ b/OdfFile/Writer/Format/number_style.h
+@@ -176,6 +176,7 @@ public:
+     static const ElementType type = typeNumberTimeStyle;
+  
+ 	_CP_OPT(bool) number_automatic_order_;
++	_CP_OPT(odf_types::Bool) number_truncate_on_overflow_;
+ 
+ 	virtual void serialize(std::wostream & strm);
+ };
+diff --git a/OdfFile/Writer/Format/odf_number_styles_context.cpp b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+index a9ecb499..0c72466f 100644
+--- a/OdfFile/Writer/Format/odf_number_styles_context.cpp
++++ b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+@@ -859,6 +859,16 @@ void odf_number_styles_context::create_time_style(number_format_state & state, o
+ 	// state.language_code == L"F400")//System time format
+ 	std::wstring s = state.format_code[0];
+ 	XmlUtils::GetLower(s);
++
++	// Elapsed time, such as [h]:mm:ss: the first part is not taken modulo 24 or 60.
++	boost::wregex re_elapsed(L"\\[(h+|m+|s+)\\]");
++	if (boost::regex_search(s, re_elapsed))
++	{
++		s = boost::regex_replace(s, re_elapsed, L"$1");
++
++		number_time_style* time_style_ = dynamic_cast<number_time_style*>(root_elm.get());
++		if (time_style_) time_style_->number_truncate_on_overflow_ = odf_types::Bool(false);
++	}
+ 	
+ 	boost::wregex re(L"([a-zA-Z]+)(\\W+)");//(L"(\\w+)");
+ 	std::list<std::wstring> result;
+@@ -1015,6 +1025,12 @@ void odf_number_styles_context::detect_format(number_format_state & state)
+ 			state.ods_type = office_value_type::Time;
+ 			return;
+ 		}
++		// Two parts of a time, such as hh:mm, and no date: the minutes are the only part that can be a month.
++		if (b1 && result1.size() == 2 && !(b2 && result2.size() > 1))
++		{
++			state.ods_type = office_value_type::Time;
++			return;
++		}
+ 		if (b2 && result2.size() > 1)
+ 		{
+ 			state.ods_type = office_value_type::Date;
+-- 
+2.43.0
+

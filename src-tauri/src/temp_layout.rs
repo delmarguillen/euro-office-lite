@@ -1376,12 +1376,40 @@ const CACHE_ROOT_DIR: &str = "tmp";
 // %TEMP% and %LOCALAPPDATA% are already per user on Windows. Storage Sense
 // can delete the user's temporary files that are not in use, and the files
 // of an open document are not held open, so the root is in the app's cache
-// folder; %TEMP% is where earlier versions had it.
+// folder; %TEMP% is where earlier versions had it. A Store package uses its
+// own temporary folder instead.
 #[cfg(target_os = "windows")]
 pub fn temp_root(identifier: &str) -> Result<RootChoice, String> {
-    let in_temp = std::env::temp_dir().join("euro-office-lite");
+    let system_temp = std::env::temp_dir();
+    if let Some(temp_state) = crate::packaged::temp_state_dir() {
+        return Ok(packaged_temp_root(&temp_state, &system_temp, |dir| {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())
+        }));
+    }
+    let in_temp = system_temp.join("euro-office-lite");
     let in_cache = user_cache_dir().map(|cache| cache.join(identifier).join(CACHE_ROOT_DIR));
     Ok(choose_plain_root(&in_temp, in_cache.as_deref(), ensure_cache_dir))
+}
+
+// The root of a Store package: a folder in the package's TempState, which a
+// viewer outside the package can open. When that cannot be made, one in %TEMP%
+// that the installer version never uses.
+#[cfg(any(target_os = "windows", test))]
+pub fn packaged_temp_root(
+    temp_state: &Path,
+    system_temp: &Path,
+    ensure: impl Fn(&Path) -> Result<(), String>,
+) -> RootChoice {
+    let preferred = temp_state.join("euro-office-lite");
+    let fallback = system_temp.join("euro-office-lite-store");
+    match ensure(&preferred) {
+        Ok(()) => plain_root(&preferred, Some(&fallback)),
+        Err(reason) => {
+            let mut choice = plain_root(&fallback, Some(&preferred));
+            choice.note = Some(format!("{}: {}", preferred.display(), reason));
+            choice
+        }
+    }
 }
 
 // temp_root on Windows apart from the environment. The cache comes first

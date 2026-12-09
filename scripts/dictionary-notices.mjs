@@ -91,7 +91,7 @@ export function readProvenance(readme) {
 // The aliases are the Rust handler's table; reading it keeps the notices in
 // step with what the app actually serves under another name.
 export function readHyphenationAliases(rustSource) {
-  const table = /const HYPHENATION_ALIASES: &\[\(&str, &str\)\] = &\[([\s\S]*?)\];/.exec(rustSource);
+  const table = /const HYPHENATION_ALIASES: &\[\(&str, &str\)\] =\s*&\[([\s\S]*?)\];/.exec(rustSource);
   if (!table) throw new Error('HYPHENATION_ALIASES not found in src-tauri/src/dictionaries.rs');
   const pairs = [...table[1].matchAll(/\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*\)/g)];
   return pairs.map(([, from, to]) => ({ from, to }));

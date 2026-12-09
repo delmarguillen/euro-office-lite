@@ -7,7 +7,7 @@ description = "XLSX with cell styles: the editor holds each style with its font,
 generate = "mkxlsxstyles.py"
 input = "styles.xlsx"
 input_sha256 = "1e2e85487fb2f613a2509b45ce8a2d1ef894f0446d581578fa8ebaf1d7134a74"
-platforms = "linux"
+platforms = "linux windows"
 action = "open-probe"
 probe = "sheet-cells.js A1 B1 C1 D1 E1"
 match_1 = '^A1\.style=Normal$'

@@ -1,5 +1,8 @@
 # Open an ODS, type a label in A2, Ctrl+S: the app saves an .ods in place, and
 # the cells of row 1 keep their values.
+# Judged by element paths in content.xml (zip-xpath), which do not depend on
+# the order x2t writes attributes in, and validated by odfvalidator. Linux
+# only: see ods-open-zip for Windows and macOS.
 description = "ODS: open, type in A2, Ctrl+S; A1 and B1 keep their values"
 generate = "mkodf.py ods"
 input = "cells.ods"
@@ -8,9 +11,11 @@ action = "open-edit-save"
 keys_before = "ctrl+Home Down"
 type = "Harness75"
 keys_after = "Return"
-check = "zip-match"
-match_1 = 'content.xml office:value="1234.5"'
-match_2 = 'content.xml Harness ODS text'
-match_3 = 'content.xml Harness75'
+check = "zip-xpath"
+match_1 = "content.xml .//table:table/table:table-row[1]/table:table-cell[1][@office:value-type='float'][@office:value='1234.5']"
+match_2 = "content.xml .//table:table/table:table-row[1]/table:table-cell[2][@office:value-type='string']/text:p[.='Harness ODS text']"
+match_3 = "content.xml .//table:table/table:table-row[2]/table:table-cell[1]/text:p[.='Harness75']"
+validate = "odf"
+platforms = "linux"
 expect = "saved-as-expected"
 screenshot = "on-failure"

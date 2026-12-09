@@ -1,0 +1,25 @@
+{
+  "about": "QUnit failures of src/sdkjs/tests that scripts/sdkjs-qunit.mjs accepts. All of them also fail without patches/sdkjs. test is 'module > name' as the script prints it, or '*' for every test of the page and for the page not finishing.",
+  "known": [
+    {
+      "page": "word/js-api/js-api-forms.html",
+      "test": "*",
+      "reason": "Needs the sdkjs-forms addon (AscTest.JsApi.CreateTextForm), which the app does not build in. Upstream CI builds with --addon=sdkjs-forms."
+    },
+    {
+      "page": "oform/xml/oformXml.html",
+      "test": "*",
+      "reason": "Needs the sdkjs-forms addon (AscOForm), which the app does not build in. Upstream CI builds with --addon=sdkjs-forms."
+    },
+    {
+      "page": "word/custom-xml/custom-xml-ooxml.html",
+      "test": "*",
+      "reason": "Needs the sdkjs-ooxml addon (Doc.fromZip). runAll.js skips it for the same reason."
+    },
+    {
+      "page": "slide/shortcuts/shortcuts.html",
+      "test": "global failure",
+      "reason": "Uncaught TypeError while the page loads: Cannot set properties of undefined (setting '150929408'). runAll.js skips the page: 'fails with an uncaught \"Script error.\" -- under investigation'. Its other tests pass."
+    }
+  ]
+}

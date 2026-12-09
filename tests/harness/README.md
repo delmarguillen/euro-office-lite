@@ -15,10 +15,14 @@ Needs: `xvfb`, `openbox`, `xdotool`, `wmctrl`, `x11-utils`, `imagemagick`
 (screenshots), `unzip`, `python3` (input generators and the inspector
 client), `dbus-run-session`, `pdftotext` and `pdffonts` from `poppler-utils`
 and `mutool` from `mupdf-tools` (the `pdf-text` and `pdf-structure` checks),
+what `validators/install.sh` installs for the `validate` key and the
+`xlsx-model` check (see [Validators](#validators-linux)),
 and `sudo -n apt-get` when it has to install a package. The cases that ask
 the page for its state also need `ci/eo-inspect.py` of this repository, two
 folders above this one; `HARNESS_INSPECT` names it when the folder was
-copied without it.
+copied without it. The cases with the fake desktop portal need
+`dbus-daemon` and `python3-gi`; its self-test also opens a GTK file chooser
+(`gir1.2-gtk-3.0`).
 
 ## Use
 
@@ -67,17 +71,31 @@ artifact `harness-linux-<arch>-result-<attempt>` (`<arch>` is `x86_64` or
 `aarch64`), unless the harness could not run. A failed job also has
 `harness-linux-<arch>-diagnostics-<attempt>`: `apt.log` and, per case, the
 `app.log`, `app-restart.log`, `exported.txt`, `exported-state.txt`,
-`state.txt`, `probe.err` and `screen.png` it has. The job installs
-`poppler-utils` for `pdftotext` and `pdffonts` and `mupdf-tools` for
-`mutool`, and the log of the harness step says which of them the `pdf-text`
-and `pdf-structure` cases used.
+`state.txt`, `probe.err`, `screen.png`, `portal.log`, `portal.log.err` and
+`printed.txt` it has. The job installs
+`poppler-utils` for `pdftotext` and `pdffonts`, `mupdf-tools` for
+`mutool` and `python3-gi` and `gir1.2-gtk-3.0` for the fake portal, and the
+log of the harness step says which of them the `pdf-text`, `pdf-structure`
+and portal cases used.
 
 The jobs are red today because of known defects of the app (see
 [Cases](#cases)): `txt-emoji`, `txt-utf16-bom-emoji` and `txt-big-emoji-end`
 open instead of being refused, and `open-twice-before-previous` shows two
 versions with the same file open.
 
-By hand the workflow also takes `build_repository`, when the build run is in
+The job installs the validators before the self-test
+(`validators/install.sh`, into `$RUNNER_TEMP/validators`). After the cases,
+"Validate every saved document" runs `validators/validate.py` on every OOXML
+and ODF file a case saved (the copy in the folder of the case, when it is no
+longer its input) and writes the table of the findings by format and cause,
+with the time each validator took per file, to the job summary and to the
+artifact `harness-linux-<arch>-validators-<attempt>`, with the saved files.
+That step only reports; the cases with `validate` are the ones that fail.
+
+By hand the Linux workflow also takes `release` instead of `run_id`: the tag
+of a release of the public repository, whose `.deb` it tests (with
+`jobs = harness`; `fetch_release.py` checks its digest). The workflows also
+take `build_repository`, when the build run is in
 another repository than the one the workflow runs in; `cases`, to run some
 cases and not all; `jobs`, to run only `harness` or only `upgrade`; and
 `previous_release`, the release the upgrade test starts from and the cases
@@ -141,9 +159,28 @@ output of run.ps1 and, per case, the `app.log`, `app-restart.log`,
 `exported.txt` and `screen.png` it has. The output of run.ps1 says which
 `pdftotext` the `pdf-text` cases used.
 
-The jobs are red today because of known defects of the app, not of the
-harness: `csv-html-emoji` fails to open on Windows, and `docx-xlsx-content`
-opens instead of being refused. The cases stay as they are.
+Before the harness, a step runs `win\cdp-check.ps1` (see
+[The debugging channel](#the-debugging-channel-windows)).
+The workflow gives run.ps1 `HARNESS_PAGE_INPUT=cdp`; by hand it also takes
+`page_input` `keys`. A run of each can go at once: each has its own
+concurrency group.
+The job `selftest-windows` runs `selftest.ps1` in Windows PowerShell.
+
+The job `msix-windows` takes the artifact `msix-sideload-test` of the same
+build run instead: the sideload test packages, one `.msix` per architecture
+with a fixed test identity, and the `.cer` of the certificate they were
+signed with. `win\msix.ps1` trusts that certificate for the machine,
+installs the package of the machine's architecture with `Add-AppxPackage` and
+runs some cases with `run.ps1` against the installed package: with
+`HARNESS_PACKAGE` set to its family name, the harness starts the app with
+the package identity (`IApplicationActivationManager`), and reads its
+settings and logs from `%LOCALAPPDATA%\Packages\<family>\`. It then checks
+that every log says `packaged=<family>`, that nothing under the install
+folder changed, that the V8 caches are in the package, that the app's data
+is in the package's folder, and that none of the app's folders exists in the
+real `%APPDATA%` or `%LOCALAPPDATA%`. It runs on `windows-2025` and
+`windows-11-arm`; `msix.json`, with each check, and the `result.json` of the
+cases are in the artifact `msix-windows-<arch>-result-<attempt>`.
 
 ## Windows
 
@@ -220,9 +257,59 @@ case ok, 1 some case failed, 2 the harness could not run.
 - The 17 TXT, CSV, `docx-edit-save` and `xlsx-save` cases take under
   4 minutes: about 13 s per save, 2-3 s per refused file.
   The other cases have not been timed.
-- `csv-html-emoji` fails today on Windows: the app does not open the file,
-  a known defect of the app. With `docx-xlsx-content` (see [Cases](#cases)),
-  `run.ps1 all` exits 1.
+- The log of an app is `js-debug-<start ms>-<pid>.log`. Windows gives the
+  pid of an app that ended to a later process, so a log counts only when it
+  began after run.ps1 started that pid (one second of margin).
+- In a presentation the editor of a fresh profile shows a "New: GIF
+  playback in slideshow mode" tip over the slide, which takes the Ctrl+S
+  that follows. Before the click in the middle of the window and before
+  Ctrl+S, run.ps1 presses its button through the page (`probes/close-tip.js`),
+  by its class and not by its label.
+- On windows-11-arm a console of `wsl.exe` ("Windows Subsystem for Linux
+  must be updated ... Press any key") can open at any moment and take the
+  foreground and the keys of a case. With `-ClearDesktop`, before taking the
+  foreground for the app, run.ps1 and upgrade.ps1 end any `wsl.exe`.
+
+### The debugging channel (Windows)
+
+run.ps1 starts every app with
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+(`HARNESS_CDP_PORT` changes the port): WebView2 adds it to the arguments of
+its browser process, and the page answers the Chrome DevTools Protocol on
+127.0.0.1. The app needs no change for it. `win\cdp.ps1` is the client:
+`Runtime.evaluate` and the `Input` domain over the `ClientWebSocket` of .NET,
+so the machine still needs nothing but PowerShell. The port is the same for
+every case: the browser process of WebView2 can outlive its app for a
+moment, and an app started on the same data folder with other arguments
+would not get its view.
+
+- The cases with a probe run as on Linux (see
+  [The state of the page](#the-state-of-the-page-linux-and-windows)), with
+  the same files of `probes/`.
+- `HARNESS_PAGE_INPUT=cdp`: the click, the keys and the text of a case go
+  to the page through the `Input` domain, not to the foreground window, and
+  need no foreground. Native dialogs still get keys and window messages.
+  Without it (`keys`, the default of run.ps1), or once the channel is found
+  broken, keys go to the foreground window. The workflow uses `cdp`: a
+  window that takes the foreground in the middle of a case, as the console
+  of `wsl.exe` on windows-11-arm, no longer takes its keys.
+- With the channel, every edit and every Ctrl+S notes in the detail of the
+  case, and in the output of run.ps1, how many keydown events were sent,
+  how many the page and its editor got (a listener of the capture phase),
+  whether they have the focus, and where the foreground went:
+  `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
+- The browser process of WebView2 can outlive its app and keep files of
+  its data folder open: before it removes the state, upgrade.ps1 waits 20 s
+  for it and then ends it.
+- WebView2 ignores the variable in an elevated process.
+  `win\cdp-check.ps1 [-Installer FILE] [-Port N] [-TryPolicy]` starts the
+  app once with no document and prints `/json/version`, `/json/list`, the
+  address the port listens on, the command line of the browser process,
+  whether the shell is elevated and what the page answers. `-TryPolicy`
+  then tries the policy `AdditionalBrowserArguments` of
+  `HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2`, with the name of the
+  exe, and leaves it set when it works. Exit status 0 when the page answers
+  on loopback only.
 
 ## macOS
 
@@ -281,10 +368,18 @@ Exit status as in run.sh.
   `"observed": "skipped"`, `"skipped": true` and the key in `detail`. No case
   is skipped for its keys today.
 - Dialogs are the windows of the app that are not `AXStandardWindow`, and
-  their sheets (`mac/windows.applescript`).
-- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and the
-  name into the name field: a `/` typed into the name field opens Go to
-  Folder by itself.
+  their sheets (`mac/windows.applescript`). A sheet, an alert or a file panel
+  often has no name: its text is then the values of its static texts and the
+  names of its buttons, as "Could not open file / This file is already open
+  in another window. … / OK", from the elements four levels down, whatever
+  their class.
+- Save As to PDF types the folder into Go to Folder (Cmd+Shift+G) and
+  writes the name into the name field through System Events
+  (`mac/save-name.applescript`): a `/` typed into the name field opens Go to
+  Folder by itself, and after Go to Folder Cmd+A does not reach the field,
+  which then takes the typed name over the old one without its extension
+  (`exported.pdf.docx`). When the field cannot be written, the name is typed
+  over a Cmd+A and the log says so.
 - The app is closed with `quit` through AppleScript, then `kill` and
   `kill -9` when it is still there after 20 s and 10 s. `edit-kill-recover`
   kills it with `kill -9` as on Linux.
@@ -312,14 +407,17 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux)) |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)), and on Linux `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
+| `dialog_match` | optional, for `open-export-pdf`, `open-twice` and `start-open-dialog`: an extended regex the text of the dialog the case waits for must contain. Other windows of the app are passed over, and the case goes on as if they were not there. The text is the title of the window on Linux and, on macOS, its name, the values of its static texts and the names of its buttons (`mac/windows.applescript`). run.ps1 does not read it |
 | `button` | optional, for the same actions: the label of a button of the page, pressed after the click and before `keys_before`. macOS finds it by its accessible name through System Events. Linux, which has no accessibility bus on the runner, and Windows, where UI Automation does not find the buttons of the page in WebView2, press it with the keys `button_keys` in `lib.sh` and `Get-ButtonKeys` in `win/lib.ps1` give for that label |
-| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`; for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure` |
+| `check` | how a saved file is judged: `same-text`, `expected-bytes` or `zip-match`, and on Linux `xlsx-model` and `zip-xpath` (see [Validators](#validators-linux)); for `open-export-pdf`, `pdf-text` or, on Linux, `pdf-structure`; for `open-save-as`, `zip-match`; for `open-print`, `pdf-text` |
+| `dialog`, `portal_response`, `portal_file`, `portal_delay_ms`, `save_as` | on Linux: the native dialog answered by a fake desktop portal, and the name Save As gives (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
-| `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure` and for a `probe`: `REGEX`, an extended regex a line of the state must contain. A case judged by a state needs at least one |
-| `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux)) |
+| `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure`, `xlsx-model` and for a `probe`: `REGEX`, an extended regex a line of the state must contain; for `zip-xpath`: `PART PATH`, an ElementTree path that must find an element of the part. A case judged by a state needs at least one |
+| `validate` | optional, with `zip-match`, `xlsx-model` or `zip-xpath`, on Linux: `ooxml` or `odf`. Once the check passed, the saved file goes through that validator, and a finding `validators/known.tsv` does not have fails the case |
+| `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux and Windows: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `platforms` | optional: the systems the case is for, among `linux`, `windows` and `macos`, separated by spaces. Without it the case is for every system. On another system the case is skipped: `"ok": true`, `"observed": "skipped"`, `"skipped": true`, with the reason in `detail`, and the app is not started |
 | `expect` | the outcome that makes the case ok |
 | `control_expect` | optional: the outcome with `--control`, for a build without the fix. A case written with the result of today, because its fix is in a branch that is not merged, has there the outcome of a build with the fix, and its comment says what to change when the branch is merged |
@@ -342,7 +440,16 @@ Outcomes:
   or is something else.
 - `saved-as-expected`, `saved-changed` (`expected-bytes`): the saved file is
   byte for byte the expected one, or not.
-- `saved-as-expected`, `saved-missing-content` (`zip-match`).
+- `saved-as-expected`, `saved-missing-content` (`zip-match`, `xlsx-model`,
+  `zip-xpath`). `model-failed`: openpyxl could not read the file, or the case
+  has no `match_N`. `xpath-failed`: a part is missing or is not XML, or a path
+  does not read.
+- `saved-invalid` (`validate`): the check passed and the validator found
+  something `validators/known.tsv` does not have, or could not read the file;
+  `detail` names the first three. `no-validator`: `validate.py` found no
+  validator under `$HARNESS_VALIDATORS`. A case that passes says in `detail`
+  the causes of its known findings. On Windows and macOS `validate` is not
+  run, and `detail` says so.
 - `save-not-written`: within 30 s Ctrl+S neither changed the file nor, for a
   `.md`, left a new `[SAVE] markdown` line in the log. The editors do not
   write a document with no changes, so a case that needs a save types
@@ -386,6 +493,27 @@ Outcomes:
   document has no `[RECOVER] candidates=N` within 60 s. `open-no-dialog`: no
   Open dialog after the key was pressed three times. On Windows also `open-dialog-stays`:
   the dialog was still there 20 s after the path was typed.
+- `saved-as-expected`, `saved-missing-content` (`open-save-as`, `zip-match`)
+  as for a save; `save-as-asked`: a dialog of the app came up instead of the
+  file. `export-no-dialog` and `export-not-written` as for the PDF export.
+- With the fake portal (`dialog = "portal-mock"`): `portal-not-used`, the
+  dialog of GTK opened instead of a call to the portal; `portal-not-started`,
+  the bus or the fake portal did not start. After an answer with no file
+  (`portal_response` `cancel` or `empty`): `kept-without-file`, the app is
+  still there, opened and wrote nothing, and the keys of the action asked the
+  portal a second time; `crashed-without-file`, the app ended;
+  `stuck-without-file`, it did not ask again; `opened-without-file`,
+  `wrote-without-file`.
+- `printed-as-expected`, `printed-missing-content`, `printed-not-pdf`
+  (`open-print`): as for `pdf-text`, on the PDF that Print handed the
+  portal. `print-no-dialog`: no PreparePrint within 120 s of Ctrl+P.
+  `print-not-sent`: the dialog was accepted and no Print followed within
+  60 s; `print-empty`: it handed over an empty file. `print-cancelled`: the
+  dialog was cancelled, the log says so and nothing went to Print or to the
+  PDF viewer; else `printed-after-cancel`, `viewer-after-cancel` or
+  `print-cancel-not-logged`. `open-print-twice` also:
+  `second-print-not-refused`, `second-print-refused-without-dialog`,
+  `second-print-asked`.
 - `skipped`: the case is not for this system (`platforms`), or needs
   `--previous` and has none.
 - `open-timeout`, `launch-failed`, `no-input`, `bad-case-file`.
@@ -408,7 +536,7 @@ It kills the app (`kill -9`, `Stop-Process -Force`) and starts it again with
 no document; the log of that second start is `app-restart.log`. The case is
 judged by the `[RECOVER] candidates=N` line the start screen leaves there.
 Without a `probe` it does not press Recover, so it does not show that the
-typed text comes back; with one, on Linux, it does (see below). The second
+typed text comes back; with one, on Linux and Windows, it does (see below). The second
 app is closed and the recovery folder is emptied, as after every case.
 
 ### A second window on the same file
@@ -445,12 +573,85 @@ window, as for `open`.
   seconds later gets a second one.
 - Windows: the click is near the top left corner, under the title bar: the
   bottom of the window can be under the taskbar. The path goes into the
-  name field of the dialog.
+  name field of the dialog with window messages: one `WM_CHAR` per
+  character to its first visible Edit (with `WM_SETTEXT` alone the Save As
+  dialog keeps the name it offered), then `WM_COMMAND` with the id of its default button
+  (IDOK), whatever its label. No key and no foreground are needed. Typed
+  keys are the fallback, and the detail of the case says which was used.
+  The Save As dialog of `open-export-pdf` gets its name the same way.
 - macOS: the click is near the top left corner (`mac/corner.applescript`);
   the path goes into Go to Folder (Cmd+Shift+G), which selects the file,
   and a second Return opens it.
 
-### The state of the page (Linux)
+### Dialogs through the desktop portal (Linux)
+
+Inside a Flatpak the file dialogs and the print dialog of the app go through
+the desktop portal (`org.freedesktop.portal.*`). A case with
+`dialog = "portal-mock"` makes the app use it outside a Flatpak too, against
+a fake portal that answers by itself, with no window and no key:
+
+- The case gets a session bus of its own, from `portal/bus.conf`: it starts
+  no service on demand, so a call to any other service fails at once.
+  `portal/fake_portal.py` owns `org.freedesktop.portal.Desktop` there.
+- The app is started on that bus instead of the one `dbus-run-session` gives
+  it, with `GTK_USE_PORTAL=1`: rfd opens a `GtkFileChooserNative`, and GTK
+  3.24 sends it to the portal when that variable is 1, as it does inside a
+  sandbox. The print dialog is the app's own call to
+  `org.freedesktop.portal.Print` (`src-tauri/src/print_portal.rs`), which it
+  makes with or without the variable.
+- GLib then takes the proxy and the state of the network from the portal
+  too, as in a Flatpak: GLib 2.72 (Ubuntu 22.04) by `GTK_USE_PORTAL`, GLib
+  2.76 and later by `GIO_USE_PORTALS`, which the case also sets. The fake
+  portal answers no proxy and a network that is up: without that, the remote
+  inspector of WebKit does not connect on Ubuntu 22.04.
+- The portal writes each call and each answer to `portal.log` in the folder
+  of the case, and the case waits for those lines instead of a window.
+  Without the call, a dialog of GTK is a portal that was not used
+  (`portal-not-used`), never a pass.
+
+| key | meaning |
+|---|---|
+| `dialog` | `portal-mock`; the only value |
+| `portal_response` | what the file chooser answers: `file` (the default: the file the action would type into the dialog), `empty` (success with an empty `uris`, what the portal of a Flatpak without its document portal sends, #85) or `cancel`. `cancel` also cancels the print dialog, which is accepted otherwise |
+| `portal_file` | optional: the name, in the folder of the case, the file chooser answers with instead; `.` is that folder |
+| `portal_delay_ms` | how long the portal waits before it answers, 0 by default |
+| `save_as` | for `open-save-as`: the name Save As gives, in the folder of the case; its extension picks the format |
+
+The actions answer as they would through the dialog of GTK: Open from the
+start screen gets the input, the PDF export `exported.pdf` and
+`open-save-as` the name of `save_as`. After an answer with no file, the case
+waits 3 s, presses the keys of the action again and needs a second call: an
+app that stopped taking keys is not one that took the answer.
+
+- `open-save-as`: Ctrl+Shift+S, and the name of `save_as`. Without the fake
+  portal it is typed into the dialog of GTK, as for the PDF export.
+- `open-print`: Ctrl+P prints without the panel. The app writes the PDF, then
+  calls PreparePrint; the fake portal accepts with a token and keeps the file
+  that Print hands over as `printed.pdf`, judged by `pdf-text`
+  (`printed.txt` keeps its text).
+- `open-print-twice`: Ctrl+P a second time while the print dialog of the
+  first is up (a `portal_delay_ms` of a few seconds keeps it there). The app
+  must refuse it with its notice and not call PreparePrint again; the notice
+  is closed, and the first print must then print.
+- `start-probe`: the app starts with no document; on its start screen, the
+  `do` of the case, then its probe (see [The state of the page](#the-state-of-the-page-linux-and-windows)).
+  `portal-pick-folder` presses Choose of the documents folder with
+  `start-choose-folder.js`, the portal answers the folder of the case
+  (`portal_file = "."`) and `start-folders.js` reads the folder the settings
+  show.
+
+A portal case keeps `default-folders.json` of the config folder of the app
+and puts it back after the case, as it was or absent: `backup.sh` does not
+save it, and the folder dialog changes it.
+
+`selftest.sh` checks the fake portal without the app
+(`portal/test_fake_portal.py`): the calls as `print_portal.rs` makes them,
+the delay, a bus that starts nothing, and, with `Xvfb` and the GTK 3 of
+`python3-gi`, a `GtkFileChooserNative` with `GTK_USE_PORTAL=1` that opens,
+saves, picks a folder, is cancelled and gets an empty `uris`. It also checks
+what run.sh makes of each answer, with the app replaced by stubs.
+
+### The state of the page (Linux and Windows)
 
 A case with a `probe` asks the page of the app what it holds, through the
 remote inspector of WebKitGTK: the app is started with
@@ -458,10 +659,12 @@ remote inspector of WebKitGTK: the app is started with
 interface (ports `$HARNESS_INSPECT_SOCKET_PORT` and `$HARNESS_INSPECT_PORT`,
 2999 and 3000 by default), and `evaluate.py` evaluates JavaScript in its
 page with the protocol code of `ci/eo-inspect.py`. The app needs no change
-for it, and only a case with a `probe` is started that way. The case is
+for it, and only a case with a `probe`, or one that types into a
+presentation, is started that way. The case is
 judged by lines of text the page gives, not by the bytes of a saved file and
-not by a screenshot. Windows and macOS have no such channel: these cases
-have `platforms = "linux"`.
+not by a screenshot. On Windows the same functions go through the debugging
+channel of WebView2 (see [The debugging channel](#the-debugging-channel-windows)).
+macOS has no such channel: these cases are for `linux`, `windows` or both.
 
 | key | meaning |
 |---|---|
@@ -478,6 +681,11 @@ have `platforms = "linux"`.
 - `edit-kill-recover` with a `probe`: once the start screen has the document
   to offer, `do_after_restart` presses Recover, the case waits for the
   editor and the probe asks it for the document.
+- A case that types into a presentation: the editor of a fresh profile shows
+  a "New: GIF playback in slideshow mode" tip over the slide, which takes the
+  click and the keys. Before the click in the middle of the window,
+  `focus_document` presses its "Got it" with `press-tip.js`, as the macOS
+  harness does by its accessible name.
 
 A probe reads names of sdkjs that are not a public API. It takes each of
 them with `need(ROOT, "a.b")`, which throws an error that names the first
@@ -515,6 +723,8 @@ start-screen.js            start=shown                      or hidden behind an 
                            recover=hidden                   or shown
                            recover.items=0
                            recover.item=NAME                one line per document offered
+start-folders.js           documents.folder=PATH            empty when none is set
+                           templates.folder=PATH
 ```
 
 | probe | answers |
@@ -526,6 +736,75 @@ start-screen.js            start=shown                      or hidden behind an 
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
+| `press-tip.js LABEL` | for the harness: presses the button of the tip shown over the editor, when its text is LABEL (`+` for a space) |
+| `close-tip.js` | Windows, before typing: presses the button of every tip the editor shows over the document |
+| `start-folders.js` | the default folders the settings of the start screen show |
+| `start-choose-folder.js documents\|templates` | for `do`: presses Choose of that default folder, which opens the folder dialog |
+
+### Validators (Linux)
+
+The second check of a saved file: whether other programs can read it. It
+does not compare the file with what was typed; the check of the case does.
+
+```
+validators/install.sh ~/eol-validators          # once; $HARNESS_VALIDATORS names the folder
+python3 validators/validate.py --summary table.md saved.docx saved.ods
+```
+
+`install.sh` puts in the folder, each at a fixed version and checked by its
+sha256, and nothing else: `bin/ooxml-validator`, OOXML-Validator v2.1.6 (the
+`OpenXmlValidator` of the Open XML SDK) from its GitHub release, through
+`fetch_release.py`; `bin/odfvalidator`, odfvalidator 0.13.0 of the ODF
+Toolkit from Maven Central, which needs java 11 or later; and `bin/python`,
+python3 with openpyxl 3.1.5 (`validators/requirements.txt`, pip with
+`--require-hashes`). Linux x64 and arm64 only.
+
+`validate.py FILE...` takes each file by its extension: DOCX, XLSX, PPTX and
+their templates to OOXML-Validator, checked as `Microsoft365`; ODT, ODS, ODP
+and theirs to odfvalidator with `-e` (extended conformance, which allows the
+`loext:` and `calcext:` LibreOffice writes) and `-w`. Before either, the
+package must be a whole ZIP with every CRC right and the parts every document
+has: odfvalidator reads a ZIP cut after its first parts and finds nothing
+wrong. It prints one line per finding: file, `known` or `new`, cause, tool,
+part, where (the XPath OOXML-Validator gives, without indices, or `-`), rule
+and message. Exit status: 0 no new finding, 1 some, 2 no
+validator.
+
+`validators/known.tsv` lists what x2t writes in every save of that kind, one
+line per rule of a cause: tool, formats, part and where (fnmatch), rule (the
+`Id` of OOXML-Validator, the severity of odfvalidator, or `*`), a Python regex
+the whole message must match, the cause, the reason and an issue. The lines of
+one cause give one reason. A finding no
+line covers is new, and so is a file the validator could not read (a Fatal
+of odfvalidator, a package that is not whole), whatever the list says.
+`--summary` lists the lines no file showed, to be removed.
+
+Two checks read the saved file with a second implementation instead of
+regexes on the XML, which depend on the order x2t writes attributes in:
+
+- `xlsx-model`: `xlsx_model.py` gives what openpyxl reads, one `key=value`
+  per line, kept as `model.txt` in the folder of the case; each `match_N` is
+  an extended regex a line must contain. Cells of the first sheet are named
+  `A1`, of the others `Sheet!A1`; an indexed colour reads as the ARGB of the
+  palette, as x2t writes a colour of the default palette by its index.
+
+  ```
+  A1.value=1234.5   A1.type=n   A1.style=Totals   A1.font=Arial 14 bold
+  A1.font.color=FF0000FF   A1.format=#,##0.00   A1.fill=FFFFFF00
+  A1.border.bottom=thin FFFF0000   A1.align=center top wrap   col.B.width=12.5
+  style.Totals.builtin=none   style.Totals.font=...   (and the other keys of a cell)
+  ```
+- `zip-xpath`: `zip_xpath.py` looks for each `PART PATH`, a path of the XPath
+  subset of Python's ElementTree relative to the root of the part, with the
+  prefixes it lists (`w`, `x`, `p`, `a`, `office`, `table`, `text`, `style`
+  and others): `content.xml .//table:table-row[1]/table:table-cell[1][@office:value='1234.5']`.
+  It needs nothing but python3.
+
+Both are for Linux alone today: `win/run.ps1` reads neither, and the macOS
+job installs no openpyxl. `xlsx-save`, `xlsx-cell-style-roundtrip` and
+`ods-open` use them, and their former form with regexes stays for Windows
+and macOS as `xlsx-save-zip`, `xlsx-cell-style-roundtrip-zip` and
+`ods-open-zip`, to merge when those systems read the new checks.
 
 ### The structure of a PDF (Linux)
 
@@ -588,6 +867,12 @@ kept their own, and 0.18.6 announces its file in the cache folder. The case
 stays red until the installed app is also seen by earlier versions; its
 `control_expect` is what happens today.
 
+The cases that save a DOCX, PPTX, XLSX, ODT, ODP or ODS (`docx-edit-save`,
+`docx-empty`, `open-twice`, `pptx-edit-save`, `xlsx-save`,
+`xlsx-cell-style-roundtrip`, `odt-open`, `odp-open`, `ods-open` and
+`ods-column-without-style`) also have `validate`: on Linux, a finding of the
+validators that `validators/known.tsv` does not have fails them.
+
 One case is written with the result of today, and is ok with it:
 `ods-column-width`, a known defect with no fix yet. It fails when its fix
 arrives, and the comment of its file says what to change then. Its
@@ -610,14 +895,15 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
 | `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
-| `docx-plain-background` (Linux) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
+| `docx-fonts-glyphs-windows` (Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is not asked for: Windows scans it only when no font of the system has the emoji |
+| `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
 | `docx-plain-text` | `.docx` that holds plain text | refused with the open error dialog, file unchanged |
 | `docx-recover` | DOCX with two paragraphs | after typing and a kill, the next start gets the document to offer for recovery |
-| `docx-recover-text` (Linux) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
-| `docx-refused-start` (Linux) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown with its gradients, takes clicks, holds no editor and offers nothing to recover |
+| `docx-recover-text` (Linux, Windows) | the DOCX of `docx-recover` | after typing, a kill and Recover pressed on the start screen, the editor holds the typed text after the text of the file |
+| `docx-refused-start` (Linux, Windows) | the DOCX of `docx-truncated-zip` | refused with the open error dialog; with the dialog closed the start screen is shown with its gradients, takes clicks, holds no editor and offers nothing to recover |
 | `docx-symbols-export-pdf` (Linux) | DOCX in Liberation Sans with U+263A, U+2192, U+2713 and two emoji (`gen/mkdocxsymbols.py`) | the exported PDF embeds Liberation Sans as a subset that maps to Unicode, leaves no font out, has no glyph 0 and has U+263A and U+2192 in its text |
-| `docx-toc-fields` (Linux) | DOCX with a table of contents, two numbered headings in sections numbered in roman and arabic, and a caption `STYLEREF 1 \s`-`SEQ` (`gen/mkdocxtoc.py`) | after the fields are updated the headings are numbered 1 and 2, the second is on page 1 and the caption reads `Figure 2-1`. Today: the contents give the page of the first heading as `2`, not `ii` |
+| `docx-toc-fields` (Linux, Windows) | DOCX with a table of contents, two numbered headings in sections numbered in roman and arabic, and a caption `STYLEREF 1 \s`-`SEQ` (`gen/mkdocxtoc.py`) | after the fields are updated the headings are numbered 1 and 2, the second is on page 1 and the caption reads `Figure 2-1`. Today: the contents give the page of the first heading as `2`, not `ii` |
 | `docx-truncated-zip` | the first half of a DOCX: a ZIP without its central directory | refused with the open error dialog, file unchanged |
 | `docx-xlsx-content` | `.docx` that is an XLSX | refused with the open error dialog, file unchanged |
 | `dotx-open` | DOTX template with one paragraph | opens |
@@ -628,9 +914,10 @@ arrives, and the comment of its file says what to change then. Its
 | `md-utf8` | UTF-8 Markdown, no BOM | saved with the `Z`, byte for byte |
 | `md-utf8-bom` | the same Markdown with a UTF-8 BOM | saved with the `Z`, BOM kept |
 | `odp-open` | ODP with one page covered by a text box | the saved `content.xml` has the typed word and the text |
-| `ods-column-width` (Linux) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
+| `ods-column-width` (Linux, Windows) | ODS with the column widths and the font name LibreOffice writes (`gen/mkodscols.py`) | the cells read back. Today: the font keeps the apostrophes of `'Liberation Sans'`, and the columns, 85, 132 and 189 px wide in LibreOffice, come out wider |
 | `ods-column-without-style` | the ODS of `ods-open`: its first column names no column style | column A is visible: the text typed in A2 is saved in the first cell of row 2 |
-| `ods-open` | ODS with a number in A1 and a text in B1 | after typing in A2, row 1 keeps its values |
+| `ods-open` (Linux) | ODS with a number in A1 and a text in B1 | after typing in A2, `content.xml` has the number in the first cell of row 1, the text in the second and the typed text in the first of row 2 (`zip-xpath`); odfvalidator finds nothing new |
+| `ods-open-zip` (Windows, macOS) | the same ODS | after typing in A2, row 1 keeps its values (regexes on `content.xml`) |
 | `odt-open` | ODT with one paragraph | the saved `content.xml` has the typed word and the paragraph |
 | `open-twice` (Linux, Windows) | DOCX with two paragraphs | a second app on the same file refuses it with a dialog; the first app then types a word and saves it |
 | `open-twice-after-previous` (Linux, `--previous`) | the same DOCX | an earlier version has it open: the installed app refuses it with a dialog |
@@ -650,11 +937,13 @@ arrives, and the comment of its file says what to change then. Its
 | `txt-utf16-bom-emoji-linux` (Linux) | the TXT of `txt-utf16-bom-emoji` | saved with the `Z`, UTF-16 LE and BOM kept |
 | `txt-utf16be-nobom` | UTF-16 BE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
 | `txt-utf16le-nobom` | UTF-16 LE TXT, no BOM, CRLF | saved with the `Z`, encoding, no BOM and CRLF kept |
-| `xlsx-cell-style-roundtrip` | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, `styles.xml` keeps the four styles with their fonts, borders, number format and alignment, and row 1 keeps its values |
-| `xlsx-cell-style-border-side` (Linux) | the same XLSX | the left side of the style Totals gets a medium green line, and its cell keeps its other sides. Today: the editor cannot set one side of a cell style (`do-failed`) |
-| `xlsx-cell-style-state` (Linux) | the same XLSX | the editor holds each cell style with its font, number format, fill and the border of each side with its style and colour |
+| `xlsx-cell-style-roundtrip` (Linux) | XLSX with a new cell style, a changed predefined one, a changed copy of a predefined one and an unchanged predefined one (`gen/mkxlsxstyles.py`) | after typing in A3, openpyxl reads the four styles with their fonts, borders and colours, number format and alignment, the cells keep their values and styles (`xlsx-model`); OOXML-Validator finds nothing new |
+| `xlsx-cell-style-roundtrip-zip` (Windows, macOS) | the same XLSX | the same, by regexes on `styles.xml` |
+| `xlsx-cell-style-border-side` (Linux, Windows) | the same XLSX | the left side of the style Totals gets a medium green line, and its cell keeps its other sides. Today: the editor cannot set one side of a cell style (`do-failed`) |
+| `xlsx-cell-style-state` (Linux, Windows) | the same XLSX | the editor holds each cell style with its font, number format, fill and the border of each side with its style and colour |
 | `xlsx-export-pdf` | the XLSX of `xlsx-save` | the text of the exported PDF has 1234.5 as `#,##0.00` shows it, with the separators of any locale |
-| `xlsx-save` | XLSX with a number, a formatted number and a date | after typing in A2, row 1 keeps its values |
+| `xlsx-save` (Linux) | XLSX with a number, a formatted number and a date | after typing in A2, openpyxl reads row 1 with its values, format and date and the typed text in A2 (`xlsx-model`); OOXML-Validator finds nothing new |
+| `xlsx-save-zip` (Windows, macOS) | the same XLSX | after typing in A2, row 1 keeps its values (regexes on the XML) |
 | `xltx-open` | XLTX template with a number and a text | opens |
 
 ## Upgrade test
@@ -714,7 +1003,7 @@ The checks, each read from the log of the new version or from the disk:
 | `binary-is-new` | the installed binary has the sha256 of the one in the new package, and not the one the earlier version had. The two packages can have the same version string. Windows reads the exe of the installer with `7z`; without it, the check is only that the exe changed |
 | `started` | the new version, started with no document, gets a window. It is expected in every round. When it does not start, `recover-offered`, `recover-text`, `recent-kept`, `setting-kept` and `log-in-cache` are recorded as failed too |
 | `recover-offered` | the log of the start with no document has `[RECOVER] candidates=N`, N at least 1 |
-| `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name, Windows with ten Tab and a space (`Get-ButtonKeys`); both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
+| `recover-text` | Recover is pressed and the typed word is back. Linux presses it through the page and asks the editor for its text (`start-click.js`, `word-text.js`). macOS presses it by its accessible name. Windows presses it through the page with `start-click.js` when the debugging channel answers (the workflow sets the policy with `cdp-check.ps1 -PolicyOnly`), and otherwise with ten Tab and a space (`Get-ButtonKeys`). Both then save the document as `recovered.docx` with Save As, as a recovered document is not saved over its file, and look for the word in that copy |
 | `setting-kept` | Linux: the log of that start has `title bar mode=System source=setting`, which the app writes when it reads `title-bar.json`. Windows and macOS, where no start logs a setting: `default-folders.json` is in the config folder of `--to-id` with the bytes it was written with |
 | `log-in-cache` | the log of that start is in the cache folder of the user, not in the temp folder: 0.18.6 moved the logs and the folders of the instances there |
 | `recent-kept` | `recent-files.json` in the config folder of `--to-id` lists the three documents the earlier version opened, each by its own path (`recent_kept.py`, which compares the files themselves, so two spellings of one path match). It is read on the first start of the new version, before Recover: the log only counts the entries the editor gets, and opening a document adds it back, so a count does not show one lost entry |

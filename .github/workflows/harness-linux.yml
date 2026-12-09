@@ -20,6 +20,22 @@ name: Harness (Linux)
 # result.json is uploaded on every run; the package install log, the app logs,
 # the states the cases read and the screenshots only when the job fails.
 #
+# The validators (tests/harness/validators/install.sh) are installed before
+# the self-test: the cases with `validate` need them. After the cases every
+# OOXML and ODF file they saved is validated, and the table of the findings,
+# by format and cause, goes to the job summary and to the artifact
+# harness-linux-<arch>-validators-<attempt> with the saved files. That step
+# only reports: the cases with `validate` are the ones that fail.
+#
+# The cases with dialog = "portal-mock" run the app on a bus of their own with
+# a fake desktop portal (tests/harness/portal/fake_portal.py) that answers the
+# file dialogs and the print dialog by itself. It needs python3-gi; the self-
+# test also opens a GTK file chooser against it (gir1.2-gtk-3.0). The log of
+# the harness step says which GTK, python3-gi and dbus they used.
+#
+# By hand, `release` takes the .deb of a release of the public repository
+# instead of a build run: what the users of that release have.
+#
 # The cases that run two versions at once take the .deb of an earlier release
 # from the public repository (tests/harness/fetch_release.py); when it cannot
 # be downloaded they are skipped.
@@ -35,8 +51,12 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Linux Dev Build run id to take deb-<target> from"
-        required: true
+        description: "Linux Dev Build run id to take deb-<target> from (or give release)"
+        required: false
+        type: string
+      release:
+        description: "Instead of run_id: the tag of a release of the public repository whose .deb to test"
+        required: false
         type: string
       build_repository:
         description: "Repository of that run (owner/name), when it is not this one"
@@ -116,6 +136,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the .deb from the build run
+        if: ${{ !inputs.release }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: deb-${{ matrix.target }}
@@ -123,6 +144,15 @@ jobs:
           repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release.
+      - name: Download the .deb of the release
+        if: ${{ inputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: python3 tests/harness/fetch_release.py "$RELEASE" "_${DEB_ARCH}\.deb\$" deb
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py
@@ -141,10 +171,25 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools
+            xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus poppler-utils mupdf-tools \
+            python3-gi gir1.2-gtk-3.0
+
+      # OOXML-Validator, odfvalidator and openpyxl, each at a fixed version and
+      # checked by its sha256; odfvalidator needs java 11 or later.
+      - name: Install the validators
+        # The token only reads the release of OOXML-Validator.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          command -v java >/dev/null || sudo apt-get install -y --no-install-recommends default-jre-headless
+          start=$SECONDS
+          bash tests/harness/validators/install.sh "$RUNNER_TEMP/validators"
+          echo "Installed in $(( SECONDS - start )) s"
+          echo "HARNESS_VALIDATORS=$RUNNER_TEMP/validators" >> "$GITHUB_ENV"
 
       # The checks of the harness itself, without the app: the inspector, the
-      # probes and the reading of a PDF. A failed check stops the job here.
+      # probes, the reading of a PDF, the validators and the fake portal. A failed check stops
+      # the job here.
       - name: Harness self-test
         run: bash tests/harness/selftest.sh
 
@@ -166,6 +211,42 @@ jobs:
           echo "::endgroup::"
           [ -n "$PREVIOUS" ] || echo "::warning::no earlier release: the cases that need one are skipped"
           bash tests/harness/run.sh "$CASES" --deb "$DEB" ${PREVIOUS:+--previous "$PREVIOUS"} --out "$RUNNER_TEMP/harness"
+
+      # Every OOXML and ODF file a case saved: the copy in the folder of the
+      # case, when it is no longer its input. The table of the findings by
+      # format and cause, and the time each validator took per file. It
+      # reports and never fails the job.
+      - name: Validate every saved document
+        if: ${{ !cancelled() }}
+        run: |
+          OUT=$RUNNER_TEMP/validators-out
+          mkdir -p "$OUT/files"
+          saved=()
+          while IFS= read -r file; do
+            cmp -s "$file" "$(dirname "$file")/source/$(basename "$file")" && continue
+            saved+=("$file")
+          done < <(find "$RUNNER_TEMP/harness" -mindepth 2 -maxdepth 2 -type f \
+            -regextype posix-extended -iregex '.*\.(docx|dotx|xlsx|xltx|pptx|potx|odt|ott|ods|ots|odp|otp)$' | sort)
+          echo "${#saved[@]} saved documents"
+          [ "${#saved[@]}" -gt 0 ] || exit 0
+          code=0
+          python3 tests/harness/validators/validate.py --report "$OUT/findings.tsv" --summary "$OUT/summary.md" "${saved[@]}" > /dev/null || code=$?
+          cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT/summary.md"
+          for file in "${saved[@]}"; do
+            case_name=$(basename "$(dirname "$file")")
+            cp "$file" "$OUT/files/$case_name--$(basename "$file")"
+          done
+          [ "$code" -eq 0 ] || echo "::warning::validate.py exited $code: new findings or no validator (findings.tsv)"
+
+      - name: Upload the validation of the saved documents
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: harness-linux-${{ matrix.arch }}-validators-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validators-out/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Setup Node.js
         if: ${{ !cancelled() }}
@@ -206,8 +287,13 @@ jobs:
             ${{ runner.temp }}/harness/*/exported.txt
             ${{ runner.temp }}/harness/*/exported-state.txt
             ${{ runner.temp }}/harness/*/state.txt
+            ${{ runner.temp }}/harness/*/model.txt
+            ${{ runner.temp }}/harness/*/validate.txt
             ${{ runner.temp }}/harness/*/probe.err
             ${{ runner.temp }}/harness/*/screen.png
+            ${{ runner.temp }}/harness/*/portal.log
+            ${{ runner.temp }}/harness/*/portal.log.err
+            ${{ runner.temp }}/harness/*/printed.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -240,6 +326,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the .deb from the build run
+        if: ${{ !inputs.release }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: deb-${{ matrix.target }}
@@ -247,6 +334,15 @@ jobs:
           repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The token only reads the public release.
+      - name: Download the .deb of the release
+        if: ${{ inputs.release }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+        run: python3 tests/harness/fetch_release.py "$RELEASE" "_${DEB_ARCH}\.deb\$" deb
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py

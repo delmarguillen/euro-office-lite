@@ -139,7 +139,7 @@ recovered_text() {
   note "log: $(grep -m1 -o '\[RECOVER\] replay n=[0-9]*' "$log_file")"
   # The recorded changes are applied after the editor says it is ready.
   sleep 3
-  save_as_pdf "$pid" "$copy" "$log_file" || return 0
+  save_as_named "$pid" "$copy" "$log_file" || return 0
   CASE[match_1]="word/document.xml $TYPED"
   check_zip_match "$copy"
   [ "$OBSERVED" = saved-as-expected ] && OBSERVED=state-as-expected

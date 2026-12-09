@@ -1,0 +1,18 @@
+# Elegir carpeta through the portal: on the start screen, Choose of the
+# documents folder in the settings (pressed through the inspector, as a
+# click does). GTK asks the portal for a folder; it answers the folder of the
+# case, and the settings show it. The input is not opened: the case needs one.
+description = "Portal: Choose of the documents folder; the portal picks a folder and the settings show it"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "unused.docx"
+action = "start-probe"
+dialog = "portal-mock"
+portal_response = "file"
+portal_file = "."
+portal_delay_ms = "200"
+do = "start-choose-folder.js documents"
+probe = "start-folders.js"
+match_1 = '^documents\.folder=/.*/portal-pick-folder$'
+expect = "state-as-expected"
+screenshot = "on-failure"

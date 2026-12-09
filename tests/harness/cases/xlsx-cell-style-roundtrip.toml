@@ -1,7 +1,12 @@
 # Open an XLSX with cell styles (one new, one changed predefined, one copy of a
 # predefined style changed, one predefined unchanged), type a label in A3,
-# Ctrl+S: the saved styles.xml keeps every style with its font, border, number
-# format and alignment, and the cells keep their values.
+# Ctrl+S: the saved file keeps every style with its font, border, number
+# format and alignment, and the cells keep their values and styles.
+# Judged by what openpyxl reads in the saved file (xlsx-model): the order x2t
+# writes attributes and elements in does not matter, and a colour x2t writes
+# as an index of the default palette reads as its ARGB. Validated by
+# OOXML-Validator. Linux only: see xlsx-cell-style-roundtrip-zip for Windows
+# and macOS.
 description = "XLSX with cell styles: open, type in A3, Ctrl+S; the styles and the cells keep their values"
 generate = "mkxlsxstyles.py"
 input = "styles.xlsx"
@@ -10,27 +15,34 @@ action = "open-edit-save"
 keys_before = "ctrl+Home Down Down"
 type = "Harness75"
 keys_after = "Return"
-check = "zip-match"
-match_1 = 'xl/worksheets/sheet1.xml <c r="A1"[^>]*><v>1234.5</v>'
-match_2 = 'xl/worksheets/sheet1.xml <c r="B1" s="[0-9]+"[^>]*><v>0.25</v>'
-match_3 = 'xl/worksheets/sheet1.xml <c r="C1" s="[0-9]+"[^>]*><v>0.25</v>'
-match_4 = 'xl/worksheets/sheet1.xml <c r="D1" s="[0-9]+"[^>]*><v>0.25</v>'
-match_5 = 'xl/worksheets/sheet1.xml <c r="E1" s="[0-9]+"[^>]*><v>0.25</v>'
-match_6 = 'xl/sharedStrings.xml Harness styled text'
-match_7 = 'xl/sharedStrings.xml Harness75'
-match_8 = 'xl/styles.xml <cellStyle name="Totals" xfId="[0-9]+"/>'
-match_9 = 'xl/styles.xml <cellStyle name="Good" xfId="[0-9]+" builtinId="26"/>'
-match_10 = 'xl/styles.xml <cellStyle name="Bad 2" xfId="[0-9]+"/>'
-match_11 = 'xl/styles.xml <cellStyle name="Neutral" xfId="[0-9]+" builtinId="28"/>'
-match_12 = 'xl/styles.xml <b/><sz val="14[.0]*"/><color [^>]*/><name val="Arial"/></font>'
-match_13 = 'xl/styles.xml <i/><sz val="12[.0]*"/><color [^>]*/><name val="Courier New"/></font>'
-match_14 = 'xl/styles.xml <u/><sz val="11[.0]*"/><color [^>]*/><name val="Times New Roman"/></font>'
-match_15 = 'xl/styles.xml <bottom style="thin"><color [^>]*/></bottom>'
-match_16 = 'xl/styles.xml <top style="medium"><color rgb="FF9C0006"/></top><bottom style="medium"><color rgb="FF9C0006"/></bottom>'
-match_17 = 'xl/styles.xml <numFmt numFmtId="[0-9]+" formatCode="#,##0.000"/>'
-match_18 = 'xl/styles.xml <alignment horizontal="center" vertical="top" wrapText="1"/>'
-match_19 = 'xl/styles.xml <alignment horizontal="right" vertical="center"/>'
-match_20 = 'xl/styles.xml <alignment horizontal="left" wrapText="1"/>'
-match_21 = 'xl/styles.xml <fgColor rgb="FFFFEB9C"/>'
+check = "xlsx-model"
+match_1 = '^A1\.value=1234\.5$'
+match_2 = '^B1\.style=Totals$'
+match_3 = '^C1\.style=Good$'
+match_4 = '^D1\.style=Bad 2$'
+match_5 = '^E1\.style=Neutral$'
+match_6 = '^B1\.value=0\.25$'
+match_7 = '^C1\.value=0\.25$'
+match_8 = '^D1\.value=0\.25$'
+match_9 = '^E1\.value=0\.25$'
+match_10 = '^B2\.value=Harness styled text$'
+match_11 = '^A3\.value=Harness75$'
+match_12 = '^style\.Totals\.builtin=none$'
+match_13 = '^style\.Good\.builtin=26$'
+match_14 = '^style\.Bad 2\.builtin=none$'
+match_15 = '^style\.Neutral\.builtin=28$'
+match_16 = '^style\.Totals\.font=Arial 14 bold$'
+match_17 = '^style\.Good\.font=Courier New 12 italic$'
+match_18 = '^style\.Bad 2\.font=Times New Roman 11 underline$'
+match_19 = '^style\.Totals\.border\.bottom=thin FFFF0000$'
+match_20 = '^style\.Bad 2\.border\.top=medium FF9C0006$'
+match_21 = '^style\.Bad 2\.border\.bottom=medium FF9C0006$'
+match_22 = '^style\.Good\.format=#,##0\.000$'
+match_23 = '^style\.Totals\.align=center top wrap$'
+match_24 = '^style\.Good\.align=right center$'
+match_25 = '^style\.Bad 2\.align=left wrap$'
+match_26 = '^style\.Neutral\.fill=FFFFEB9C$'
+validate = "ooxml"
+platforms = "linux"
 expect = "saved-as-expected"
 screenshot = "on-failure"

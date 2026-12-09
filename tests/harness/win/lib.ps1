@@ -62,15 +62,36 @@ function Get-Sha256([string]$path) {
 
 # --- where the app keeps things ------------------------------------------------
 
+# HARNESS_PACKAGE is the family name of an installed MSIX package (msix.ps1
+# sets it): the harness then drives that package, not the NSIS install.
+function Get-PackageFamily {
+    return [string]$env:HARNESS_PACKAGE
+}
+
+# The package's folder in %LOCALAPPDATA%\Packages. Windows keeps there what the
+# packaged app writes to new folders of its AppData.
+function Get-PackageDataDir {
+    return (Join-Path (Join-Path $env:LOCALAPPDATA 'Packages') (Get-PackageFamily))
+}
+
+# The identifier a packaged app keeps its data under (packaged.rs).
+$StoreIdentifier = $AppIdentifier + '.store'
+
 # The app asks Tauri for app_config_dir (recovery.rs, recent.rs, main.rs); on
 # Windows that is the roaming AppData folder plus the bundle identifier.
 function Get-ConfigDir {
+    if (Get-PackageFamily) {
+        return (Join-Path (Join-Path (Join-Path (Get-PackageDataDir) 'LocalCache') 'Roaming') $StoreIdentifier)
+    }
     return (Join-Path $env:APPDATA $AppIdentifier)
 }
 
 # temp_layout.rs: logs and per-instance folders live in the app's folder of
-# %LOCALAPPDATA%, in tmp.
+# %LOCALAPPDATA%, in tmp; for a package, in the package's TempState.
 function Get-TempRoot {
+    if (Get-PackageFamily) {
+        return (Join-Path (Join-Path (Get-PackageDataDir) 'TempState') $AppName)
+    }
     return (Join-Path (Join-Path $env:LOCALAPPDATA $AppIdentifier) 'tmp')
 }
 
@@ -358,9 +379,38 @@ public static class EolNative
 }
 '@
 
+# Starts a packaged app as the Start menu does, with the package identity,
+# which starting its exe directly does not give.
+$ActivationSource = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class EolActivation
+{
+    [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IApplicationActivationManager
+    {
+        [PreserveSig]
+        int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId, [MarshalAs(UnmanagedType.LPWStr)] string arguments, int options, out uint processId);
+    }
+
+    [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+    class ApplicationActivationManager { }
+
+    public static uint Activate(string appUserModelId, string arguments)
+    {
+        IApplicationActivationManager manager = (IApplicationActivationManager)new ApplicationActivationManager();
+        uint processId;
+        int result = manager.ActivateApplication(appUserModelId, arguments, 0, out processId);
+        if (result != 0) Marshal.ThrowExceptionForHR(result);
+        return processId;
+    }
+}
+'@
+
 function Initialize-Native {
-    if ('EolNative' -as [type]) { return }
-    Add-Type -TypeDefinition $NativeSource
+    if (-not ('EolNative' -as [type])) { Add-Type -TypeDefinition $NativeSource }
+    if (-not ('EolActivation' -as [type])) { Add-Type -TypeDefinition $ActivationSource }
 }
 
 # --- windows -------------------------------------------------------------------
@@ -423,6 +473,7 @@ function Set-Foreground([IntPtr]$window) {
     # what kept the foreground.
     if ($ClearsDesktop) {
         try {
+            Stop-WslPrompt
             Close-ShellPanels
         } catch {
             Write-Log ('the Start menu or the Search panel could not be closed: ' + $_.Exception.Message)
@@ -570,6 +621,23 @@ function Get-ForegroundShellPanel {
 
 function Test-ShellPanelClosed {
     return ($null -eq (Get-ForegroundShellPanel))
+}
+
+# The windows-11-arm image can open a console of wsl.exe at any moment ("must
+# be updated ... Press any key to install"), which takes the foreground and the
+# keys of a case. The harness does not use WSL: such a process is ended.
+function Stop-WslPrompt {
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe'" -ErrorAction SilentlyContinue)) {
+        Write-Log ('a console of WSL is open, ending {0} (pid {1}), started by {2}' -f $process.CommandLine, $process.ProcessId, (Get-ProcessOrigin $process.ParentProcessId))
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# The name and command line of a process, to say what started another one.
+function Get-ProcessOrigin([int]$processId) {
+    $process = Get-CimInstance Win32_Process -Filter ('ProcessId = ' + $processId) -ErrorAction SilentlyContinue
+    if (-not $process) { return ('pid {0}, gone' -f $processId) }
+    return ('{0} (pid {1}): {2}' -f $process.Name, $processId, $process.CommandLine)
 }
 
 # Closes the Start menu or the Search panel while it has the foreground, and
@@ -793,16 +861,49 @@ function Send-Text([string]$text) {
 
 # --- app -----------------------------------------------------------------------
 
+# When each app the harness started was started, in ms since 1970, by pid:
+# Windows gives the pid of an app that ended to a later process.
+$LaunchedAt = @{}
+
+function Get-EpochMs {
+    return [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+}
+
+# The Application Id of src-tauri\msix\Package.appxmanifest.
+$PackagedAppId = 'EOLite'
+
+# Starts the packaged app with ARGUMENTS and returns its process id. It starts
+# in a folder of its own choosing, not the one a case would give.
+function Start-PackagedApp([string]$arguments) {
+    Initialize-Native
+    $appUserModelId = (Get-PackageFamily) + '!' + $PackagedAppId
+    return [int][EolActivation]::Activate($appUserModelId, $arguments)
+}
+
 # Starts the app on FILE and returns its process id.
 function Start-App([string]$exe, [string]$file) {
     $argument = '"{0}"' -f $file
+    $started = Get-EpochMs
+    if (Get-PackageFamily) {
+        $packagedId = Start-PackagedApp $argument
+        $LaunchedAt[$packagedId] = $started
+        return $packagedId
+    }
     $process = Start-Process -FilePath $exe -ArgumentList $argument -WorkingDirectory (Split-Path -Parent $file) -PassThru
+    $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
 
 # Starts the app with no document, on its start screen, and returns its process id.
 function Start-AppEmpty([string]$exe, [string]$folder) {
+    $started = Get-EpochMs
+    if (Get-PackageFamily) {
+        $packagedId = Start-PackagedApp ''
+        $LaunchedAt[$packagedId] = $started
+        return $packagedId
+    }
     $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
 
@@ -811,13 +912,36 @@ function Stop-AppAbruptly([int]$processId) {
     Stop-Process -Id $processId -Force
 }
 
-# The log of an instance is js-debug-<start ms>-<pid>.log; the newest for the pid.
+# The start in ms of the log js-debug-<start ms>-<pid>.log, or -1.
+function Get-LogStartMs([string]$name) {
+    $found = [regex]::Match($name, '^js-debug-(\d+)-\d+\.log$')
+    if (-not $found.Success) { return [long]-1 }
+    return [long]$found.Groups[1].Value
+}
+
+# Whether a log may be that of the app the harness started as PROCESSID: a
+# log that began before that start is of an earlier process with the same
+# pid. A second of margin, as the two clocks round differently.
+function Test-LogOfLaunch([string]$name, [int]$processId) {
+    if (-not $LaunchedAt.ContainsKey($processId)) { return $true }
+    $start = Get-LogStartMs $name
+    if ($start -lt 0) { return $true }
+    return ($start -ge ([long]$LaunchedAt[$processId] - 1000))
+}
+
+# The newest log of the app started as PROCESSID, or nothing.
+function Select-InstanceLog($logs, [int]$processId) {
+    $own = @($logs | Where-Object { Test-LogOfLaunch $_.Name $processId } | Sort-Object Name)
+    if ($own.Count -eq 0) { return '' }
+    return $own[$own.Count - 1].FullName
+}
+
+# The log of an instance is js-debug-<start ms>-<pid>.log.
 function Find-InstanceLog([int]$processId) {
     $root = Get-TempRoot
     if (-not (Test-Path -LiteralPath $root)) { return '' }
-    $logs = @(Get-ChildItem -LiteralPath $root -Filter ('js-debug-*-{0}.log' -f $processId) | Sort-Object Name)
-    if ($logs.Count -eq 0) { return '' }
-    return $logs[$logs.Count - 1].FullName
+    $logs = @(Get-ChildItem -LiteralPath $root -Filter ('js-debug-*-{0}.log' -f $processId))
+    return (Select-InstanceLog $logs $processId)
 }
 
 # Reads a file the app may be appending to.

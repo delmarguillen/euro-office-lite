@@ -1,0 +1,13 @@
+# The Open dialog of the portal is cancelled: the app stays on its start
+# screen, opens nothing and asks the portal again on the next Ctrl+O.
+description = "Portal: Ctrl+O on the start screen, the portal cancels; nothing opens and Ctrl+O asks again"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "dialog.docx"
+action = "start-open-dialog"
+keys_before = "ctrl+o"
+dialog = "portal-mock"
+portal_response = "cancel"
+portal_delay_ms = "200"
+expect = "kept-without-file"
+screenshot = "on-failure"

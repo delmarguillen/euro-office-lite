@@ -1,0 +1,16 @@
+# The case of #85: Save As through the portal answered with success and an
+# empty `uris`. rfd 0.16.0 crashed there; the copy in src-tauri/vendor/rfd
+# returns no file. The app must stay, write nothing and ask again.
+description = "Portal: Save As, the portal answers success with an empty uris; nothing written, no crash"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "paragraph.docx"
+action = "open-export-pdf"
+dialog = "portal-mock"
+portal_response = "empty"
+portal_delay_ms = "200"
+check = "pdf-text"
+expect = "kept-without-file"
+# 0.18.4, with rfd 0.16.0 as published, crashes on that answer.
+control_expect = "crashed-without-file"
+screenshot = "on-failure"

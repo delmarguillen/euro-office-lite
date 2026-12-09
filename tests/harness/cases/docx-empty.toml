@@ -8,5 +8,6 @@ keys_before = "ctrl+End"
 type = "Harness98"
 check = "zip-match"
 match_1 = 'word/document.xml Harness98'
+validate = "ooxml"
 expect = "saved-as-expected"
 screenshot = "on-failure"

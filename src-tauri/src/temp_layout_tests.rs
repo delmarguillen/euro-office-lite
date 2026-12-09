@@ -1887,6 +1887,31 @@ fn a_font_root_open_to_others_falls_back_to_the_temp_root() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[test]
+fn a_packaged_root_goes_in_the_package_temp_folder() {
+    let temp_state = Path::new("pkg").join("TempState");
+
+    let choice = packaged_temp_root(&temp_state, Path::new("tmp"), |_| Ok(()));
+
+    assert_eq!(choice.path, temp_state.join("euro-office-lite"));
+    assert!(choice.note.is_none());
+    assert_eq!(choice.others, vec![Path::new("tmp").join("euro-office-lite-store")]);
+}
+
+// Never %TEMP%\euro-office-lite: that one belongs to the installer version.
+#[test]
+fn a_packaged_root_without_its_temp_folder_gets_its_own_in_the_system_one() {
+    let temp_state = Path::new("pkg").join("TempState");
+
+    let choice = packaged_temp_root(&temp_state, Path::new("tmp"), |_| Err("denied".to_string()));
+
+    assert_eq!(choice.path, Path::new("tmp").join("euro-office-lite-store"));
+    let note = choice.note.unwrap();
+    assert!(note.ends_with(": denied"), "{}", note);
+    assert!(note.contains("TempState"), "{}", note);
+    assert_eq!(choice.others, vec![temp_state.join("euro-office-lite")]);
+}
+
 // ---------------------------------------------------------------------------
 // Font cache marker
 // ---------------------------------------------------------------------------

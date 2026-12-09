@@ -31,7 +31,7 @@ on:
   # workflow_dispatch only works from the default branch: a push to this branch
   # builds both platforms, twice.
   push:
-    branches: [feat/132-x2t-own-linux]
+    branches: [feat/155-x2t-own3]
 
 permissions:
   contents: read

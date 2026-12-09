@@ -3418,9 +3418,10 @@ var SpellCheckBridge = (function() {
   }
 
   // The Rust side answers with the folders that hold a usable pair of hunspell
-  // files, plus the ones it refused. Both lists are logged: a folder that was
-  // ignored has to say so somewhere, or a user who misnamed one is left with a
-  // language that silently never appears.
+  // files, the ones it refused and the ones that only carry hyphenation
+  // patterns. All are logged: a folder that was ignored has to say so
+  // somewhere, or a user who misnamed one is left with a language that
+  // silently never appears.
   //
   // A failure here is not allowed to be fatal. An older binary without the
   // command, or any error at all, leaves the bridge with the bundled
@@ -3432,11 +3433,16 @@ var SpellCheckBridge = (function() {
     }).then(function(result) {
       var valid = (result && result.valid) || [];
       var skipped = (result && result.skipped) || [];
+      var hyphenationOnly = (result && result.hyphenation_only) || [];
       _userFolders = valid.slice();
       if (valid.length) {
         _log('user dictionaries: ' + valid.join(', '));
       } else {
         _log('no user dictionaries installed');
+      }
+      if (hyphenationOnly.length) {
+        _log('user dictionary folders used only for hyphenation: ' +
+             hyphenationOnly.join(', '));
       }
       if (skipped.length) {
         _log('user dictionary folders ignored, each needs <folder>.aff and ' +
@@ -4779,6 +4785,9 @@ window.AscDesktopEditor = {
   IsProtectionSupport: () => false,
   isBlockchainSupport: () => false,
   SpellCheck: function(json) { SpellCheckBridge.check(json); },
+  // "Add dictionary…" in the editor's no-dictionary tip (web-apps patch 0011):
+  // the same dialog as "Add spell check language…" on the start screen.
+  AddSpellCheckDictionary: function() { return window._eoAddLanguage(); },
   SetFullscreen: function(fullscreen) {
     _eoSetPresentationFullscreen(!!fullscreen);
   },
