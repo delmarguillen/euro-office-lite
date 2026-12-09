@@ -360,6 +360,7 @@ fn save_with_little_room(setup: &Setup, name: &str, first_check: FirstCheck) -> 
         let error = saved.result.err().unwrap_or_default();
         let what = format!("x2t: {:<8} {:?} {}", short(&saved.x2t), outcome, short(&error));
         let had_room = free >= needed;
+        keep_if_replaced(&dest, &outcome, free);
         rows.push(Row { free, what, outcome, had_room });
     }
     print_ranges(&rows);
@@ -367,6 +368,21 @@ fn save_with_little_room(setup: &Setup, name: &str, first_check: FirstCheck) -> 
     let _ = std::fs::remove_dir_all(&user);
     let _ = std::fs::remove_dir_all(whole.parent().unwrap());
     rows
+}
+
+// A copy of what a save placed in place of the whole document, in
+// EO_REPLACED_FILES when it is set, to look at once the test has failed.
+fn keep_if_replaced(dest: &Path, outcome: &Outcome, free: u64) {
+    let Outcome::Replaced { .. } = outcome else {
+        return;
+    };
+    let Ok(kept) = std::env::var("EO_REPLACED_FILES") else {
+        return;
+    };
+    let kept = PathBuf::from(kept);
+    std::fs::create_dir_all(&kept).unwrap();
+    let name = format!("{}-{}", free, dest.file_name().unwrap().to_string_lossy());
+    std::fs::copy(dest, kept.join(name)).unwrap();
 }
 
 // One line for each run of rows that ended the same way.

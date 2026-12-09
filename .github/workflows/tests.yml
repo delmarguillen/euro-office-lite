@@ -285,7 +285,17 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
           EO_X2T_BINARIES: ${{ github.workspace }}\src-tauri\binaries
           EO_SMALL_DISK: S:\small
+          EO_REPLACED_FILES: ${{ runner.temp }}\replaced-files
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored --test-threads=1 real_x2t_save
+
+      # What a failed save test placed in place of the whole document.
+      - name: Upload the replaced files
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: replaced-files-windows
+          path: ${{ runner.temp }}\replaced-files
+          if-no-files-found: ignore
 
   # The QUnit pages of src/sdkjs/tests (the runAll.js list), first without
   # patches/sdkjs and then with them. Only the second run decides: it fails on
