@@ -8,8 +8,9 @@ function (args, editor, win, need) {
   if (!/^[0-9]+$/.test(format)) throw new Error("file-export.js takes a format id, not " + args[0]);
   var app = win.DE || win.SSE || win.PE;
   if (!app || !app.getController) throw new Error("no editor application in the page");
-  var leftMenu = need(app.getController("LeftMenu"), "leftMenu");
-  leftMenu.showMenu("file:save-copy");
+  // showMenu("file:...") takes only word characters: the panel is named save-copy.
+  var menuFile = need(app.getController("LeftMenu"), "leftMenu.menuFile");
+  menuFile.show("save-copy");
   var tile = win.document.querySelector('#panel-savecopy .btn-doc-format[format="' + format + '"]');
   if (!tile || tile.offsetParent === null) throw new Error("the Export panel shows no tile for " + format);
   tile.click();
