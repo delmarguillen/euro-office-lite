@@ -966,11 +966,22 @@
                     if (docType === 'cell' && typeof api.asc_closeCellEditor === 'function') {
                       api.asc_closeCellEditor();
                     }
+                    keepSavedIndexForEndSave(api);
                     win.DesktopOfflineAppDocumentStartSave(true, undefined, undefined, undefined, options);
                     return;
                   }
 
                   api.asc_Save(false, true, undefined, options);
+                };
+
+                // What asc_Save keeps before a save: a save that ends with any
+                // code but 0 (an export, a cancelled Save As) puts it back as
+                // the saved point. Without it that point became undefined, and
+                // a document with no changes showed as modified.
+                var keepSavedIndexForEndSave = function(api) {
+                  var history = win.AscCommon && win.AscCommon.History;
+                  if (!history) return;
+                  api.LastUserSavedIndex = history.UserSavedIndex;
                 };
 
                 if (typeof win.DesktopOfflineAppDocumentStartSave !== 'function') {
