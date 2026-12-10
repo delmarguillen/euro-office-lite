@@ -2656,7 +2656,11 @@ window._eoRemoveNoteSeparator = _eoRemoveNoteSeparator;
 //
 // Windows and macOS keep the full list: their dialogs append the extension of
 // the selected type themselves, so the choice does survive.
-function _eoSaveAsFilters(docType, requestedExt, currentName, isLinux) {
+//
+// The save panel of macOS shows no list of types and refuses a name whose
+// extension is not one of them: there the format picked comes first and the
+// others follow, so an extension typed in the name still decides.
+function _eoSaveAsFilters(docType, requestedExt, currentName, isLinux, isMac) {
   var byDocType = {
     cell: [
       { name: 'Excel', extensions: ['xlsx'] },
@@ -2685,10 +2689,13 @@ function _eoSaveAsFilters(docType, requestedExt, currentName, isLinux) {
   // The editor already said which format it wants: one filter, and the
   // auto-append below has nothing to guess.
   if (requestedExt) {
-    return [{
+    var picked = {
       name: requestedExt === 'pdf' ? 'PDF' : requestedExt.toUpperCase(),
       extensions: [requestedExt]
-    }];
+    };
+    if (!isMac) return [picked];
+    var others = all.filter(function(filter) { return filter.extensions[0] !== requestedExt; });
+    return [picked].concat(others);
   }
 
   // The format the document already is, falling back to the doc type's default
@@ -4374,7 +4381,7 @@ window.AscDesktopEditor = {
 
         // The backend opens the dialog: where it starts after a recovery and
         // the extension the chosen name gets are decided there.
-        var filters = _eoSaveAsFilters(docType, requestedExt, offeredName, _isLinux);
+        var filters = _eoSaveAsFilters(docType, requestedExt, offeredName, _isLinux, _isMac);
         var pickArgs = { filters: filters, requestedExt: requestedExt };
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
