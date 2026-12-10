@@ -69,6 +69,9 @@ pub struct AppState {
     // Where a recovered document was saved before the crash: offered by the
     // first Save As, never written to without asking.
     pub save_suggestion: Mutex<Option<PathBuf>>,
+    // The extension a new document was created for (new_document_format.rs),
+    // until it has a file: its first Save As offers that format.
+    pub new_document_ext: Mutex<Option<&'static str>>,
     // The images of the open document the editor was served from media/: a
     // save checks they are still there (save_images.rs).
     pub shown_images: Mutex<crate::save_images::ShownImages>,
@@ -86,6 +89,7 @@ pub(crate) fn set_current_file(state: &AppState, path: Option<PathBuf>) {
         log_event(state, &format!("[OPEN-DOCUMENT] could not publish: {e}"));
     }
     *state.current_file.lock().unwrap() = path;
+    *state.new_document_ext.lock().unwrap() = None;
 }
 
 // How the bridge names an image chosen in the insert dialog to copy-to-media.
@@ -1662,6 +1666,21 @@ pub fn take_pending_open_file(state: State<'_, AppState>) -> Option<PendingOpenF
     })
 }
 
+// The extension of the format a document with no file was created for, so
+// its first Save As offers it. None once it has a file, and for a document
+// that was not created here (a recovered one).
+#[tauri::command]
+pub fn unsaved_document_extension(state: State<'_, AppState>) -> Option<&'static str> {
+    unsaved_extension(&state)
+}
+
+fn unsaved_extension(state: &AppState) -> Option<&'static str> {
+    if state.current_file.lock().unwrap().is_some() {
+        return None;
+    }
+    *state.new_document_ext.lock().unwrap()
+}
+
 // The type of the blank document this window was started with
 // (new_blank_in_new_window), once: a page reload goes to the start screen.
 #[tauri::command]
@@ -1675,12 +1694,9 @@ pub async fn create_new(
     state: State<'_, AppState>,
     doc_type: String,
 ) -> Result<String, String> {
-    let template = match doc_type.as_str() {
-        "word" => "templates/blank.docx",
-        "cell" => "templates/blank.xlsx",
-        "slide" => "templates/blank.pptx",
-        _ => return Err(format!("Unknown type: {}", doc_type)),
-    };
+    let format = crate::new_document_format::load(&app);
+    let template = format.blank_template(&doc_type)?;
+    let ext = format.extension(&doc_type)?;
 
     let template_path = app
         .path()
@@ -1689,7 +1705,7 @@ pub async fn create_new(
         .join(template);
 
     let mut phases = OpenPhases::untracked();
-    open_as_new_document(app, state, &template_path, &mut phases).await
+    open_as_new_document(app, state, &template_path, ext, &mut phases).await
 }
 
 // A new document that starts as a copy of a template of the user's. The
@@ -1715,7 +1731,9 @@ async fn new_from_granted_template(
     phases: &mut OpenPhases,
 ) -> Result<String, String> {
     let template = template_source(&state.grants, &token)?;
-    open_as_new_document(app, state, &template, phases).await
+    let doc_type = crate::new_document_format::doc_type_of(&template);
+    let ext = crate::new_document_format::load(&app).extension(doc_type)?;
+    open_as_new_document(app, state, &template, ext, phases).await
 }
 
 fn template_source(grants: &crate::path_grants::PathGrants, token: &str) -> Result<PathBuf, String> {
@@ -1728,13 +1746,16 @@ fn template_source(grants: &crate::path_grants::PathGrants, token: &str) -> Resu
 }
 
 // The window drops its file before the conversion and has none after it.
+// `ext` is the format its first Save As offers (unsaved_document_extension).
 async fn open_as_new_document(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     source: &Path,
+    ext: &'static str,
     phases: &mut OpenPhases,
 ) -> Result<String, String> {
     set_current_file(&state, None);
+    *state.new_document_ext.lock().unwrap() = Some(ext);
     *state.save_suggestion.lock().unwrap() = None;
     crate::app_quit::mark_document_clean(&state);
     let source = source.to_string_lossy().to_string();
@@ -1996,6 +2017,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         last_print_pdf: Mutex::new(None),
         pasted_images: Mutex::new(Vec::new()),
         save_suggestion: Mutex::new(None),
+        new_document_ext: Mutex::new(None),
         shown_images: Mutex::new(crate::save_images::ShownImages::default()),
         title_bar_args: Vec::new(),
     }
@@ -2154,6 +2176,29 @@ mod tests {
         assert!(!copy_when_saved_to(Some("/d/Letter.docx"), "/d/Copy.docx"));
         assert!(!copy_when_saved_to(Some("/d/Letter.dotx"), "/d/Letter.docx"));
         assert!(!copy_when_saved_to(None, "/d/Letter.odt"));
+    }
+
+    // A new document offers the format it was created for until it has a
+    // file; a file, or the next open, ends that.
+    #[test]
+    fn a_new_document_offers_its_format_until_it_has_a_file() {
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("eo-new-ext-{}-{}", std::process::id(), unique));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = test_state(&root);
+        assert_eq!(unsaved_extension(&state), None);
+
+        *state.new_document_ext.lock().unwrap() = Some("odt");
+        assert_eq!(unsaved_extension(&state), Some("odt"));
+
+        set_current_file(&state, Some(root.join("Saved.odt")));
+        assert_eq!(unsaved_extension(&state), None);
+        set_current_file(&state, None);
+        assert_eq!(unsaved_extension(&state), None, "a document opened next has no format of its own");
+
+        drop(state);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn export_to(current: Option<&str>, dest: &str) -> SaveAsPlan {

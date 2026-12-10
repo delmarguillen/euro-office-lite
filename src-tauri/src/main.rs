@@ -16,6 +16,7 @@ mod file_ops;
 mod fonts_state;
 mod launch_args;
 mod markdown;
+mod new_document_format;
 mod new_window;
 mod note_separator;
 mod odf_links;
@@ -681,6 +682,7 @@ fn main() {
             last_print_pdf: Mutex::new(None),
             pasted_images: Mutex::new(Vec::new()),
             save_suggestion: Mutex::new(None),
+            new_document_ext: Mutex::new(None),
             shown_images: Mutex::new(save_images::ShownImages::default()),
             title_bar_args: launch_args::title_bar_options(&launch),
         })
@@ -697,6 +699,7 @@ fn main() {
             file_ops::create_new,
             file_ops::create_from_template,
             file_ops::current_document,
+            file_ops::unsaved_document_extension,
             file_ops::close_document,
             file_dialogs::pick_document,
             file_dialogs::pick_pdf,
@@ -736,6 +739,8 @@ fn main() {
             default_folders::default_folders_state,
             default_folders::pick_default_folder,
             default_folders::clear_default_folder,
+            new_document_format::new_document_format_state,
+            new_document_format::set_new_document_format,
             recovery::recovery_begin,
             recovery::save_changes,
             recovery::recovery_mark_saved,

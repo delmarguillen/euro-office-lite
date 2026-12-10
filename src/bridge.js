@@ -783,6 +783,8 @@ var _UI_STRINGS = {
     settings: 'Settings', interfaceLanguage: 'Interface language', spellCheck: 'Spell check',
     appearance: 'Appearance', themeDark: 'Dark', themeLight: 'Light',
     documentsFolder: 'Documents folder', templatesFolder: 'Templates folder',
+    newFormatSetting: 'Default format for new documents', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'New documents, also those from a template, are offered in this format the first time they are saved.',
     chooseFolder: 'Choose…', resetFolder: 'Reset', folderNotSet: 'Not set',
     noRecentFiles: 'No recent files yet', openFailed: 'Could not open file',
     openFailedMsg: 'The file could not be opened. It may have been moved, renamed or deleted.',
@@ -851,6 +853,8 @@ var _UI_STRINGS = {
     settings: 'Configuración', interfaceLanguage: 'Idioma de la interfaz', spellCheck: 'Corrector ortográfico', addLanguage: 'Añadir idioma del corrector…',
     appearance: 'Apariencia', themeDark: 'Oscuro', themeLight: 'Claro',
     documentsFolder: 'Carpeta de documentos', templatesFolder: 'Carpeta de plantillas',
+    newFormatSetting: 'Formato predeterminado de los documentos nuevos', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Los documentos nuevos, también los creados desde una plantilla, se proponen en este formato la primera vez que se guardan.',
     chooseFolder: 'Elegir…', resetFolder: 'Restablecer', folderNotSet: 'Sin definir',
     noRecentFiles: 'Todavía no hay archivos recientes', openFailed: 'No se pudo abrir el archivo',
     openFailedMsg: 'No se pudo abrir el archivo. Puede que se haya movido, renombrado o eliminado.',
@@ -918,6 +922,8 @@ var _UI_STRINGS = {
     settings: 'Paramètres', interfaceLanguage: 'Langue de l\'interface', spellCheck: 'Vérification orthographique', addLanguage: 'Ajouter une langue de vérification…',
     appearance: 'Apparence', themeDark: 'Sombre', themeLight: 'Clair',
     documentsFolder: 'Dossier des documents', templatesFolder: 'Dossier des modèles',
+    newFormatSetting: 'Format par défaut des nouveaux documents', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Les nouveaux documents, y compris ceux créés à partir d\'un modèle, sont proposés dans ce format au premier enregistrement.',
     chooseFolder: 'Choisir…', resetFolder: 'Réinitialiser', folderNotSet: 'Non défini',
     noRecentFiles: 'Aucun fichier récent pour le moment', openFailed: 'Impossible d\'ouvrir le fichier',
     openFailedMsg: 'Impossible d\'ouvrir le fichier. Il a peut-être été déplacé, renommé ou supprimé.',
@@ -985,6 +991,8 @@ var _UI_STRINGS = {
     settings: 'Einstellungen', interfaceLanguage: 'Sprache der Benutzeroberfläche', spellCheck: 'Rechtschreibprüfung', addLanguage: 'Sprache für die Rechtschreibprüfung hinzufügen…',
     appearance: 'Darstellung', themeDark: 'Dunkel', themeLight: 'Hell',
     documentsFolder: 'Ordner für Dokumente', templatesFolder: 'Ordner für Vorlagen',
+    newFormatSetting: 'Standardformat für neue Dokumente', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Neue Dokumente, auch die aus einer Vorlage, werden beim ersten Speichern in diesem Format vorgeschlagen.',
     chooseFolder: 'Auswählen…', resetFolder: 'Zurücksetzen', folderNotSet: 'Nicht festgelegt',
     noRecentFiles: 'Noch keine zuletzt verwendeten Dateien', openFailed: 'Datei konnte nicht geöffnet werden',
     openFailedMsg: 'Die Datei konnte nicht geöffnet werden. Möglicherweise wurde sie verschoben, umbenannt oder gelöscht.',
@@ -1052,6 +1060,8 @@ var _UI_STRINGS = {
     settings: 'Impostazioni', interfaceLanguage: 'Lingua dell\'interfaccia', spellCheck: 'Controllo ortografico', addLanguage: 'Aggiungi lingua di controllo ortografico…',
     appearance: 'Aspetto', themeDark: 'Scuro', themeLight: 'Chiaro',
     documentsFolder: 'Cartella dei documenti', templatesFolder: 'Cartella dei modelli',
+    newFormatSetting: 'Formato predefinito dei nuovi documenti', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'I nuovi documenti, anche quelli creati da un modello, vengono proposti in questo formato al primo salvataggio.',
     chooseFolder: 'Scegli…', resetFolder: 'Ripristina', folderNotSet: 'Non impostata',
     noRecentFiles: 'Nessun file recente', openFailed: 'Impossibile aprire il file',
     openFailedMsg: 'Impossibile aprire il file. Potrebbe essere stato spostato, rinominato o eliminato.',
@@ -1119,6 +1129,8 @@ var _UI_STRINGS = {
     settings: 'Configurações', interfaceLanguage: 'Idioma da interface', spellCheck: 'Verificação ortográfica', addLanguage: 'Adicionar idioma de verificação ortográfica…',
     appearance: 'Aparência', themeDark: 'Escuro', themeLight: 'Claro',
     documentsFolder: 'Pasta de documentos', templatesFolder: 'Pasta de modelos',
+    newFormatSetting: 'Formato padrão dos novos documentos', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Os novos documentos, inclusive os criados a partir de um modelo, são sugeridos neste formato ao serem salvos pela primeira vez.',
     chooseFolder: 'Escolher…', resetFolder: 'Redefinir', folderNotSet: 'Não definida',
     noRecentFiles: 'Ainda não há arquivos recentes', openFailed: 'Não foi possível abrir o arquivo',
     openFailedMsg: 'Não foi possível abrir o arquivo. Ele pode ter sido movido, renomeado ou excluído.',
@@ -1186,6 +1198,8 @@ var _UI_STRINGS = {
     settings: 'Настройки', interfaceLanguage: 'Язык интерфейса', spellCheck: 'Проверка орфографии', addLanguage: 'Добавить язык проверки орфографии…',
     appearance: 'Оформление', themeDark: 'Тёмная', themeLight: 'Светлая',
     documentsFolder: 'Папка документов', templatesFolder: 'Папка шаблонов',
+    newFormatSetting: 'Формат новых документов по умолчанию', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Новые документы, в том числе созданные из шаблона, при первом сохранении предлагается сохранить в этом формате.',
     chooseFolder: 'Выбрать…', resetFolder: 'Сбросить', folderNotSet: 'Не задана',
     noRecentFiles: 'Недавних файлов пока нет', openFailed: 'Не удалось открыть файл',
     openFailedMsg: 'Не удалось открыть файл. Возможно, он был перемещён, переименован или удалён.',
@@ -1253,6 +1267,8 @@ var _UI_STRINGS = {
     settings: 'Налаштування', interfaceLanguage: 'Мова інтерфейсу', spellCheck: 'Перевірка правопису', addLanguage: 'Додати мову перевірки правопису…',
     appearance: 'Оформлення', themeDark: 'Темна', themeLight: 'Світла',
     documentsFolder: 'Папка документів', templatesFolder: 'Папка шаблонів',
+    newFormatSetting: 'Типовий формат нових документів', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: 'Нові документи, зокрема створені з шаблону, під час першого збереження пропонується зберегти в цьому форматі.',
     chooseFolder: 'Вибрати…', resetFolder: 'Скинути', folderNotSet: 'Не задано',
     noRecentFiles: 'Нещодавніх файлів поки немає', openFailed: 'Не вдалося відкрити файл',
     openFailedMsg: 'Не вдалося відкрити файл. Можливо, його переміщено, перейменовано або видалено.',
@@ -1320,6 +1336,8 @@ var _UI_STRINGS = {
     settings: '设置', interfaceLanguage: '界面语言', spellCheck: '拼写检查', addLanguage: '添加拼写检查语言…',
     appearance: '外观', themeDark: '深色', themeLight: '浅色',
     documentsFolder: '文档文件夹', templatesFolder: '模板文件夹',
+    newFormatSetting: '新文档的默认格式', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: '新文档（包括从模板创建的文档）首次保存时建议使用此格式。',
     chooseFolder: '选择…', resetFolder: '重置', folderNotSet: '未设置',
     noRecentFiles: '暂无最近的文件', openFailed: '无法打开文件',
     openFailedMsg: '无法打开文件。它可能已被移动、重命名或删除。',
@@ -1387,6 +1405,8 @@ var _UI_STRINGS = {
     settings: '設定', interfaceLanguage: '表示言語', spellCheck: 'スペルチェック', addLanguage: 'スペルチェックの言語を追加…',
     appearance: '外観', themeDark: 'ダーク', themeLight: 'ライト',
     documentsFolder: 'ドキュメントのフォルダー', templatesFolder: 'テンプレートのフォルダー',
+    newFormatSetting: '新しいドキュメントの既定の形式', newFormatOoxml: 'Microsoft Office (OOXML)', newFormatOdf: 'OpenDocument (ODF)',
+    newFormatNote: '新しいドキュメント（テンプレートから作成したものを含む）は、初回の保存時にこの形式で保存するよう提案されます。',
     chooseFolder: '選択…', resetFolder: 'リセット', folderNotSet: '未設定',
     noRecentFiles: '最近使用したファイルはありません', openFailed: 'ファイルを開けませんでした',
     openFailedMsg: 'ファイルを開けませんでした。移動、名前の変更、または削除された可能性があります。',
@@ -1922,12 +1942,24 @@ function _eoRequestExport(download) {
 }
 window._eoRequestExport = _eoRequestExport;
 
+// The name a document with no file yet stands for in Save As: the backend
+// knows the format it was created in (new_document_format.rs). Null when it
+// does not say.
+async function _eoNewDocumentFileName() {
+  try {
+    var ext = await invoke('unsaved_document_extension');
+    return ext ? 'new.' + ext : null;
+  } catch(e) {
+    return null;
+  }
+}
+
 // The format Save As starts on in its panel (editor-patches.js): the one the
 // document is saved in, else the one Save As would propose for it.
 async function _eoProposedSaveFormat() {
   var docType = window.AscDesktopEditor._currentDocType || 'word';
   var current = await invoke('current_document');
-  var name = current ? current.name : null;
+  var name = current ? current.name : await _eoNewDocumentFileName();
   var filters = _eoSaveAsFilters(docType, null, name, true);
   return _eoFormatOfExtension(filters[0].extensions[0]);
 }
@@ -2656,8 +2688,6 @@ function _eoSaveAsFilters(docType, requestedExt, currentName, isLinux) {
     }];
   }
 
-  if (!isLinux) return all;
-
   // The format the document already is, falling back to the doc type's default
   // when the file was never saved or is of a legacy type Save As does not
   // offer to write back (a .doc or an .xls, say).
@@ -2666,7 +2696,10 @@ function _eoSaveAsFilters(docType, requestedExt, currentName, isLinux) {
   for (var i = 0; i < all.length; i++) {
     if (all[i].extensions[0] === currentExt) { match = all[i]; break; }
   }
-  return [match || all[0]];
+  if (isLinux) return [match || all[0]];
+  if (!match) return all;
+  // The first filter is the one the dialog starts on.
+  return [match].concat(all.filter(function(filter) { return filter !== match; }));
 }
 
 // The address of the open document's images, which carries its key: what
@@ -2977,10 +3010,36 @@ function _eoInitStartSettings(options) {
       .catch(function(e) { window._eoLog('[EO] Recent files toggle failed: ' + (e.message || e)); });
   });
 
+  _eoInitNewDocumentFormat();
   _eoInitDmabufSetting();
   _eoInitTitleBarSetting();
 }
 window._eoInitStartSettings = _eoInitStartSettings;
+
+// The format new documents are created in: OOXML, the default, or ODF
+// (new_document_format.rs). The next new document takes a change.
+function _eoInitNewDocumentFormat() {
+  var select = document.getElementById('new-format-select');
+  if (!select) return;
+
+  var saved = 'ooxml';
+  invoke('new_document_format_state').then(function(format) {
+    if (!format) return;
+    saved = format;
+    select.value = saved;
+  }).catch(function(e) {
+    window._eoLog('[EO] New document format not read: ' + (e.message || e));
+  });
+
+  select.addEventListener('change', function() {
+    invoke('set_new_document_format', { format: select.value })
+      .then(function(format) { saved = format; })
+      .catch(function(e) {
+        window._eoLog('[EO] New document format not stored: ' + (e.message || e));
+        select.value = saved;
+      });
+  });
+}
 window._eoCloseSettings = _eoCloseSettings;
 
 // Linux only: the hardware acceleration choice (automatic, on or off). The
@@ -4305,10 +4364,12 @@ window.AscDesktopEditor = {
         // Ctrl+S on a .doc arrives with the .doc format (66), which x2t 10
         // does not write: the proposed format wins over the document's own.
         var requestedExt = proposedExt || _EO_FORMAT_EXTENSIONS[fileType] || null;
+        // A document with no file yet offers the format it was created in.
+        var offeredName = currentName || await _eoNewDocumentFileName();
 
         // The backend opens the dialog: where it starts after a recovery and
         // the extension the chosen name gets are decided there.
-        var filters = _eoSaveAsFilters(docType, requestedExt, currentName, _isLinux);
+        var filters = _eoSaveAsFilters(docType, requestedExt, offeredName, _isLinux);
         var pickArgs = { filters: filters, requestedExt: requestedExt };
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
