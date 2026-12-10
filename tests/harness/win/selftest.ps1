@@ -849,7 +849,8 @@ function Test-ExportNotWritten([string]$inputs) {
     $only = (Read-Result $options).cases[0]
     Assert-Equal 'no export: exit status' $status 1
     Assert-Equal 'no export: observed' $only.observed 'export-not-written'
-    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 0D'
+    # Ctrl+Shift+S opens the panel of formats, Return there the dialog, Return in it the save.
+    Assert-Equal 'no export: keys' ($Fake.Chords -join ', ') '11 10 53, 0D, 0D'
 }
 
 function Test-RecoveryRun([string]$inputs) {
