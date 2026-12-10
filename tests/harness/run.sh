@@ -510,7 +510,7 @@ save_as_named() {
     dialog_missing export-no-dialog "$pid"
     return 1
   fi
-  fill_dialog "$pid" "$file" type_save_path "$log_file" || return 1
+  fill_dialog "$pid" "$(typed_save_path "$file")" type_save_path "$log_file" || return 1
   # The first export of a fresh install builds the font cache before it writes.
   wait_for 120 export_ended "$file" "$log_file" "$pid"
   if has_save_as_question "$pid"; then
@@ -739,6 +739,16 @@ export_pdf() {
 # The file an open-save-as case writes: its save_as, next to the document.
 save_as_file() { echo "$(dirname "$1")/$(case_value save_as)"; }
 
+# typed_save_path FILE: what goes into the dialog for FILE: save_as_typed of
+# the case, in the same folder, when the case types another name than the
+# file it expects (a name with no extension, which the app completes).
+typed_save_path() {
+  local typed
+  typed=$(case_value save_as_typed)
+  [ -n "$typed" ] || { echo "$1"; return; }
+  echo "$(dirname "$1")/$typed"
+}
+
 # open-save-as: Save As with the name of the case, whose extension picks the
 # format. The saved file is judged by the check of the case.
 save_as_document() {
@@ -749,7 +759,24 @@ save_as_document() {
     zip-match) check_zip_match "$file" ;;
     *) OBSERVED=saved; note "no check for this case" ;;
   esac
+  validate_saved "$file"
+  check_title "$pid"
 }
+
+# title_match: once the saved file is as expected, the title of the window
+# must match this extended regex: the window edits the file it saved.
+check_title() {
+  local pattern title
+  pattern=$(case_value title_match)
+  [ -n "$pattern" ] || return 0
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  wait_for 10 title_matches "$1" "$pattern" && return 0
+  title=$(main_window_title "$1")
+  OBSERVED=title-not-of-saved-file
+  note "title: '$title'"
+}
+
+title_matches() { main_window_title "$1" | grep -Eq -- "$2"; }
 
 # --- recovery after a kill ---------------------------------------------------------
 
@@ -1185,8 +1212,17 @@ ask_dialog() {
       send_keys "$(case_value keys_before)"
       ;;
     open-print|open-print-twice) send_keys_to "$1" ctrl+p ;;
-    *) send_keys_to "$1" ctrl+shift+s ;;
+    *) ask_save_dialog "$1" ;;
   esac
+}
+
+# ask_save_dialog PID: Ctrl+Shift+S opens the panel of formats of Save As on
+# the format the document is saved in; Return picks it and the dialog opens.
+# The keys of the case pick another format first (save_format_keys).
+ask_save_dialog() {
+  send_keys_to "$1" ctrl+shift+s
+  sleep 1
+  send_keys_to "$1" "$(case_value save_format_keys) Return"
 }
 
 # dialog_up PID CALLS: the dialog of the action is there: a window of the

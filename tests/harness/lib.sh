@@ -133,6 +133,9 @@ dialogs_of() {
 
 has_dialog() { [ -n "$(dialogs_of "$1")" ]; }
 
+# main_window_title PID: the title of the editor window of PID.
+main_window_title() { x xdotool getwindowname "$(main_window "$1")" 2>/dev/null; }
+
 # windows_report PID: the windows of PID in one line, for the detail of a case.
 windows_report() {
   local w
