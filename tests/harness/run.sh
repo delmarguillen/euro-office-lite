@@ -778,6 +778,38 @@ check_title() {
 
 title_matches() { main_window_title "$1" | grep -Eq -- "$2"; }
 
+# open-export-save: File > Export, pressed by the `do` of the case, writes the
+# copy named save_as, judged by the check of the case. The window stays on its
+# document: the edit and the Ctrl+S that follow rewrite the document, which
+# keeps kept_part (it is still of its own format) and gets kept_match ("PART
+# REGEX"), and leave the copy as it was.
+export_and_save() {
+  local pid=$1 doc=$2 sha_before=$3 log_file=$4 copy sha_copy kept
+  copy=$(save_as_file "$doc")
+  save_as_named "$pid" "$copy" "$log_file" || return 0
+  check_saved "$copy" ""
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  sha_copy=$(sha256_of "$copy")
+  edit_document "$pid"
+  save_document "$pid" "$doc" "$sha_before" "$log_file" || return 0
+  if file_changed "$copy" "$sha_copy"; then
+    OBSERVED=copy-written-again
+    return
+  fi
+  if ! unzip -l "$doc" 2>/dev/null | grep -q " $(case_value kept_part)\$"; then
+    OBSERVED=document-format-changed
+    note "no $(case_value kept_part) in $(basename "$doc")"
+    return
+  fi
+  kept=$(case_value kept_match)
+  if ! unzip -p "$doc" "${kept%% *}" 2>/dev/null | grep -Eq -- "${kept#* }"; then
+    OBSERVED=document-not-saved-here
+    note "not found in $(basename "$doc"): $kept"
+    return
+  fi
+  OBSERVED=exported-then-saved
+}
+
 # --- recovery after a kill ---------------------------------------------------------
 
 # The id in "[RECOVER] begin session=ID": the folder of the document under recover/.
@@ -891,7 +923,7 @@ is_presentation_edit() {
 }
 
 # The case needs the inspector: it asks the page, or edits a presentation.
-wants_inspector() { [ -n "$(case_value probe)" ] || is_presentation_edit; }
+wants_inspector() { [ -n "$(case_value probe)$(case_value do)" ] || is_presentation_edit; }
 
 # press_in_page SPEC: evaluates a function of probes/ that presses something
 # in the page and answers OK, a few times 2 s apart while it throws: the page
@@ -1212,6 +1244,8 @@ ask_dialog() {
       send_keys "$(case_value keys_before)"
       ;;
     open-print|open-print-twice) send_keys_to "$1" ctrl+p ;;
+    # File > Export, pressed in the page by the `do` of the case.
+    open-export-save) press_in_page "$(case_value do)" ;;
     *) ask_save_dialog "$1" ;;
   esac
 }
@@ -1553,6 +1587,10 @@ observe_open_document() {
   fi
   if [ "$action" = open-save-as ]; then
     save_as_document "$pid" "$doc" "$log_file"
+    return
+  fi
+  if [ "$action" = open-export-save ]; then
+    export_and_save "$pid" "$doc" "$sha_before" "$log_file"
     return
   fi
   if [ "$action" = open-print ] || [ "$action" = open-print-twice ]; then
