@@ -1667,18 +1667,29 @@ pub fn take_pending_open_file(state: State<'_, AppState>) -> Option<PendingOpenF
 }
 
 // The extension of the format a document with no file was created for, so
-// its first Save As offers it. None once it has a file, and for a document
-// that was not created here (a recovered one).
+// its first Save As offers it, after a recovery too (restore_new_document_ext).
+// None once it has a file.
 #[tauri::command]
 pub fn unsaved_document_extension(state: State<'_, AppState>) -> Option<&'static str> {
     unsaved_extension(&state)
 }
 
-fn unsaved_extension(state: &AppState) -> Option<&'static str> {
+pub(crate) fn unsaved_extension(state: &AppState) -> Option<&'static str> {
     if state.current_file.lock().unwrap().is_some() {
         return None;
     }
     *state.new_document_ext.lock().unwrap()
+}
+
+// A recovered document with no file takes back the format it was created
+// for, which its recovery folder kept. One with a file, or a folder that kept
+// none, has none.
+pub(crate) fn restore_new_document_ext(state: &AppState, ext: Option<&str>) {
+    if state.current_file.lock().unwrap().is_some() {
+        return;
+    }
+    let offered = ext.and_then(crate::new_document_format::offered_extension);
+    *state.new_document_ext.lock().unwrap() = offered;
 }
 
 // The type of the blank document this window was started with
