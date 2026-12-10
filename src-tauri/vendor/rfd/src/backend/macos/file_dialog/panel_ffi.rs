@@ -215,12 +215,7 @@ impl Panel {
     pub fn build_save_file(opt: &FileDialog, mtm: MainThreadMarker) -> Self {
         let panel = unsafe { NSSavePanel::savePanel(mtm) };
 
-        // The save panel has no menu of types. Given every filter's extensions,
-        // it added the offered name's extension to a typed name that already
-        // ended in another allowed one ("report.pdf" saved as "report.pdf.docx").
-        // With several filters the typed name stands, and the app adds the
-        // extension it lacks (with_save_extension in src-tauri/src/file_dialogs.rs).
-        if opt.filters.len() == 1 {
+        if !opt.filters.is_empty() {
             panel.add_filters(opt);
         }
 
