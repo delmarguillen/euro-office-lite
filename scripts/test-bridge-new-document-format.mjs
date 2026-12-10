@@ -126,4 +126,45 @@ check(results, 'one from an ODF template is read as ODF', opened.mark === true, 
 opened = await openNew('cell', { name: 'New spreadsheet', sourceName: 'blank.ods', skipRecovery: true, recovery: null });
 check(results, 'a recovered one is read by the source recovery kept', opened.mark === true, String(opened.mark));
 
+// A new spreadsheet in ODF recovered after a crash: the editor gets it as
+// recovery hands it over (no file, its source), and the first Ctrl+S offers
+// what the backend says it was created for (unsaved_document_extension,
+// restored from the recovery folder), or the default of before when the
+// folder kept nothing.
+async function recoveredThenSaved(ext) {
+  const picked = [];
+  const bridge = await loadBridge({
+    invoke: {
+      write_editor_bin: () => 'ok',
+      current_document: () => null,
+      unsaved_document_extension: () => ext,
+      pick_save_target: (args) => { picked.push(args); return null; },
+      set_document_modified: () => null,
+    },
+  });
+  bridge.sandbox.__TAURI__.dialog = { message: () => Promise.resolve() };
+  const seen = [];
+  const editor = { openDocument() { seen.push(editor.eoOdfSource); }, asc_nativeGetFile: () => 'bin' };
+  bridge.sandbox.AscDesktopEditor._currentDocType = 'cell';
+  bridge.sandbox.AscDesktopEditor._editorWindow = {
+    Asc: { editor },
+    AscCommon: { OpenFileResult: function() {}, History: {} },
+    DesktopOfflineAppDocumentEndSave() {},
+  };
+  bridge.sandbox.__options = { name: 'New spreadsheet', sourceName: 'blank.ods', skipRecovery: true };
+  bridge.run('_loadEditorBin("AAAA", null, __options)');
+  await bridge.run(`AscDesktopEditor.LocalFileSave('', '', null, 0, '{}')`);
+  const tile = await bridge.run('_eoProposedSaveFormat()');
+  bridge.stopTimers();
+  return { mark: seen[0], filters: picked[0] ? extensions(picked[0]) : null, tile };
+}
+
+let recovered = await recoveredThenSaved('ods');
+check(results, 'a recovered new ODS is read as ODF', recovered.mark === true, String(recovered.mark));
+check(results, '... its first Ctrl+S offers ODS', recovered.filters === 'ods', String(recovered.filters));
+check(results, '... and Save As starts on ODS', recovered.tile === 259, String(recovered.tile));
+recovered = await recoveredThenSaved(null);
+check(results, 'a recovered folder that kept no format offers XLSX, as before', recovered.filters === 'xlsx' && recovered.tile === 257,
+  `${recovered.filters} ${recovered.tile}`);
+
 finish(results);

@@ -57,6 +57,15 @@ impl NewDocumentFormat {
     }
 }
 
+// The extensions a new document can be offered in: those of the blanks.
+const OFFERED_EXTENSIONS: [&str; 6] = ["docx", "xlsx", "pptx", "odt", "ods", "odp"];
+
+// `ext` as one of OFFERED_EXTENSIONS, or None: what a recovery folder says
+// is read as data.
+pub fn offered_extension(ext: &str) -> Option<&'static str> {
+    OFFERED_EXTENSIONS.into_iter().find(|offered| *offered == ext)
+}
+
 // x2t's presentation format ids: 129 (pptx) to 138 (otp).
 const PRESENTATION_FORMATS: std::ops::RangeInclusive<i32> = 129..=138;
 
@@ -153,6 +162,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(STORE_FILE)
+    }
+
+    #[test]
+    fn only_the_formats_of_the_blanks_are_offered() {
+        for ext in ["docx", "xlsx", "pptx", "odt", "ods", "odp"] {
+            assert_eq!(offered_extension(ext), Some(ext));
+        }
+        for ext in ["pdf", "dotx", "ODT", "", "../odt"] {
+            assert_eq!(offered_extension(ext), None, "{ext:?}");
+        }
     }
 
     #[test]
