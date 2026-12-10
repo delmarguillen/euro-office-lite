@@ -1755,11 +1755,16 @@ async fn open_as_new_document(
     phases: &mut OpenPhases,
 ) -> Result<String, String> {
     set_current_file(&state, None);
-    *state.new_document_ext.lock().unwrap() = Some(ext);
     *state.save_suggestion.lock().unwrap() = None;
     crate::app_quit::mark_document_clean(&state);
     let source = source.to_string_lossy().to_string();
-    open_file_inner(app, state, source, OpenKind::NewFrom, phases).await
+    let opened = open_file_inner(app, state.clone(), source, OpenKind::NewFrom, phases).await;
+    // After the open, which ends by giving the window no file and so drops
+    // any format noted before it.
+    if opened.is_ok() {
+        *state.new_document_ext.lock().unwrap() = Some(ext);
+    }
+    opened
 }
 
 #[tauri::command]
