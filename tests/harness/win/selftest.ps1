@@ -108,7 +108,10 @@ function Test-CaseFiles {
     Assert-Equal 'number of cases' $names.Count (Get-ExpectedCaseCounts).Count
     foreach ($name in $names) {
         $case = Read-CaseFile (Join-Path (Join-Path $HarnessDir 'cases') ($name + '.toml'))
-        $complete = ($null -ne $case) -and (Get-CaseValue $case 'input') -and (Get-CaseValue $case 'generate') -and (Get-CaseValue $case 'expect')
+        # A new-save case starts from no file, so it has no input.
+        $startsFromNothing = ($null -ne $case) -and ((Get-CaseValue $case 'action') -eq 'new-save')
+        $hasInput = ($null -ne $case) -and (Get-CaseValue $case 'input') -and (Get-CaseValue $case 'generate')
+        $complete = ($null -ne $case) -and ($hasInput -or $startsFromNothing) -and (Get-CaseValue $case 'expect')
         Assert-Equal ('case reads: ' + $name) ([bool]$complete) $true
         Assert-Equal ('case keys have codes: ' + $name) (Test-CaseKeys $case) $true
     }
@@ -434,7 +437,7 @@ function Test-ProbeParts {
 
 # --- a stand-in for the app -----------------------------------------------------
 
-$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; OpenDialog = $false; Session = ''; KeepsRecovery = $true; Second = 0; SecondAlive = $false; SecondDialogs = @(); Scripts = @() }
+$Fake = @{ ProcessId = 70000; Alive = $false; File = ''; Log = ''; Typed = ''; Dialogs = @(); Chords = @(); Refuses = $true; WritesNothing = $false; SaveFails = $false; LogsOldSave = $false; SaveDialog = $false; FormatPanel = $false; OpenDialog = $false; Session = ''; KeepsRecovery = $true; Second = 0; SecondAlive = $false; SecondDialogs = @(); Scripts = @() }
 
 function Start-Sleep { }
 function Test-Windows { return $true }
@@ -571,6 +574,7 @@ function Start-App([string]$exe, [string]$file) {
     $Fake.Dialogs = @()
     $Fake.Chords = @()
     $Fake.SaveDialog = $false
+    $Fake.FormatPanel = $false
     $Fake.Session = '1700000000000-{0}' -f $Fake.ProcessId
     $name = Split-Path -Leaf $file
     $lines = @('[OPEN] success editor_bin=10 bytes media_files=0', ('[RECOVER] begin session=' + $Fake.Session + ' bytes=10'), '[EO] Document ready: docType=word')
@@ -694,8 +698,15 @@ function Submit-FileDialog([IntPtr]$dialog, [string]$path) {
     return 'set: Edit id 1001'
 }
 
-# Ctrl+Shift+S: the Save As dialog. What is typed next is the name it returns.
+# Ctrl+Shift+S: the panel of formats of Save As, on the document's format.
+function Open-FakeFormatPanel {
+    $Fake.FormatPanel = $true
+}
+
+# Return in the panel: the Save As dialog. What is typed next is the name it
+# returns.
 function Open-FakeSaveDialog {
+    $Fake.FormatPanel = $false
     $Fake.SaveDialog = $true
     $Fake.Typed = ''
     $Fake.Dialogs = @(New-Object PSObject -Property @{ Handle = [IntPtr]3; Title = 'Save As' })
@@ -714,11 +725,15 @@ function Save-FakeExport {
 function Send-KeyChord([int[]]$codes) {
     $chord = Format-Codes $codes
     $Fake.Chords += $chord
+    if ($chord -eq '0D' -and $Fake.FormatPanel) {
+        Open-FakeSaveDialog
+        return
+    }
     if ($chord -eq '0D' -and $Fake.SaveDialog) { Save-FakeExport }
     if ($chord -eq '0D' -and $Fake.OpenDialog) { Open-FakeTyped }
     if ($chord -eq '0D') { $Fake.Dialogs = @() }
     if ($chord -eq '11 53') { Save-FakeDocument }
-    if ($chord -eq '11 10 53') { Open-FakeSaveDialog }
+    if ($chord -eq '11 10 53') { Open-FakeFormatPanel }
     if ($chord -eq '11 4F') { Open-FakeOpenDialog }
 }
 
