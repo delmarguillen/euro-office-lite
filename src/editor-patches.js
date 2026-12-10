@@ -625,15 +625,11 @@
             };
           }
 
-          // Re-expose the "Download As" File-menu entry, the only visible way to
-          // pick an output format when saving: the native dialog shows no format
-          // selector on Linux and macOS, and typing the extension by hand was the
-          // documented workaround (issue #34). The entry is hidden by the
-          // desktop-offline mode patch below, so CSS with !important is used to
-          // beat the inline style jQuery sets, whenever the File menu renders.
-          // Its format panel is trimmed to the formats the bridge maps to an
-          // extension (_eoSaveAsFilters in bridge.js): anything else silently
-          // saves in the document's current format instead of the chosen one.
+          // The format panel of Save As (patches/web-apps/0013) lists only the
+          // formats the bridge maps to an extension (_eoSaveAsFilters in
+          // bridge.js): anything else silently saves in the document's current
+          // format instead of the chosen one. A PDF is never the file the window
+          // edits, so it is not there.
           if (!win._eoSaveAsPanelStyled) {
             var supportedFormats = [
               65, 67, 68, 69, 76,  // word: docx, odt, rtf, txt, dotx
@@ -647,6 +643,7 @@
               formatFilter += ':not([format="' + supportedFormats[fi] + '"])';
               itemFilter += ':not(:has(.btn-doc-format[format="' + supportedFormats[fi] + '"]))';
             }
+            var pdfItem = ':has(.btn-doc-format[format="513"])';
             var saveAsStyleInterval = setInterval(function() {
               try {
                 // about:blank has a head too, and a style put there is lost
@@ -656,16 +653,19 @@
                 if (!head) return;
                 var style = win.document.createElement('style');
                 style.textContent =
-                  '#fm-btn-download { display: list-item !important; }\n' +
                   // The tile container carries no format attribute, so hiding
                   // only the inner button would leave empty cells in the grid.
                   // The child rule stays as the fallback if :has() ever fails.
-                  '#panel-saveas .format-item' + itemFilter + ' { display: none !important; }\n' +
-                  '#panel-saveas .btn-doc-format' + formatFilter + ' { display: none !important; }';
+                  '#panel-saveas .format-item' + itemFilter + ',\n' +
+                  '#panel-saveas .format-item' + pdfItem + ' { display: none !important; }\n' +
+                  '#panel-saveas .btn-doc-format' + formatFilter + ',\n' +
+                  '#panel-saveas .btn-doc-format[format="513"] { display: none !important; }\n' +
+                  // Focused by Ctrl+Shift+S (_eoShowSaveAsFormats).
+                  '.btn-doc-format:focus-visible { outline: 2px solid var(--border-control-focus, #848484); }';
                 head.appendChild(style);
                 clearInterval(saveAsStyleInterval);
                 win._eoSaveAsPanelStyled = true;
-                win._eoLog('[EO] Download As panel style installed');
+                win._eoLog('[EO] Save As panel style installed');
               } catch(e) {
                 clearInterval(saveAsStyleInterval);
               }
@@ -750,37 +750,34 @@
             setTimeout(function() { clearInterval(langStyleInterval); }, 30000);
           }
 
-          // "Download As" is web-apps wording for an online flow. The entry saves
-          // to disk here, so it is renamed to "Export". Two things make a single
-          // pass insufficient: this runs before the frame has navigated to the
+          // The panel of Save As (patches/web-apps/0013) is headed "Download
+          // as", web-apps wording for an online flow: it takes the caption of
+          // its entry, Save as. Two things make a single pass
+          // insufficient: this runs before the frame has navigated to the
           // editor document (so the timer waits for the live document rather
           // than patching the one being replaced), and web-apps rewrites the
-          // caption every time it renders the File menu (so the observer stays
+          // captions every time it renders the File menu (so the observer stays
           // connected for the life of the document instead of firing once).
           if (!win._eoExportCaptionPatched && win.MutationObserver) {
             win._eoExportCaptionPatched = true;
-            var exportLabel = window._t ? window._t('export') : 'Export';
-            var renameExportEntry = function() {
-              var entry = win.document.getElementById('fm-btn-download');
+            var captionOf = function(entry) {
               var link = entry && entry.querySelector('a');
-              if (!link) return;
-              // The anchor is an icon span followed by a bare text node;
-              // replacing the text node keeps the icon in place.
+              if (!link) return null;
+              // The anchor is an icon span followed by a bare text node.
               for (var ni = link.childNodes.length - 1; ni >= 0; ni--) {
                 var node = link.childNodes[ni];
-                if (node.nodeType === 3 && node.nodeValue.trim()) {
-                  // The guard also stops the observer from waking itself up.
-                  if (node.nodeValue !== exportLabel) node.nodeValue = exportLabel;
-                  return;
-                }
+                if (node.nodeType === 3 && node.nodeValue.trim()) return node;
               }
+              return null;
             };
-            var renameExportHeader = function() {
-              var panel = win.document.getElementById('panel-saveas');
+            var setPanelHeader = function(panelId, label) {
+              var panel = win.document.getElementById(panelId);
               var header = panel && panel.querySelector('.header');
-              if (header && header.textContent !== exportLabel) {
-                header.textContent = exportLabel;
-              }
+              if (header && label && header.textContent !== label) header.textContent = label;
+            };
+            var renameHeaders = function() {
+              var saveAsCaption = captionOf(win.document.getElementById('fm-btn-download'));
+              setPanelHeader('panel-saveas', saveAsCaption && saveAsCaption.nodeValue.trim());
             };
             var exportCaptionInterval = setInterval(function() {
               try {
@@ -789,13 +786,11 @@
                 if (!win.Asc || !win.Asc.editor || !win.document || !win.document.body) return;
                 clearInterval(exportCaptionInterval);
                 var exportObserver = new win.MutationObserver(function() {
-                  renameExportEntry();
-                  renameExportHeader();
+                  renameHeaders();
                 });
                 exportObserver.observe(win.document.documentElement,
                   { childList: true, subtree: true, characterData: true });
-                renameExportEntry();
-                renameExportHeader();
+                renameHeaders();
                 win._eoLog('[EO] Export caption watcher installed');
               } catch(e) {
                 clearInterval(exportCaptionInterval);
@@ -967,7 +962,7 @@
                   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
                     e.preventDefault();
                     e.stopPropagation();
-                    api.asc_DownloadAs();
+                    if (!_showSaveAsFormats(win)) api.asc_DownloadAs();
                   }
                   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'o') {
                     e.preventDefault();
@@ -1258,6 +1253,55 @@
     // editor iframe exists) cannot zoom the shell.
     installPinchZoomGuard(window);
 
+    // Save As begins in the panel of formats (patches/web-apps/0013) with
+    // the format the document would be saved in focused, so Enter picks it.
+    // False where there is no such panel: the PDF editor saves through
+    // asc_DownloadAs.
+    function _showSaveAsFormats(win) {
+      var leftMenu = _leftMenuOf(win);
+      if (!leftMenu) return false;
+      leftMenu.showMenu('file:saveas');
+      _focusProposedFormat(win);
+      return true;
+    }
+
+    function _leftMenuOf(win) {
+      var apps = [win.DE, win.SSE, win.PE];
+      for (var i = 0; i < apps.length; i++) {
+        var app = apps[i];
+        if (!app || !app.getController) continue;
+        var controller = app.getController('LeftMenu');
+        if (controller && controller.leftMenu) return controller.leftMenu;
+      }
+      return null;
+    }
+
+    async function _focusProposedFormat(win) {
+      var format = await window._eoProposedSaveFormat();
+      var panel = win.document.getElementById('panel-saveas');
+      if (!panel) return;
+      _letKeysPickFormats(panel);
+      var tile = panel.querySelector('.btn-doc-format[format="' + format + '"]');
+      if (tile) tile.focus();
+    }
+
+    // The tiles are plain elements: each one gets into the tab order, and
+    // Enter or Space on it does what a click does.
+    function _letKeysPickFormats(panel) {
+      var tiles = panel.querySelectorAll('.btn-doc-format');
+      for (var i = 0; i < tiles.length; i++) tiles[i].tabIndex = 0;
+      if (panel._eoKeysPickFormats) return;
+      panel._eoKeysPickFormats = true;
+      panel.addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var tile = e.target && e.target.closest && e.target.closest('.btn-doc-format');
+        if (!tile) return;
+        e.preventDefault();
+        e.stopPropagation();
+        tile.click();
+      });
+    }
+
     function _fileTypeFor(docType) {
       if (docType === 'cell') return 'xlsx';
       if (docType === 'slide') return 'pptx';
@@ -1382,6 +1426,7 @@
         e.preventDefault();
         e.stopPropagation();
         var ref = _findEditorWindow(window);
+        if (ref && _showSaveAsFormats(ref)) return;
         if (ref && ref.Asc && ref.Asc.editor) {
           ref.Asc.editor.asc_DownloadAs();
         } else {

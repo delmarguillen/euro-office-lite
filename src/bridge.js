@@ -1891,6 +1891,32 @@ function _eoSavesInPlace(name) {
 // export, a template): SAVED_COPY in src-tauri/src/file_ops.rs.
 var _EO_SAVED_COPY = 'copy';
 
+// The x2t format ids the editor saves to, by extension.
+var _EO_FORMAT_EXTENSIONS = {
+  65: 'docx', 66: 'doc', 67: 'odt', 68: 'rtf', 69: 'txt', 76: 'dotx',
+  129: 'pptx', 130: 'ppt', 131: 'odp', 135: 'potx',
+  257: 'xlsx', 258: 'xls', 259: 'ods', 260: 'csv', 262: 'xltx',
+  513: 'pdf'
+};
+
+function _eoFormatOfExtension(ext) {
+  for (var format in _EO_FORMAT_EXTENSIONS) {
+    if (_EO_FORMAT_EXTENSIONS[format] === ext) return Number(format);
+  }
+  return null;
+}
+
+// The format Save As starts on in its panel (editor-patches.js): the one the
+// document is saved in, else the one Save As would propose for it.
+async function _eoProposedSaveFormat() {
+  var docType = window.AscDesktopEditor._currentDocType || 'word';
+  var current = await invoke('current_document');
+  var name = current ? current.name : null;
+  var filters = _eoSaveAsFilters(docType, null, name, true);
+  return _eoFormatOfExtension(filters[0].extensions[0]);
+}
+window._eoProposedSaveFormat = _eoProposedSaveFormat;
+
 // The templates Save As writes: TEMPLATE_EXTENSIONS in
 // src-tauri/src/file_dialogs.rs.
 var _EO_TEMPLATES = ['dotx', 'xltx', 'potx'];
@@ -4255,15 +4281,9 @@ window.AscDesktopEditor = {
       var keepsDocument = false;
 
       if (isSaveAs) {
-        var formatExtensions = {
-          65: 'docx', 66: 'doc', 67: 'odt', 68: 'rtf', 69: 'txt', 76: 'dotx',
-          129: 'pptx', 130: 'ppt', 131: 'odp', 135: 'potx',
-          257: 'xlsx', 258: 'xls', 259: 'ods', 260: 'csv', 262: 'xltx',
-          513: 'pdf'
-        };
         // Ctrl+S on a .doc arrives with the .doc format (66), which x2t 10
         // does not write: the proposed format wins over the document's own.
-        var requestedExt = proposedExt || formatExtensions[fileType] || null;
+        var requestedExt = proposedExt || _EO_FORMAT_EXTENSIONS[fileType] || null;
 
         // The backend opens the dialog: where it starts after a recovery and
         // the extension the chosen name gets are decided there.

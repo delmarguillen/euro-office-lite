@@ -1,8 +1,8 @@
-// Checks that the style that shows the File menu "Export" entry
-// (#fm-btn-download) and trims its format panel (editor-patches.js) ends up
-// in the editor document, not in the about:blank the frame starts with: the
-// window object is kept across that navigation, so a style put into
-// about:blank is lost with it and the "already styled" flag must not be set.
+// Checks that the style that trims the format panel of Save As
+// (editor-patches.js) ends up in the editor document, not in the about:blank
+// the frame starts with: the window object is kept across that navigation, so
+// a style put into about:blank is lost with it and the "already styled" flag
+// must not be set. Save As lists no PDF.
 //
 // Run: node scripts/test-bridge-export-entry-style.mjs [path/to/bridge.js]
 import { readFile } from 'node:fs/promises';
@@ -26,7 +26,7 @@ function loadStyleBlock() {
   const marker = '          if (!win._eoSaveAsPanelStyled) {';
   const start = source.indexOf(marker);
   const end = source.indexOf('\n          }\n', start);
-  if (start < 0 || end < 0) throw new Error('editor-patches.js: cannot find the Download As style block');
+  if (start < 0 || end < 0) throw new Error('editor-patches.js: cannot find the style block of the format panels');
   bridge.run('window._installExportEntryStyle = function(win) {\n' + source.slice(start, end + 12) + '};');
   return bridge.sandbox._installExportEntryStyle;
 }
@@ -38,6 +38,12 @@ class FakeDocument {
   }
   createElement(tag) { return { tagName: tag, textContent: '' }; }
   hasRule(selector) { return this.styles.some((style) => style.textContent.includes(selector)); }
+  // Every selector of the rules that hide what they select.
+  hiddenSelectors() {
+    const text = this.styles.map((style) => style.textContent).join('\n');
+    const rules = text.split('}').filter((rule) => rule.includes('display: none'));
+    return rules.flatMap((rule) => rule.split('{')[0].split(',').map((selector) => selector.trim()));
+  }
 }
 
 class FakeWindow {
@@ -65,14 +71,20 @@ win.navigateToEditor();
 const editor = win.document;
 await sleep(200);
 
-check(results, 'the editor document shows the Export entry', editor.hasRule('#fm-btn-download'),
+const hidden = editor.hiddenSelectors();
+// A selector that hides a tile by its format, not every tile but some.
+const hidesTile = (panel, format) => hidden.some((selector) => selector.startsWith(panel) &&
+  !selector.includes(':not(') && selector.includes('[format="' + format + '"]'));
+check(results, 'the editor document trims the Save As panel', editor.hasRule('#panel-saveas .format-item'),
   editor.styles.length + ' style(s) in the editor, ' + blank.styles.length + ' in about:blank');
-check(results, '... and trims the format panel in the same style',
-  editor.styles.length === 1 && editor.hasRule('#panel-saveas .format-item'), String(editor.styles.length));
+check(results, '... in one style', editor.styles.length === 1, String(editor.styles.length));
+check(results, 'Save As hides the PDF tile', hidesTile('#panel-saveas', 513), hidden.join(' | '));
+check(results, 'it keeps the ODF tiles', [67, 259, 131].every((format) => !hidesTile('#panel-saveas', format)));
+check(results, 'the old Download As entry is not forced visible', !editor.hasRule('#fm-btn-download'));
 check(results, 'about:blank gets no style', blank.styles.length === 0, String(blank.styles.length));
 check(results, 'the flag is set once the style is in', win._eoSaveAsPanelStyled === true);
 
-const installedLines = bridge.logs.filter((line) => line.startsWith('[EO] Download As panel style installed'));
+const installedLines = bridge.logs.filter((line) => line.startsWith('[EO] Save As panel style installed'));
 check(results, 'the install is logged once', installedLines.length === 1, String(installedLines.length));
 
 // A second pass on the same window adds nothing.
