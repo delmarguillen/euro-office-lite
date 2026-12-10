@@ -1,0 +1,19 @@
+# With OpenDocument as the format of new documents, the app starts on a blank
+# text document, the case types a line and Ctrl+S saves it with a name that
+# has no extension: the dialog offers ODT and the app gives the name .odt. The
+# file is a valid ODT with the line.
+description = "New document with the ODF setting: type, Ctrl+S, a name with no extension; a valid ODT"
+platforms = "linux"
+new_document_format = "odf"
+new_document = "word"
+action = "new-save"
+type = "New ODF text"
+save_as_typed = "new-text"
+save_as = "new-text.odt"
+dialog_match = 'Save'
+check = "zip-match"
+match_1 = 'mimetype ^application/vnd\.oasis\.opendocument\.text$'
+match_2 = 'content.xml New ODF text'
+validate = "odf"
+expect = "saved-as-expected"
+screenshot = "on-failure"

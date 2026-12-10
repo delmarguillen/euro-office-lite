@@ -919,6 +919,22 @@ test_portal_user_files() {
   [ ! -e "$config/default-folders.json" ]
 }
 
+# A case with new_document_format writes the setting before the app starts
+# and puts the user's back after it.
+test_new_document_format_setting() {
+  local config=$T/config-format dir=$T/case-format
+  mkdir -p "$config" "$dir"
+  echo '{"format": "ooxml"}' > "$config/new-document-format.json"
+  CONFIG_DIR=$config in_portal_case new_document_format=odf -- eval '
+    case_sets_user_files || exit 1
+    keep_user_files "'"$dir"'"; write_case_settings
+    grep -q "\"odf\"" "$CONFIG_DIR/new-document-format.json" || exit 1
+    put_back_user_files "'"$dir"'"' || return 1
+  [ "$(cat "$config/new-document-format.json")" = '{"format": "ooxml"}' ] || return 1
+  in_portal_case -- eval 'case_sets_user_files' && return 1
+  return 0
+}
+
 # The name typed into the dialog: save_as_typed, beside the file expected.
 test_typed_save_path() {
   [ "$(in_portal_case save_as_typed=saved -- typed_save_path /c/saved.odt)" = /c/saved ] || return 1
@@ -1064,6 +1080,7 @@ check "portal keys that do not read: bad-case-file with the reason" test_portal_
 check "each action waits for its method of the portal and answers its file" test_portal_methods
 check "a GTK dialog instead of the portal: portal-not-used" test_portal_not_used
 check "a portal case leaves default-folders.json as it found it" test_portal_user_files
+check "a case that sets the format of new documents puts the user's back" test_new_document_format_setting
 check "the name typed into the dialog is save_as_typed when the case has one" test_typed_save_path
 check "an answer with no file: kept, crashed, stuck or written" test_no_file_outcomes
 check "an Open answered with no file that opens all the same: opened-without-file" test_no_file_open

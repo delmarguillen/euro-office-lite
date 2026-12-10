@@ -265,6 +265,9 @@ type_open_path() {
 # Extra environment of the next launch_app: run.sh fills it for a case that
 # needs the inspector, and empties it for the others.
 LAUNCH_ENV=()
+# Options of the next launch_app before its file: run.sh fills it for a case
+# that starts on a blank document (--new-document).
+LAUNCH_ARGS=()
 
 # inspector_env: the two variables that make WebKitGTK serve its remote
 # inspector on the loopback interface. The app needs no change for it.
@@ -288,7 +291,7 @@ launch_app() {
     cd "$(dirname "$file")" || exit 1
     env -u WAYLAND_DISPLAY DISPLAY="$HARNESS_DISPLAY" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
       "${LAUNCH_ENV[@]}" \
-      setsid nohup "${LAUNCH_BUS[@]}" "$APP_BIN" ${file:+"$file"} >"$out" 2>&1 </dev/null &
+      setsid nohup "${LAUNCH_BUS[@]}" "$APP_BIN" "${LAUNCH_ARGS[@]}" ${file:+"$file"} >"$out" 2>&1 </dev/null &
   )
   for (( i = 0; i < 120; i++ )); do
     pid=$(find_new_pid "$before") && break

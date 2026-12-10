@@ -810,6 +810,20 @@ export_and_save() {
   OBSERVED=exported-then-saved
 }
 
+# new-save: the app starts on a blank document of new_document (word, cell or
+# slide), the case types into it and Ctrl+S saves it as save_as_typed, a name
+# with no extension: the app gives it the one of the format it offers, and
+# the case expects save_as.
+save_new_document() {
+  local pid=$1 dir=$2 log_file=$3 file
+  file=$dir/$(case_value save_as)
+  # The editor keeps loading for a moment after it says it is ready.
+  sleep 3
+  case_has_edit && edit_document "$pid"
+  save_as_named "$pid" "$file" "$log_file" || return 0
+  check_saved "$file" ""
+}
+
 # --- recovery after a kill ---------------------------------------------------------
 
 # The id in "[RECOVER] begin session=ID": the folder of the document under recover/.
@@ -1244,6 +1258,8 @@ ask_dialog() {
       send_keys "$(case_value keys_before)"
       ;;
     open-print|open-print-twice) send_keys_to "$1" ctrl+p ;;
+    # A document with no file: Ctrl+S goes straight to the dialog.
+    new-save) send_keys_to "$1" ctrl+s ;;
     # File > Export, pressed in the page by the `do` of the case.
     open-export-save) press_in_page "$(case_value do)" ;;
     *) ask_save_dialog "$1" ;;
@@ -1370,9 +1386,22 @@ start_case_portal() {
     --delay-ms "$(portal_delay_ms)" --printed "$(printed_file "$dir")"
 }
 
-# The settings a dialog of the portal can change, in the config folder of the
-# app: a case puts them back as it found them. backup.sh does not keep them.
-PORTAL_USER_FILES=(default-folders.json)
+# The settings a dialog of the portal or a case can change, in the config
+# folder of the app: a case puts them back as it found them. backup.sh does
+# not keep them.
+PORTAL_USER_FILES=(default-folders.json new-document-format.json)
+
+# A case that sets the format of new documents (new_document_format = ooxml
+# or odf) writes it where the app reads it, before the app starts.
+case_sets_user_files() { [ -n "$(case_value new_document_format)" ]; }
+
+write_case_settings() {
+  local format
+  format=$(case_value new_document_format)
+  [ -n "$format" ] || return 0
+  mkdir -p "$CONFIG_DIR"
+  printf '{"format": "%s"}' "$format" > "$CONFIG_DIR/new-document-format.json"
+}
 
 # keep_user_files DIR: a copy of each, or a note that it was not there.
 keep_user_files() {
@@ -1695,13 +1724,16 @@ run_case() {
   source=$dir/source/$(case_value input)
   doc=$dir/$(case_value input)
   mkdir -p "$dir/source"
-  if ! generate_input "$source" || ! generate_expected "$source"; then
-    OBSERVED=no-input
-    record_case "$name" false "$expected" "" $(( SECONDS - started ))
-    return
+  # A new-save case starts from no file.
+  if [ -n "$(case_value input)" ]; then
+    if ! generate_input "$source" || ! generate_expected "$source"; then
+      OBSERVED=no-input
+      record_case "$name" false "$expected" "" $(( SECONDS - started ))
+      return
+    fi
+    cp "$source" "$doc"
+    sha_before=$(sha256_of "$doc")
   fi
-  cp "$source" "$doc"
-  sha_before=$(sha256_of "$doc")
   # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
   wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
@@ -1717,17 +1749,31 @@ run_case() {
     fi
     LAUNCH_BUS=()
     mapfile -t -O "${#LAUNCH_ENV[@]}" LAUNCH_ENV < <(portal_env)
+  fi
+  if case_uses_portal || case_sets_user_files; then
     keep_user_files "$dir"
+    write_case_settings
   fi
   # A start-open-dialog case starts with no document and opens it from there.
   launch_file=$doc
-  case $(case_value action) in start-open-dialog|start-probe) launch_file="" ;; esac
+  LAUNCH_ARGS=()
+  case $(case_value action) in
+    start-open-dialog|start-probe) launch_file="" ;;
+    new-save) launch_file=""; LAUNCH_ARGS=(--new-document "$(case_value new_document)") ;;
+  esac
   app_log=$(first_app_log "$dir")
   if ! pid=$(launch_first "$launch_file" "$app_log"); then
     OBSERVED=launch-failed
     pid=$(app_pids | head -1)
   elif [ "$(case_value action)" = start-probe ]; then
     probe_start_screen "$dir" "$app_log"
+  elif [ "$(case_value action)" = new-save ]; then
+    state=$(wait_open "$app_log" 120)
+    case $state in
+      ready) save_new_document "$pid" "$dir" "$app_log" ;;
+      failed) OBSERVED=new-document-failed ;;
+      *) OBSERVED=open-timeout ;;
+    esac
   elif [ -n "$launch_file" ] || open_with_dialog "$pid" "$doc" "$app_log"; then
     state=$(wait_open "$app_log" 120)
     case $state in
@@ -1756,8 +1802,8 @@ run_case() {
     closed=$(close_app "$pid" "$(close_wait)")
     [ "$closed" = closed ] || note "app close: $closed"
   fi
-  if case_uses_portal; then
-    stop_portal
+  case_uses_portal && stop_portal
+  if case_uses_portal || case_sets_user_files; then
     put_back_user_files "$dir"
   fi
   clear_new_recovery
