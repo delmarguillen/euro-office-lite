@@ -514,7 +514,10 @@
       }
     }
 
-    function _isLinux(win) {
+    // Not named _isLinux: this file and bridge.js share one global scope, and a
+    // function of that name replaced bridge.js's _isLinux flag with something
+    // always true, so Save As on Windows and macOS offered a single format.
+    function _isLinuxFrame(win) {
       return !!win.navigator.platform && win.navigator.platform.indexOf('Linux') !== -1;
     }
 
@@ -691,7 +694,7 @@
             });
           }
 
-          if (!win._eoPrintPanelStyled && _isLinux(win)) {
+          if (!win._eoPrintPanelStyled && _isLinuxFrame(win)) {
             _whenEditorReady(win, function(head) {
               var style = win.document.createElement('style');
               style.textContent = _linuxPrintPanelStyle(_isSpreadsheetEditorFrame(win));
@@ -1103,7 +1106,7 @@
                           }
                         }
                         var shown = origShowMenu.apply(this, arguments);
-                        if (_isLinux(win)) {
+                        if (_isLinuxFrame(win)) {
                           try {
                             // Every way into the File menu comes through
                             // here, so the panel is hooked before File >
