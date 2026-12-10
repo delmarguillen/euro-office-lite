@@ -5,7 +5,7 @@ use crate::save_space::no_space_error;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 const NOT_WHOLE: &str = "x2t did not write the whole document";
@@ -18,11 +18,6 @@ const RTF_START: &[u8] = b"{\\rtf";
 const PDF_TAIL: u64 = 1024;
 // x2t ends an RTF with the closing brace, a line break and a NUL.
 const RTF_TAIL: u64 = 16;
-
-// Enough of an XML part to hold the start tag of its root, namespaces and
-// all, and its end tag.
-const XML_HEAD: usize = 64 * 1024;
-const XML_TAIL: usize = 1024;
 
 // The parts every ODF document x2t writes has.
 const ODF_PARTS: [&str; 3] = ["content.xml", "styles.xml", "META-INF/manifest.xml"];
@@ -57,63 +52,39 @@ fn read_start(file: &mut File) -> std::io::Result<Vec<u8>> {
 // A package cut short has no directory at its end; a part cut short does not
 // match the checksum the directory holds for it. x2t also packs a whole
 // package from parts it could not finish writing, with their checksums right:
-// an XML part must end with the end tag of its root, and an ODF document must
-// have its parts.
+// an XML part must close its root, and an ODF document must have its parts.
 fn check_package(staged: &Path, file: File) -> Result<(), String> {
     let mut package = zip::ZipArchive::new(file).map_err(|e| not_whole(&e.to_string()))?;
     for index in 0..package.len() {
-        let mut part = package.by_index(index).map_err(|e| not_whole(&e.to_string()))?;
+        let part = package.by_index(index).map_err(|e| not_whole(&e.to_string()))?;
         let name = part.name().to_string();
-        let mut ends = PartEnds::default();
-        std::io::copy(&mut part, &mut ends).map_err(|e| not_whole(&e.to_string()))?;
-        check_xml_part(staged, &name, &ends)?;
+        if read_part(part, &name)? == PartEnd::Cut {
+            return Err(cut_by_x2t(staged, &format!("x2t left {} incomplete", name)));
+        }
     }
     check_odf_parts(staged, &package)
 }
 
-// The start and the end of a part, kept while the checksum pass reads it, so
-// a large part is read once.
-#[derive(Default)]
-struct PartEnds {
-    head: Vec<u8>,
-    tail: Vec<u8>,
+#[derive(PartialEq)]
+enum PartEnd {
+    Whole,
+    Cut,
 }
 
-impl Write for PartEnds {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let head_room = XML_HEAD.saturating_sub(self.head.len()).min(bytes.len());
-        self.head.extend_from_slice(&bytes[..head_room]);
-        self.tail.extend_from_slice(bytes);
-        let surplus = self.tail.len().saturating_sub(XML_TAIL);
-        self.tail.drain(..surplus);
-        Ok(bytes.len())
+// Reads all of a part, which has the ZIP reader check its checksum, and an XML
+// part as XML in the same pass: a large part is read once. A checksum that
+// does not match is the error, before what the XML showed.
+fn read_part(part: impl Read, name: &str) -> Result<PartEnd, String> {
+    let mut part = BufReader::new(part);
+    let start = part.fill_buf().map_err(|e| not_whole(&e.to_string()))?;
+    if !is_xml_part(name) || is_utf16(start) {
+        std::io::copy(&mut part, &mut std::io::sink()).map_err(|e| not_whole(&e.to_string()))?;
+        return Ok(PartEnd::Whole);
     }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-// An XML part cut short ends before the end tag of its root. A full parse
-// would read every part once more to find nothing else a cut leaves.
-fn check_xml_part(staged: &Path, name: &str, ends: &PartEnds) -> Result<(), String> {
-    if !is_xml_part(name) {
-        return Ok(());
-    }
-    // x2t writes its own parts in UTF-8; a UTF-16 one is the user's, copied
-    // as it was.
-    if is_utf16(&ends.head) {
-        return Ok(());
-    }
-    let whole = match root_of(&ends.head) {
-        Some(Root::Empty) => true,
-        Some(Root::Open(root)) => ends_with_end_tag(&ends.tail, &root),
-        None => false,
-    };
-    if whole {
-        return Ok(());
-    }
-    Err(cut_by_x2t(staged, &format!("x2t left {} incomplete", name)))
+    let mut reader = Reader::from_reader(part);
+    let end = xml_end(&mut reader)?;
+    std::io::copy(reader.get_mut(), &mut std::io::sink()).map_err(|e| not_whole(&e.to_string()))?;
+    Ok(end)
 }
 
 fn is_xml_part(name: &str) -> bool {
@@ -121,37 +92,36 @@ fn is_xml_part(name: &str) -> bool {
     lower.ends_with(".xml") || lower.ends_with(".rels")
 }
 
-fn is_utf16(head: &[u8]) -> bool {
-    head.starts_with(&[0xFF, 0xFE]) || head.starts_with(&[0xFE, 0xFF])
+// x2t writes its own parts in UTF-8; a UTF-16 one is the user's, copied as it
+// was, and is not read as XML here.
+fn is_utf16(start: &[u8]) -> bool {
+    start.starts_with(&[0xFF, 0xFE]) || start.starts_with(&[0xFE, 0xFF])
 }
 
-enum Root {
-    // The root has no content: its start tag ends the document.
-    Empty,
-    // The name of a root with content.
-    Open(Vec<u8>),
-}
-
-// None when the head holds no whole start tag of a root.
-fn root_of(head: &[u8]) -> Option<Root> {
-    let mut reader = Reader::from_reader(head);
+// Whole when the part ends with every element it opened closed. Following the
+// depth, rather than looking for the end tag in the last bytes, lets blanks,
+// comments and processing instructions of any length follow the root, and a
+// cut inside one of them is a syntax error.
+fn xml_end<R: BufRead>(reader: &mut Reader<R>) -> Result<PartEnd, String> {
+    let mut event = Vec::new();
+    let mut depth = 0usize;
+    let mut saw_element = false;
     loop {
-        match reader.read_event() {
-            Ok(Event::Start(element)) => return Some(Root::Open(element.name().as_ref().to_vec())),
-            Ok(Event::Empty(_)) => return Some(Root::Empty),
-            Ok(Event::Eof) | Err(_) => return None,
+        event.clear();
+        match reader.read_event_into(&mut event) {
+            Ok(Event::Start(_)) => {
+                depth += 1;
+                saw_element = true;
+            }
+            Ok(Event::Empty(_)) => saw_element = true,
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) if saw_element && depth == 0 => return Ok(PartEnd::Whole),
+            Ok(Event::Eof) => return Ok(PartEnd::Cut),
             Ok(_) => {}
+            Err(quick_xml::Error::Io(error)) => return Err(not_whole(&error.to_string())),
+            Err(_) => return Ok(PartEnd::Cut),
         }
     }
-}
-
-// `</root>`, with any blanks the XML grammar allows before `>` and after it.
-fn ends_with_end_tag(tail: &[u8], root: &[u8]) -> bool {
-    let Some(before_close) = tail.trim_ascii_end().strip_suffix(b">") else {
-        return false;
-    };
-    let end_tag: Vec<u8> = [b"</".as_slice(), root].concat();
-    before_close.trim_ascii_end().ends_with(&end_tag)
 }
 
 fn check_odf_parts(staged: &Path, package: &zip::ZipArchive<File>) -> Result<(), String> {
@@ -372,7 +342,7 @@ pub mod tests {
             ("word/document.xml", document[..40].to_vec()),
         ]);
 
-        let error = check("cut.docx", &package).unwrap_err();
+        let error = check("cut-document.docx", &package).unwrap_err();
 
         assert!(error.ends_with(": x2t left word/document.xml incomplete"), "{}", error);
     }
@@ -382,6 +352,68 @@ pub mod tests {
         let package = package_of(&[("_rels/.rels", b"<Relationships>\n</Relationships \r\n>\r\n".to_vec())]);
 
         assert_eq!(check("blanks.docx", &package), Ok(()));
+    }
+
+    // A part of the user's that x2t keeps, such as a custom XML part.
+    fn check_part(name: &str, xml: &[u8]) -> Result<(), String> {
+        check(name, &package_of(&[("customXml/item1.xml", xml.to_vec())]))
+    }
+
+    fn long_blanks() -> String {
+        " \r\n\t".repeat(1024)
+    }
+
+    #[test]
+    fn a_comment_after_the_root_passes() {
+        assert_eq!(check_part("comment.docx", b"<r></r><!--metadata-->"), Ok(()));
+        let long_comment = format!("<r></r>\n<!--{}-->\n", "metadata ".repeat(512));
+        assert_eq!(check_part("long-comment.docx", long_comment.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn a_processing_instruction_after_the_root_passes() {
+        assert_eq!(check_part("instruction.docx", b"<r></r><?metadata?>"), Ok(()));
+        let long_instruction = format!("<r></r>\n<?metadata {}?>\n", "value ".repeat(512));
+        assert_eq!(check_part("long-instruction.docx", long_instruction.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn more_than_a_kib_of_blanks_after_the_root_passes() {
+        let xml = format!("<r></r>{}", long_blanks());
+
+        assert_eq!(check_part("blanks-after.docx", xml.as_bytes()), Ok(()));
+    }
+
+    #[test]
+    fn a_comment_cut_after_the_root_is_refused() {
+        let error = check_part("cut-comment.docx", b"<r></r><!--metada").unwrap_err();
+
+        assert!(error.ends_with(": x2t left customXml/item1.xml incomplete"), "{}", error);
+    }
+
+    #[test]
+    fn a_processing_instruction_cut_after_the_root_is_refused() {
+        let error = check_part("cut-instruction.docx", b"<r></r><?metada").unwrap_err();
+
+        assert!(error.ends_with(": x2t left customXml/item1.xml incomplete"), "{}", error);
+    }
+
+    // A cut inside the blanks after the root leaves the document whole; a cut
+    // among blanks before the root's end tag does not.
+    #[test]
+    fn a_root_cut_among_more_than_a_kib_of_blanks_is_refused() {
+        let xml = format!("<r><a/>{}</r", long_blanks());
+
+        let error = check_part("cut-among-blanks.docx", xml.as_bytes()).unwrap_err();
+
+        assert!(error.ends_with(": x2t left customXml/item1.xml incomplete"), "{}", error);
+    }
+
+    #[test]
+    fn a_root_left_open_is_refused() {
+        let error = check_part("open-root.docx", b"<r><a></a>").unwrap_err();
+
+        assert!(error.ends_with(": x2t left customXml/item1.xml incomplete"), "{}", error);
     }
 
     #[test]
