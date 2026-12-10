@@ -373,7 +373,10 @@ jobs:
               if (-not (Test-Path -LiteralPath (Join-Path $root $need))) { throw "$need missing from the extracted tree" }
             }
             if ($n -eq 2) {
-              icacls $root /deny $denyWrites /Q
+              # Each folder the extraction creates holds an explicit
+              # Administrators:(F), which the elevated runner has and which
+              # outranks an inherited deny: the deny goes on every entry.
+              icacls $root /deny $denyWrites /T /C /Q
               if ($LASTEXITCODE -ne 0) { throw "icacls /deny exited $LASTEXITCODE" }
               $probe = Join-Path $root 'binaries\write-probe.tmp'
               try { [IO.File]::WriteAllText($probe, 'x') } catch { }
