@@ -861,10 +861,6 @@ macOS, where the app still refuses a TXT with a character above U+FFFF. On Linux
 it opens such a file from a UTF-16 copy, and the cases with the suffix
 `-linux` check the save. The three pairs merge when Windows and macOS open it.
 
-`docx-xlsx-content` fails today on both systems: the app takes any ZIP under
-`.docx` and the converter reads this one as a spreadsheet, so the open is not
-refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
-
 `open-twice-before-previous` fails today: an earlier version started on a
 file the installed app has open opens it too. Versions before 0.18.6 look
 for the open files of other windows only in the temp folder, where they
@@ -899,7 +895,7 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
-| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono, Carlito and EOLite Emoji, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D |
 | `docx-fonts-glyphs-windows` (Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is not asked for: Windows scans it only when no font of the system has the emoji |
 | `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
