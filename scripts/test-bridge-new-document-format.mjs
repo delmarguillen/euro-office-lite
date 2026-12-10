@@ -3,7 +3,9 @@
 // - its first Ctrl+S offers that format: the only filter on Linux, the first
 //   one elsewhere; with no answer, the doc type's default as before;
 // - a document from a template is offered the template's name in that format;
-// - the format Save As starts on in its panel (_eoProposedSaveFormat).
+// - the format Save As starts on in its panel (_eoProposedSaveFormat);
+// - a new spreadsheet from the ODF blank, or from an ODF template, is read
+//   like an ODF file (eoOdfSource), and recovery keeps where it came from.
 //
 // Run: node scripts/test-bridge-new-document-format.mjs [path/to/bridge.js]
 import { check, finish, loadBridge } from './bridge-test-harness.mjs';
@@ -87,5 +89,33 @@ for (const [docType, current, ext, format] of tiles) {
   const got = await proposed(docType, current, ext);
   check(results, `Save As starts on ${format} for ${current || 'a new ' + docType + ' document (' + ext + ')'}`, got === format, String(got));
 }
+
+// What the editor gets and what recovery keeps when a new document opens.
+async function openNew(docType, pending) {
+  const begun = [];
+  const bridge = await loadBridge({ invoke: { recovery_begin: (args) => { begun.push(args); return 'id'; } } });
+  const seen = [];
+  const editor = { openDocument() { seen.push(editor.eoOdfSource); } };
+  bridge.sandbox.AscDesktopEditor._currentDocType = docType;
+  bridge.sandbox.AscDesktopEditor._editorWindow = {
+    Asc: { editor },
+    AscCommon: { OpenFileResult: function() {}, History: {} },
+  };
+  bridge.sandbox.__options = pending;
+  bridge.run('_loadEditorBin("AAAA", null, __options)');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  bridge.stopTimers();
+  return { mark: seen[0], begun: begun[0] };
+}
+
+let opened = await openNew('cell', { name: 'New spreadsheet', sourceName: 'blank.ods' });
+check(results, 'a new spreadsheet from the ODF blank is read as ODF', opened.mark === true, String(opened.mark));
+check(results, '... and recovery keeps its source', opened.begun && opened.begun.source === 'blank.ods', JSON.stringify(opened.begun));
+opened = await openNew('cell', { name: 'New spreadsheet', sourceName: 'blank.xlsx' });
+check(results, 'one from the OOXML blank is not', opened.mark === false, String(opened.mark));
+opened = await openNew('cell', { name: 'New spreadsheet', sourceName: 'Budget.ots' });
+check(results, 'one from an ODF template is read as ODF', opened.mark === true, String(opened.mark));
+opened = await openNew('cell', { name: 'New spreadsheet', sourceName: 'blank.ods', skipRecovery: true, recovery: null });
+check(results, 'a recovered one is read by the source recovery kept', opened.mark === true, String(opened.mark));
 
 finish(results);

@@ -1370,7 +1370,11 @@
         try {
           var b64 = await window.__TAURI__.core.invoke('create_new', { docType: docType });
           var defaultName = docType === 'cell' ? _t('newSpreadsheet') : docType === 'slide' ? _t('newPresentation') : _t('newDocument');
-          window._pendingFileData = { data: b64, path: null, name: defaultName };
+          // The blank it started from, in the format of Settings.
+          var ext = await window.__TAURI__.core.invoke('unsaved_document_extension');
+          window._pendingFileData = {
+            data: b64, path: null, name: defaultName, sourceName: ext ? 'blank.' + ext : null
+          };
         } catch(e) {
           window._eoLog('[EO] create_new failed: ' + (e.message || e));
         }
@@ -1564,6 +1568,7 @@
           data: session.data,
           path: session.path,
           name: session.name,
+          sourceName: session.source || null,
           // Replayed by _loadEditorBin right after the document is open.
           recovery: { id: session.id, changes: session.changes }
         };

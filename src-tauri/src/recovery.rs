@@ -64,6 +64,11 @@ pub struct DocInfo {
     // <millis>-<pid> of temp_layout). None in folders written before that.
     #[serde(default)]
     pub instance: Option<String>,
+    // The file the content of a document with no file of its own came from:
+    // the blank of a new document, or the template of one. The bridge reads
+    // an ODF spreadsheet's columns by it (_eoIsOdfSheet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -86,6 +91,7 @@ pub struct LoadedSession {
     pub name: String,
     pub path: Option<String>,
     pub doc_type: String,
+    pub source: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -616,6 +622,7 @@ pub fn begin_markdown_session(
             saved_count: 0,
             created_ms: now_ms(),
             instance: Some(instance.to_string()),
+            source: None,
         },
     )?;
     Ok(markdown_session(dir, lock))
@@ -689,6 +696,7 @@ pub fn recovery_begin(
     name: String,
     doc_type: String,
     data: String,
+    source: Option<String>,
 ) -> Result<String, String> {
     crate::protocol_limits::check_base64_size(
         "Recovery document",
@@ -726,6 +734,7 @@ pub fn recovery_begin(
             saved_count: 0,
             created_ms: now_ms(),
             instance: Some(state.instance.id.clone()),
+            source: source_name(current.as_deref(), source),
         },
     )?;
 
@@ -923,6 +932,7 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
         .map(|info| info.name.clone())
         .unwrap_or_else(|| id.clone());
     let path = info.as_ref().and_then(|info| info.path.clone());
+    let source = info.as_ref().and_then(|info| info.source.clone());
 
     // The folder only holds the document and its changes; the images it
     // points at are in the temp folder of the instance that had it open. The
@@ -972,7 +982,19 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
         name,
         path,
         doc_type,
+        source,
     })
+}
+
+// Only a document with no file keeps where its content came from: one with a
+// file is read by that file's name. A name only, never a path.
+fn source_name(current: Option<&Path>, source: Option<String>) -> Option<String> {
+    if current.is_some() {
+        return None;
+    }
+    let source = source?;
+    let name = Path::new(&source).file_name()?.to_string_lossy().to_string();
+    Some(name)
 }
 
 // Copies the images of a recovered document from the folder of the instance
@@ -1031,6 +1053,42 @@ pub fn recovery_discard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_with_no_file_keeps_the_name_of_its_source() {
+        assert_eq!(source_name(None, Some("blank.ods".into())), Some("blank.ods".to_string()));
+        assert_eq!(source_name(None, Some("/t/Budget.ots".into())), Some("Budget.ots".to_string()));
+        assert_eq!(source_name(None, None), None);
+        assert_eq!(source_name(Some(Path::new("/d/a.ods")), Some("blank.ods".into())), None);
+    }
+
+    // Folders written before the field have none, and a folder without one
+    // is written as it was.
+    #[test]
+    fn the_source_is_read_back_and_optional() {
+        let dir = std::env::temp_dir().join(format!("eo-recovery-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut info = DocInfo {
+            path: None,
+            format: None,
+            name: "New spreadsheet".into(),
+            doc_type: "cell".into(),
+            app_version: String::new(),
+            saved_count: 0,
+            created_ms: 1,
+            instance: None,
+            source: None,
+        };
+        write_doc_info(&dir, &info).unwrap();
+        let raw = std::fs::read_to_string(dir.join(INFO_FILE)).unwrap_or_default();
+        assert!(!raw.contains("source"), "{raw}");
+        assert_eq!(read_doc_info(&dir).unwrap().source, None);
+        info.source = Some("blank.ods".into());
+        write_doc_info(&dir, &info).unwrap();
+        assert_eq!(read_doc_info(&dir).unwrap().source.as_deref(), Some("blank.ods"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -1298,6 +1356,7 @@ mod tests {
                     saved_count,
                     created_ms,
                     instance: None,
+                    source: None,
                 },
             )
             .unwrap();

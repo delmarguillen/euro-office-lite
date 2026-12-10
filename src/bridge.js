@@ -2237,11 +2237,14 @@ function _eoBytesToB64(data) {
 // The bytes handed over are the ones openDocument received, because that is
 // what a recovery replays the changes on top of: everything the editor did
 // afterwards is already inside those changes.
-function _recoveryBegin(b64data, name, path) {
+// `source`: the file a document with no file of its own came from (a blank,
+// a template), kept so a recovered one is read the same way.
+function _recoveryBegin(b64data, name, path, source) {
   invoke('recovery_begin', {
     name: name || _eoBaseName(path) || 'Untitled',
     docType: window.AscDesktopEditor._currentDocType || 'word',
-    data: b64data
+    data: b64data,
+    source: source || null
   }).catch(function(e) {
     window._eoLog('[RECOVER] begin failed: ' + ((e && e.message) || e));
   });
@@ -3416,7 +3419,8 @@ function _loadEditorBin(b64data, fileName, options) {
       _recoveryEnqueue(ref, opts.recovery);
     }
 
-    ref.editor.eoOdfSource = _eoIsOdfSheet(opts.name || _eoBaseName(fileName));
+    // A document with no file of its own is read like the file it came from.
+    ref.editor.eoOdfSource = _eoIsOdfSheet(opts.sourceName || opts.name || _eoBaseName(fileName));
 
     // A PDF arrives as the file itself, not as an Editor.bin.
     var isPdf = window.AscDesktopEditor._currentDocType === 'pdf';
@@ -3433,7 +3437,7 @@ function _loadEditorBin(b64data, fileName, options) {
     } else if (isPdf) {
       // No crash recovery for PDF yet: its changes cannot be replayed onto the file.
     } else if (!opts.skipRecovery) {
-      _recoveryBegin(b64data, opts.name || _eoBaseName(fileName), opts.path || fileName || null);
+      _recoveryBegin(b64data, opts.name || _eoBaseName(fileName), opts.path || fileName || null, opts.sourceName);
     }
 
     if (fileName) {
@@ -4200,6 +4204,7 @@ window.AscDesktopEditor = {
           _loadEditorBin(pending.data, pending.path, {
             name: pending.name,
             path: pending.path,
+            sourceName: pending.sourceName || null,
             skipRecovery: !!pending.recovery,
             recovery: pending.recovery || null
           });
@@ -5045,7 +5050,9 @@ async function _eoCreateFromTemplate(file) {
     var b64data = await invoke('create_from_template', { token: file.token, openId: openId });
     _eoOpenPhases.mark('result');
     _eoTemplateBaseName = _eoWithoutExtension(file.name);
-    window._pendingFileData = { data: b64data, path: null, name: _eoNewDocumentName(docType) };
+    window._pendingFileData = {
+      data: b64data, path: null, name: _eoNewDocumentName(docType), sourceName: file.name
+    };
     await _eoWaitForFonts();
     if (!window._openEditor) {
       window._eoLog('[OPEN] editor launcher unavailable: no new document from ' + file.name);
