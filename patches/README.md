@@ -39,6 +39,7 @@ usually means upstream already has the change: remove that patch from here.
 | `web-apps/0012-document-language-scope-note.patch` | own, the document language dialog says what the document language applies to |
 | `web-apps/0013-desktop-save-as-format-panel.patch` | own, in the desktop app File > Save as opens the panel of formats of Download as, captioned Save as; the entry that opened the native dialog straight away is hidden. `src/editor-patches.js` trims the panel to the formats the bridge writes and opens it for Ctrl+Shift+S |
 | `web-apps/0014-desktop-export-copy-panel.patch` | own, applies after 0013: in the desktop app Save Copy as (shown as Export by `src/editor-patches.js`) writes a copy in the format picked in its panel, PDF included; the spreadsheet editor's own Export to PDF entry is hidden |
+| `web-apps/0015-desktop-save-as-no-compatibility-question.patch` | own, in the desktop app saving as DOCX, DOCM or DOTX from the panel of formats asks nothing about compatibility: the bridge saves with `asc_nativeGetFile`, which does not take that choice |
 | `sdkjs/0001-document-custom-functions-follow-macros.patch` | own |
 | `sdkjs/0002-speech-text-as-plain-text.patch` | own |
 | `sdkjs/0003-pdf-no-document-javascript.patch` | own |
