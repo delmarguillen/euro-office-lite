@@ -625,11 +625,11 @@
             };
           }
 
-          // The format panel of Save As (patches/web-apps/0013) lists only the
-          // formats the bridge maps to an extension (_eoSaveAsFilters in
-          // bridge.js): anything else silently saves in the document's current
-          // format instead of the chosen one. A PDF is never the file the window
-          // edits, so it is not there.
+          // The format panels of Save As and Export (patches/web-apps/0013 and
+          // 0014) list only the formats the bridge maps to an extension (_eoSaveAsFilters
+          // in bridge.js): anything else silently saves in the document's
+          // current format instead of the chosen one. A PDF is never the file
+          // the window edits, so it is only in Export.
           if (!win._eoSaveAsPanelStyled) {
             var supportedFormats = [
               65, 67, 68, 69, 76,  // word: docx, odt, rtf, txt, dotx
@@ -657,15 +657,17 @@
                   // only the inner button would leave empty cells in the grid.
                   // The child rule stays as the fallback if :has() ever fails.
                   '#panel-saveas .format-item' + itemFilter + ',\n' +
+                  '#panel-savecopy .format-item' + itemFilter + ',\n' +
                   '#panel-saveas .format-item' + pdfItem + ' { display: none !important; }\n' +
                   '#panel-saveas .btn-doc-format' + formatFilter + ',\n' +
+                  '#panel-savecopy .btn-doc-format' + formatFilter + ',\n' +
                   '#panel-saveas .btn-doc-format[format="513"] { display: none !important; }\n' +
                   // Focused by Ctrl+Shift+S (_eoShowSaveAsFormats).
                   '.btn-doc-format:focus-visible { outline: 2px solid var(--border-control-focus, #848484); }';
                 head.appendChild(style);
                 clearInterval(saveAsStyleInterval);
                 win._eoSaveAsPanelStyled = true;
-                win._eoLog('[EO] Save As panel style installed');
+                win._eoLog('[EO] Save As and Export panel style installed');
               } catch(e) {
                 clearInterval(saveAsStyleInterval);
               }
@@ -750,9 +752,11 @@
             setTimeout(function() { clearInterval(langStyleInterval); }, 30000);
           }
 
-          // The panel of Save As (patches/web-apps/0013) is headed "Download
-          // as", web-apps wording for an online flow: it takes the caption of
-          // its entry, Save as. Two things make a single pass
+          // Export writes a copy in the format picked in its panel, which
+          // web-apps calls "Save Copy as" (patches/web-apps/0014): the entry and
+          // the panel's header take the app's word for it, as LibreOffice uses.
+          // The panel of Save As is headed "Download as", an online word: it
+          // takes the caption of its entry. Two things make a single pass
           // insufficient: this runs before the frame has navigated to the
           // editor document (so the timer waits for the live document rather
           // than patching the one being replaced), and web-apps rewrites the
@@ -760,6 +764,7 @@
           // connected for the life of the document instead of firing once).
           if (!win._eoExportCaptionPatched && win.MutationObserver) {
             win._eoExportCaptionPatched = true;
+            var exportLabel = window._t ? window._t('export') : 'Export';
             var captionOf = function(entry) {
               var link = entry && entry.querySelector('a');
               if (!link) return null;
@@ -770,6 +775,11 @@
               }
               return null;
             };
+            var renameExportEntry = function() {
+              var caption = captionOf(win.document.getElementById('fm-btn-save-copy'));
+              // The guard also stops the observer from waking itself up.
+              if (caption && caption.nodeValue !== exportLabel) caption.nodeValue = exportLabel;
+            };
             var setPanelHeader = function(panelId, label) {
               var panel = win.document.getElementById(panelId);
               var header = panel && panel.querySelector('.header');
@@ -778,6 +788,7 @@
             var renameHeaders = function() {
               var saveAsCaption = captionOf(win.document.getElementById('fm-btn-download'));
               setPanelHeader('panel-saveas', saveAsCaption && saveAsCaption.nodeValue.trim());
+              setPanelHeader('panel-savecopy', exportLabel);
             };
             var exportCaptionInterval = setInterval(function() {
               try {
@@ -786,10 +797,12 @@
                 if (!win.Asc || !win.Asc.editor || !win.document || !win.document.body) return;
                 clearInterval(exportCaptionInterval);
                 var exportObserver = new win.MutationObserver(function() {
+                  renameExportEntry();
                   renameHeaders();
                 });
                 exportObserver.observe(win.document.documentElement,
                   { childList: true, subtree: true, characterData: true });
+                renameExportEntry();
                 renameHeaders();
                 win._eoLog('[EO] Export caption watcher installed');
               } catch(e) {
@@ -933,6 +946,16 @@
                     options.advancedOptions = undefined;
                   }
 
+                  // Export (the panel web-apps calls Save Copy as) marks its
+                  // options isSaveAs; Save As does not.
+                  if (options && options.isSaveAs) {
+                    window._eoRequestExport(function() { saveInDesktop(options); });
+                    return;
+                  }
+                  saveInDesktop(options);
+                };
+
+                var saveInDesktop = function(options) {
                   var docType = win.AscDesktopEditor._currentDocType || '';
 
                   // Cell and Slide gate asc_Save behind canSave. A Save As/export must

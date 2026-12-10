@@ -1887,8 +1887,8 @@ function _eoSavesInPlace(name) {
   return _EO_SAVE_IN_PLACE.indexOf(ext) !== -1;
 }
 
-// What save_file_as answers when the open document stays where it was (a PDF
-// export, a template): SAVED_COPY in src-tauri/src/file_ops.rs.
+// What save_file_as answers when the open document stays where it was (an
+// Export, a PDF, a template): SAVED_COPY in src-tauri/src/file_ops.rs.
 var _EO_SAVED_COPY = 'copy';
 
 // The x2t format ids the editor saves to, by extension.
@@ -1905,6 +1905,22 @@ function _eoFormatOfExtension(ext) {
   }
   return null;
 }
+
+// Export (File > Export) writes a copy. The editor calls LocalFileSave from
+// within asc_DownloadAs, before it returns, so editor-patches.js marks the
+// request for the length of that call only: a save the editor does not start
+// then is never taken for an Export.
+var _eoExportRequested = false;
+
+function _eoRequestExport(download) {
+  _eoExportRequested = true;
+  try {
+    download();
+  } finally {
+    _eoExportRequested = false;
+  }
+}
+window._eoRequestExport = _eoRequestExport;
 
 // The format Save As starts on in its panel (editor-patches.js): the one the
 // document is saved in, else the one Save As would propose for it.
@@ -4213,17 +4229,22 @@ window.AscDesktopEditor = {
   },
 
   LocalFileSave: async function(param, password, docinfo, fileType, jsonOptions) {
+    // Read before the first await: the request lasts only as long as the
+    // editor's call into this function.
+    var asCopy = _eoExportRequested;
     var begun = _eoBeginSave();
     try {
       await _eoWaitForPrint();
-      await window.AscDesktopEditor._saveDocument(param, password, docinfo, fileType, jsonOptions);
+      await window.AscDesktopEditor._saveDocument(param, password, docinfo, fileType, jsonOptions, asCopy);
     } finally {
       _eoEndSave(begun);
     }
   },
 
-  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions) {
-    var isSaveAs = param && param.indexOf('saveas=true') !== -1;
+  // `asCopy`: an Export, which writes a copy and leaves the window on its
+  // document whatever the format.
+  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions, asCopy) {
+    var isSaveAs = asCopy || (param && param.indexOf('saveas=true') !== -1);
     // Read before the first await: another save that ends meanwhile clears it.
     var wasModified = _eoUnsavedChanges;
 
@@ -4276,8 +4297,8 @@ window.AscDesktopEditor = {
         isSaveAs = true;
         proposedExt = _eoProposedFormat(docType, currentName);
       }
-      // A cancelled Save As or a PDF export leaves the open document where it
-      // was, so it must not end as a save.
+      // A cancelled Save As, an Export or a PDF leaves the open document where
+      // it was, so it must not end as a save.
       var keepsDocument = false;
 
       if (isSaveAs) {
@@ -4296,16 +4317,18 @@ window.AscDesktopEditor = {
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();
           try {
-            var saveArgs = { token: target.token };
+            // The window stays on its document after an Export, and never
+            // edits a PDF it wrote.
+            var saveArgs = { token: target.token, copy: !!asCopy || pathExt === 'pdf' };
             if (pathExt === 'pdf') {
               saveArgs = _eoWithSheetLocale(ref, saveArgs);
               saveArgs = _eoWithSheetsOfExport(saveArgs, jsonOptions);
             }
             var answer = await invoke('save_file_as', saveArgs);
-            keepsDocument = pathExt === 'pdf' || answer === _EO_SAVED_COPY;
+            keepsDocument = saveArgs.copy || answer === _EO_SAVED_COPY;
             if (!keepsDocument) {
               // A Save As moves the document and the session follows it, so a
-              // later recovery writes where it lives now. A PDF export or a
+              // later recovery writes where it lives now. An Export, a PDF or a
               // template only writes a copy, so it is not a save for recovery
               // purposes.
               invoke('recovery_mark_saved', {}).catch(function(){});

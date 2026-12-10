@@ -1,8 +1,8 @@
-// Checks that the style that trims the format panel of Save As
+// Checks that the style that trims the format panels of Save As and Export
 // (editor-patches.js) ends up in the editor document, not in the about:blank
 // the frame starts with: the window object is kept across that navigation, so
 // a style put into about:blank is lost with it and the "already styled" flag
-// must not be set. Save As lists no PDF.
+// must not be set. Save As lists no PDF: only Export writes one.
 //
 // Run: node scripts/test-bridge-export-entry-style.mjs [path/to/bridge.js]
 import { readFile } from 'node:fs/promises';
@@ -77,14 +77,17 @@ const hidesTile = (panel, format) => hidden.some((selector) => selector.startsWi
   !selector.includes(':not(') && selector.includes('[format="' + format + '"]'));
 check(results, 'the editor document trims the Save As panel', editor.hasRule('#panel-saveas .format-item'),
   editor.styles.length + ' style(s) in the editor, ' + blank.styles.length + ' in about:blank');
-check(results, '... in one style', editor.styles.length === 1, String(editor.styles.length));
+check(results, '... and the Export panel, in the same style',
+  editor.styles.length === 1 && editor.hasRule('#panel-savecopy .format-item'), String(editor.styles.length));
 check(results, 'Save As hides the PDF tile', hidesTile('#panel-saveas', 513), hidden.join(' | '));
-check(results, 'it keeps the ODF tiles', [67, 259, 131].every((format) => !hidesTile('#panel-saveas', format)));
+check(results, 'Export keeps it', !hidesTile('#panel-savecopy', 513), hidden.join(' | '));
+check(results, 'both keep the ODF tiles', [67, 259, 131].every((format) =>
+  !hidesTile('#panel-saveas', format) && !hidesTile('#panel-savecopy', format)));
 check(results, 'the old Download As entry is not forced visible', !editor.hasRule('#fm-btn-download'));
 check(results, 'about:blank gets no style', blank.styles.length === 0, String(blank.styles.length));
 check(results, 'the flag is set once the style is in', win._eoSaveAsPanelStyled === true);
 
-const installedLines = bridge.logs.filter((line) => line.startsWith('[EO] Save As panel style installed'));
+const installedLines = bridge.logs.filter((line) => line.startsWith('[EO] Save As and Export panel style installed'));
 check(results, 'the install is logged once', installedLines.length === 1, String(installedLines.length));
 
 // A second pass on the same window adds nothing.

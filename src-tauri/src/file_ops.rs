@@ -711,6 +711,8 @@ pub async fn save_file_as(
     // areas are ignored with it.
     all_sheets: Option<bool>,
     ignore_print_area: Option<bool>,
+    // File > Export: a copy in any format, the window keeps its document.
+    copy: Option<bool>,
 ) -> Result<String, String> {
     let lcid = crate::x2t_task::checked_lcid(lcid)?;
     let sheets = crate::x2t_task::SheetsInPdf::chosen(all_sheets, ignore_print_area);
@@ -719,7 +721,8 @@ pub async fn save_file_as(
     crate::save_target::check_writable_destination(&dest)?;
     let path = dest.to_string_lossy().to_string();
     let current = state.current_file.lock().unwrap().clone();
-    let plan = save_as_plan(current.as_deref(), &dest);
+    let asked = SaveAsKind::asked(copy);
+    let plan = save_as_plan(current.as_deref(), &dest, asked);
     save_editor_bin(&app, &state, &dest, plan.format_to, lcid, sheets).await?;
 
     // A copy leaves the document itself untouched (current_file keeps pointing
@@ -741,6 +744,22 @@ pub async fn save_file_as(
 // modified as it was. _EO_SAVED_COPY in src/bridge.js must match.
 pub const SAVED_COPY: &str = "copy";
 
+// What the page asked for: Save As, or Export, which writes a copy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SaveAsKind {
+    SaveAs,
+    Export,
+}
+
+impl SaveAsKind {
+    fn asked(copy: Option<bool>) -> Self {
+        if copy == Some(true) {
+            return SaveAsKind::Export;
+        }
+        SaveAsKind::SaveAs
+    }
+}
+
 // What a Save As to `dest` writes, and whether the window keeps its document.
 // The format comes from the destination's name and nothing else, so x2t never
 // writes a template under a document's name or a document under a template's.
@@ -750,9 +769,11 @@ struct SaveAsPlan {
     copy: bool,
 }
 
-fn save_as_plan(current: Option<&Path>, dest: &Path) -> SaveAsPlan {
+// An Export is always a copy. A Save As is one only where the window could
+// not go on editing what it wrote: a PDF, or a template.
+fn save_as_plan(current: Option<&Path>, dest: &Path, asked: SaveAsKind) -> SaveAsPlan {
     let format_to = detect_format(dest);
-    let copy = writes_a_copy(format_to, current, dest);
+    let copy = asked == SaveAsKind::Export || writes_a_copy(format_to, current, dest);
     SaveAsPlan { format_to, copy }
 }
 
@@ -2047,7 +2068,7 @@ mod tests {
     }
 
     fn plan_for(current: Option<&str>, dest: &str) -> SaveAsPlan {
-        save_as_plan(current.map(Path::new), Path::new(dest))
+        save_as_plan(current.map(Path::new), Path::new(dest), SaveAsKind::SaveAs)
     }
 
     fn copy_when_saved_to(current: Option<&str>, dest: &str) -> bool {
@@ -2088,13 +2109,13 @@ mod tests {
             let typed = format!("/d/Model.{template_ext}");
             let dest = crate::file_dialogs::with_save_extension(PathBuf::from(&typed), document_ext);
             assert_eq!(dest, PathBuf::from(&typed));
-            let plan = save_as_plan(Some(Path::new(&open)), &dest);
+            let plan = save_as_plan(Some(Path::new(&open)), &dest, SaveAsKind::SaveAs);
             assert_eq!(plan, SaveAsPlan { format_to: template_format, copy: true }, "{typed}");
 
             let typed = format!("/d/Model.{document_ext}");
             let dest = crate::file_dialogs::with_save_extension(PathBuf::from(&typed), template_ext);
             assert_eq!(dest, PathBuf::from(&typed));
-            let plan = save_as_plan(Some(Path::new(&open)), &dest);
+            let plan = save_as_plan(Some(Path::new(&open)), &dest, SaveAsKind::SaveAs);
             assert_eq!(plan, SaveAsPlan { format_to: document_format, copy: false }, "{typed}");
         }
     }
@@ -2133,6 +2154,46 @@ mod tests {
         assert!(!copy_when_saved_to(Some("/d/Letter.docx"), "/d/Copy.docx"));
         assert!(!copy_when_saved_to(Some("/d/Letter.dotx"), "/d/Letter.docx"));
         assert!(!copy_when_saved_to(None, "/d/Letter.odt"));
+    }
+
+    fn export_to(current: Option<&str>, dest: &str) -> SaveAsPlan {
+        save_as_plan(current.map(Path::new), Path::new(dest), SaveAsKind::Export)
+    }
+
+    // Export leaves the window on its document in any format, the document's
+    // own included, and writes the format its destination is named after.
+    #[test]
+    fn an_export_is_a_copy_in_every_format() {
+        let names = [("docx", 65), ("odt", 67), ("rtf", 68), ("txt", 69), ("xlsx", 257), ("ods", 259), ("csv", 260), ("pptx", 129), ("odp", 131), ("pdf", 513), ("dotx", 76)];
+        for (ext, format) in names {
+            for current in OPEN_DOCUMENTS {
+                let dest = format!("/d/Out.{ext}");
+                let plan = export_to(current, &dest);
+                assert_eq!(plan, SaveAsPlan { format_to: format, copy: true }, "{dest} from {current:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_export_over_the_open_file_is_still_a_copy() {
+        assert!(export_to(Some("/d/Letter.docx"), "/d/Letter.docx").copy);
+        assert!(export_to(Some("/d/Letter.dotx"), "/d/Letter.dotx").copy);
+    }
+
+    // Only an explicit true is an Export: an older page that sends nothing,
+    // or false, still gets a Save As.
+    #[test]
+    fn only_copy_true_asks_for_an_export() {
+        assert_eq!(SaveAsKind::asked(Some(true)), SaveAsKind::Export);
+        assert_eq!(SaveAsKind::asked(Some(false)), SaveAsKind::SaveAs);
+        assert_eq!(SaveAsKind::asked(None), SaveAsKind::SaveAs);
+    }
+
+    #[test]
+    fn save_file_as_takes_the_copy_flag_and_no_path() {
+        let parameters = command_parameters("save_file_as");
+        assert!(parameters.contains("copy: Option<bool>"), "{parameters}");
+        assert!(!parameters.contains("path"), "{parameters}");
     }
 
     // A throwaway temp dir laid out like the app's: media/ with one inserted
