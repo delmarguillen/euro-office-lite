@@ -178,7 +178,10 @@ settings and logs from `%LOCALAPPDATA%\Packages\<family>\`. It then checks
 that every log says `packaged=<family>`, that nothing under the install
 folder changed, that the V8 caches are in the package, that the app's data
 is in the package's folder, and that none of the app's folders exists in the
-real `%APPDATA%` or `%LOCALAPPDATA%`. It runs on `windows-2025` and
+real `%APPDATA%` or `%LOCALAPPDATA%`. An app started by package activation
+does not get the variable that opens the debugging channel, so a step
+before sets the policy with `cdp-check.ps1 -PolicyOnly`, and the cases type
+through the page as in the harness job. It runs on `windows-2025` and
 `windows-11-arm`; `msix.json`, with each check, and the `result.json` of the
 cases are in the artifact `msix-windows-<arch>-result-<attempt>`.
 
@@ -298,6 +301,8 @@ would not get its view.
   how many the page and its editor got (a listener of the capture phase),
   whether they have the focus, and where the foreground went:
   `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
+  Without the channel the note says only which way the keys went and how
+  many were sent: `input edit (keys): sent keys=16, page not asked`.
 - The browser process of WebView2 can outlive its app and keep files of
   its data folder open: before it removes the state, upgrade.ps1 waits 20 s
   for it and then ends it.
