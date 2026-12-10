@@ -993,7 +993,8 @@
                 }
 
                 win.document.addEventListener('keydown', function(e) {
-                  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
+                  // With Cmd held, WebKit on macOS reports the letter unshifted ('s').
+                  if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === 's') {
                     e.preventDefault();
                     e.stopPropagation();
                     if (!_showSaveAsFormats(win)) api.asc_DownloadAs();
@@ -1460,7 +1461,8 @@
     }
 
     document.addEventListener('keydown', function(e) {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
+      // With Cmd held, WebKit on macOS reports the letter unshifted ('s').
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === 's') {
         e.preventDefault();
         e.stopPropagation();
         var ref = _findEditorWindow(window);
