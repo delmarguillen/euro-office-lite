@@ -391,6 +391,10 @@ function Test-CdpKeys {
     $Cdp.Enabled = $false
     $Cdp.Broken = $false
     Remove-Item -Path Env:HARNESS_PAGE_INPUT
+    $run = New-Run 'watch'
+    $run.KeysSent = 3
+    Stop-InputWatch $run 'edit'
+    Assert-Equal 'input watch: the way is said without the channel' $run.Detail 'input edit (keys): sent keys=3, page not asked'
 }
 
 # The JavaScript of a probe, and how a case is judged by what it answers.

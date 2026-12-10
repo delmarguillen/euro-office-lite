@@ -178,7 +178,10 @@ settings and logs from `%LOCALAPPDATA%\Packages\<family>\`. It then checks
 that every log says `packaged=<family>`, that nothing under the install
 folder changed, that the V8 caches are in the package, that the app's data
 is in the package's folder, and that none of the app's folders exists in the
-real `%APPDATA%` or `%LOCALAPPDATA%`. It runs on `windows-2025` and
+real `%APPDATA%` or `%LOCALAPPDATA%`. An app started by package activation
+does not get the variable that opens the debugging channel, so a step
+before sets the policy with `cdp-check.ps1 -PolicyOnly`, and the cases type
+through the page as in the harness job. It runs on `windows-2025` and
 `windows-11-arm`; `msix.json`, with each check, and the `result.json` of the
 cases are in the artifact `msix-windows-<arch>-result-<attempt>`.
 
@@ -298,6 +301,8 @@ would not get its view.
   how many the page and its editor got (a listener of the capture phase),
   whether they have the focus, and where the foreground went:
   `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
+  Without the channel the note says only which way the keys went and how
+  many were sent: `input edit (keys): sent keys=16, page not asked`.
 - The browser process of WebView2 can outlive its app and keep files of
   its data folder open: before it removes the state, upgrade.ps1 waits 20 s
   for it and then ends it.
@@ -856,10 +861,6 @@ macOS, where the app still refuses a TXT with a character above U+FFFF. On Linux
 it opens such a file from a UTF-16 copy, and the cases with the suffix
 `-linux` check the save. The three pairs merge when Windows and macOS open it.
 
-`docx-xlsx-content` fails today on both systems: the app takes any ZIP under
-`.docx` and the converter reads this one as a spreadsheet, so the open is not
-refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
-
 `open-twice-before-previous` fails today: an earlier version started on a
 file the installed app has open opens it too. Versions before 0.18.6 look
 for the open files of other windows only in the temp folder, where they
@@ -894,7 +895,7 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
-| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono, Carlito and EOLite Emoji, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D |
 | `docx-fonts-glyphs-windows` (Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is not asked for: Windows scans it only when no font of the system has the emoji |
 | `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |
