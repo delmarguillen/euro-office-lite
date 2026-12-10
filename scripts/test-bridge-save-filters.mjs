@@ -2,7 +2,8 @@
 // list of each editor includes its template, and the dialog appends the
 // extension of the filter picked. On Linux there is one filter, the format the
 // document already is, a template's included. A format the editor asked for
-// is the only filter everywhere.
+// is the only filter on Linux and Windows; on macOS, whose panel refuses an
+// extension that is not among its types, it comes first and the others follow.
 //
 // Run: node scripts/test-bridge-save-filters.mjs [path/to/bridge.js]
 import { check, finish, loadBridge } from './bridge-test-harness.mjs';
@@ -10,8 +11,8 @@ import { check, finish, loadBridge } from './bridge-test-harness.mjs';
 const results = [];
 const bridge = await loadBridge();
 
-function filters(docType, requestedExt, currentName, isLinux) {
-  const args = [docType, requestedExt, currentName, isLinux].map((arg) => JSON.stringify(arg)).join(', ');
+function filters(docType, requestedExt, currentName, isLinux, isMac = false) {
+  const args = [docType, requestedExt, currentName, isLinux, isMac].map((arg) => JSON.stringify(arg)).join(', ');
   return JSON.parse(bridge.run(`JSON.stringify(_eoSaveAsFilters(${args}))`));
 }
 
@@ -46,11 +47,21 @@ for (const family of families) {
   const requested = family.template.extensions[0];
   for (const isLinux of [false, true]) {
     const asked = filters(family.docType, requested, 'Doc.' + family.document, isLinux);
-    check(results, `a requested .${requested} is the only filter (${isLinux ? 'Linux' : 'Windows, macOS'})`,
+    check(results, `a requested .${requested} is the only filter (${isLinux ? 'Linux' : 'Windows'})`,
       JSON.stringify(asked) === JSON.stringify([{ name: requested.toUpperCase(), extensions: [requested] }]),
       JSON.stringify(asked));
   }
 }
+
+for (const family of families) {
+  const onMac = filters(family.docType, 'pdf', 'Doc.' + family.document, false, true);
+  const others = family.formats.split(',').filter((ext) => ext !== 'pdf').join(',');
+  check(results, `macOS: a requested PDF comes first, then the other ${family.docType} formats`,
+    extensionsOf(onMac) === 'pdf,' + others, extensionsOf(onMac));
+}
+const odtOnMac = filters('word', 'odt', 'Doc.docx', false, true);
+check(results, 'macOS: a requested ODT comes first, once', extensionsOf(odtOnMac) === 'odt,docx,rtf,txt,dotx,pdf',
+  extensionsOf(odtOnMac));
 
 const unsaved = filters('word', null, null, true);
 check(results, 'on Linux a document never saved gets the first format',

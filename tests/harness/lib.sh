@@ -133,6 +133,9 @@ dialogs_of() {
 
 has_dialog() { [ -n "$(dialogs_of "$1")" ]; }
 
+# main_window_title PID: the title of the editor window of PID.
+main_window_title() { x xdotool getwindowname "$(main_window "$1")" 2>/dev/null; }
+
 # windows_report PID: the windows of PID in one line, for the detail of a case.
 windows_report() {
   local w
@@ -238,6 +241,14 @@ type_save_path() {
   sleep 1
   send_keys ctrl+a
   send_text "$2"
+  # GTK may still be completing the typed path: the Return goes once the
+  # entry has settled, and once more if the dialog is still up.
+  sleep 1
+  send_keys Return
+  sleep 3
+  window_shown "$1" || return 0
+  log "the Save dialog is still up after Return: pressing it again"
+  x xdotool windowactivate --sync "$1"
   send_keys Return
 }
 
@@ -262,6 +273,9 @@ type_open_path() {
 # Extra environment of the next launch_app: run.sh fills it for a case that
 # needs the inspector, and empties it for the others.
 LAUNCH_ENV=()
+# Options of the next launch_app before its file: run.sh fills it for a case
+# that starts on a blank document (--new-document).
+LAUNCH_ARGS=()
 
 # inspector_env: the two variables that make WebKitGTK serve its remote
 # inspector on the loopback interface. The app needs no change for it.
@@ -285,7 +299,7 @@ launch_app() {
     cd "$(dirname "$file")" || exit 1
     env -u WAYLAND_DISPLAY DISPLAY="$HARNESS_DISPLAY" GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 \
       "${LAUNCH_ENV[@]}" \
-      setsid nohup "${LAUNCH_BUS[@]}" "$APP_BIN" ${file:+"$file"} >"$out" 2>&1 </dev/null &
+      setsid nohup "${LAUNCH_BUS[@]}" "$APP_BIN" "${LAUNCH_ARGS[@]}" ${file:+"$file"} >"$out" 2>&1 </dev/null &
   )
   for (( i = 0; i < 120; i++ )); do
     pid=$(find_new_pid "$before") && break

@@ -373,6 +373,14 @@
                     data-i18n="resetFolder" hidden>Reset</button>
           </div>
         </div>
+        <div class="settings-section">
+          <label class="settings-label" for="new-format-select" data-i18n="newFormatSetting">Default format for new documents</label>
+          <select id="new-format-select">
+            <option value="ooxml" data-i18n="newFormatOoxml">Microsoft Office (OOXML)</option>
+            <option value="odf" data-i18n="newFormatOdf">OpenDocument (ODF)</option>
+          </select>
+          <p class="settings-note" data-i18n="newFormatNote">New documents, also those from a template, are offered in this format the first time they are saved.</p>
+        </div>
         <div class="settings-section" id="dmabuf-section" hidden>
           <label class="settings-label" for="dmabuf-select" data-i18n="dmabufSetting">Hardware acceleration</label>
           <select id="dmabuf-select">

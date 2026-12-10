@@ -510,7 +510,7 @@ save_as_named() {
     dialog_missing export-no-dialog "$pid"
     return 1
   fi
-  fill_dialog "$pid" "$file" type_save_path "$log_file" || return 1
+  fill_dialog "$pid" "$(typed_save_path "$file")" type_save_path "$log_file" || return 1
   # The first export of a fresh install builds the font cache before it writes.
   wait_for 120 export_ended "$file" "$log_file" "$pid"
   if has_save_as_question "$pid"; then
@@ -739,6 +739,16 @@ export_pdf() {
 # The file an open-save-as case writes: its save_as, next to the document.
 save_as_file() { echo "$(dirname "$1")/$(case_value save_as)"; }
 
+# typed_save_path FILE: what goes into the dialog for FILE: save_as_typed of
+# the case, in the same folder, when the case types another name than the
+# file it expects (a name with no extension, which the app completes).
+typed_save_path() {
+  local typed
+  typed=$(case_value save_as_typed)
+  [ -n "$typed" ] || { echo "$1"; return; }
+  echo "$(dirname "$1")/$typed"
+}
+
 # open-save-as: Save As with the name of the case, whose extension picks the
 # format. The saved file is judged by the check of the case.
 save_as_document() {
@@ -749,6 +759,83 @@ save_as_document() {
     zip-match) check_zip_match "$file" ;;
     *) OBSERVED=saved; note "no check for this case" ;;
   esac
+  validate_saved "$file"
+  check_title "$pid"
+  check_log "$log_file"
+}
+
+# title_match: once the saved file is as expected, the title of the window
+# must match this extended regex: the window edits the file it saved.
+check_title() {
+  local pattern title
+  pattern=$(case_value title_match)
+  [ -n "$pattern" ] || return 0
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  wait_for 10 title_matches "$1" "$pattern" && return 0
+  title=$(main_window_title "$1")
+  OBSERVED=title-not-of-saved-file
+  note "title: '$title'"
+}
+
+title_matches() { main_window_title "$1" | grep -Eq -- "$2"; }
+
+# log_match: once the saved file is as expected, the app log must have a line
+# that matches this extended regex, such as the filters the dialog was given.
+check_log() {
+  local pattern
+  pattern=$(case_value log_match)
+  [ -n "$pattern" ] || return 0
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  grep -Eq -- "$pattern" "$1" && return 0
+  OBSERVED=log-mismatch
+  note "no line of the app log matches: $pattern"
+}
+
+# open-export-save: File > Export, pressed by the `do` of the case, writes the
+# copy named save_as, judged by the check of the case. The window stays on its
+# document: the edit and the Ctrl+S that follow rewrite the document, which
+# keeps kept_part (it is still of its own format) and gets kept_match ("PART
+# REGEX"), and leave the copy as it was.
+export_and_save() {
+  local pid=$1 doc=$2 sha_before=$3 log_file=$4 copy sha_copy kept
+  copy=$(save_as_file "$doc")
+  save_as_named "$pid" "$copy" "$log_file" || return 0
+  check_saved "$copy" ""
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  sha_copy=$(sha256_of "$copy")
+  edit_document "$pid"
+  save_document "$pid" "$doc" "$sha_before" "$log_file" || return 0
+  if file_changed "$copy" "$sha_copy"; then
+    OBSERVED=copy-written-again
+    return
+  fi
+  if ! unzip -l "$doc" 2>/dev/null | grep -q " $(case_value kept_part)\$"; then
+    OBSERVED=document-format-changed
+    note "no $(case_value kept_part) in $(basename "$doc")"
+    return
+  fi
+  kept=$(case_value kept_match)
+  if ! unzip -p "$doc" "${kept%% *}" 2>/dev/null | grep -Eq -- "${kept#* }"; then
+    OBSERVED=document-not-saved-here
+    note "not found in $(basename "$doc"): $kept"
+    return
+  fi
+  OBSERVED=exported-then-saved
+}
+
+# new-save: the app starts on a blank document of new_document (word, cell or
+# slide), the case types into it and Ctrl+S saves it as save_as_typed, a name
+# with no extension: the app gives it the one of the format it offers, and
+# the case expects save_as.
+save_new_document() {
+  local pid=$1 dir=$2 log_file=$3 file
+  file=$dir/$(case_value save_as)
+  # The editor keeps loading for a moment after it says it is ready.
+  sleep 3
+  case_has_edit && edit_document "$pid"
+  save_as_named "$pid" "$file" "$log_file" || return 0
+  check_saved "$file" ""
+  check_log "$log_file"
 }
 
 # --- recovery after a kill ---------------------------------------------------------
@@ -864,7 +951,7 @@ is_presentation_edit() {
 }
 
 # The case needs the inspector: it asks the page, or edits a presentation.
-wants_inspector() { [ -n "$(case_value probe)" ] || is_presentation_edit; }
+wants_inspector() { [ -n "$(case_value probe)$(case_value do)" ] || is_presentation_edit; }
 
 # press_in_page SPEC: evaluates a function of probes/ that presses something
 # in the page and answers OK, a few times 2 s apart while it throws: the page
@@ -1185,8 +1272,21 @@ ask_dialog() {
       send_keys "$(case_value keys_before)"
       ;;
     open-print|open-print-twice) send_keys_to "$1" ctrl+p ;;
-    *) send_keys_to "$1" ctrl+shift+s ;;
+    # A document with no file: Ctrl+S goes straight to the dialog.
+    new-save) send_keys_to "$1" ctrl+s ;;
+    # File > Export, pressed in the page by the `do` of the case.
+    open-export-save) press_in_page "$(case_value do)" ;;
+    *) ask_save_dialog "$1" ;;
   esac
+}
+
+# ask_save_dialog PID: Ctrl+Shift+S opens the panel of formats of Save As on
+# the format the document is saved in; Return picks it and the dialog opens.
+# The keys of the case pick another format first (save_format_keys).
+ask_save_dialog() {
+  send_keys_to "$1" ctrl+shift+s
+  sleep 1
+  send_keys_to "$1" "$(case_value save_format_keys) Return"
 }
 
 # dialog_up PID CALLS: the dialog of the action is there: a window of the
@@ -1300,9 +1400,22 @@ start_case_portal() {
     --delay-ms "$(portal_delay_ms)" --printed "$(printed_file "$dir")"
 }
 
-# The settings a dialog of the portal can change, in the config folder of the
-# app: a case puts them back as it found them. backup.sh does not keep them.
-PORTAL_USER_FILES=(default-folders.json)
+# The settings a dialog of the portal or a case can change, in the config
+# folder of the app: a case puts them back as it found them. backup.sh does
+# not keep them.
+PORTAL_USER_FILES=(default-folders.json new-document-format.json)
+
+# A case that sets the format of new documents (new_document_format = ooxml
+# or odf) writes it where the app reads it, before the app starts.
+case_sets_user_files() { [ -n "$(case_value new_document_format)" ]; }
+
+write_case_settings() {
+  local format
+  format=$(case_value new_document_format)
+  [ -n "$format" ] || return 0
+  mkdir -p "$CONFIG_DIR"
+  printf '{"format": "%s"}' "$format" > "$CONFIG_DIR/new-document-format.json"
+}
 
 # keep_user_files DIR: a copy of each, or a note that it was not there.
 keep_user_files() {
@@ -1519,6 +1632,10 @@ observe_open_document() {
     save_as_document "$pid" "$doc" "$log_file"
     return
   fi
+  if [ "$action" = open-export-save ]; then
+    export_and_save "$pid" "$doc" "$sha_before" "$log_file"
+    return
+  fi
   if [ "$action" = open-print ] || [ "$action" = open-print-twice ]; then
     print_document "$pid" "$(dirname "$doc")" "$log_file"
     return
@@ -1621,13 +1738,16 @@ run_case() {
   source=$dir/source/$(case_value input)
   doc=$dir/$(case_value input)
   mkdir -p "$dir/source"
-  if ! generate_input "$source" || ! generate_expected "$source"; then
-    OBSERVED=no-input
-    record_case "$name" false "$expected" "" $(( SECONDS - started ))
-    return
+  # A new-save case starts from no file.
+  if [ -n "$(case_value input)" ]; then
+    if ! generate_input "$source" || ! generate_expected "$source"; then
+      OBSERVED=no-input
+      record_case "$name" false "$expected" "" $(( SECONDS - started ))
+      return
+    fi
+    cp "$source" "$doc"
+    sha_before=$(sha256_of "$doc")
   fi
-  cp "$source" "$doc"
-  sha_before=$(sha256_of "$doc")
   # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
   wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
@@ -1643,17 +1763,31 @@ run_case() {
     fi
     LAUNCH_BUS=()
     mapfile -t -O "${#LAUNCH_ENV[@]}" LAUNCH_ENV < <(portal_env)
+  fi
+  if case_uses_portal || case_sets_user_files; then
     keep_user_files "$dir"
+    write_case_settings
   fi
   # A start-open-dialog case starts with no document and opens it from there.
   launch_file=$doc
-  case $(case_value action) in start-open-dialog|start-probe) launch_file="" ;; esac
+  LAUNCH_ARGS=()
+  case $(case_value action) in
+    start-open-dialog|start-probe) launch_file="" ;;
+    new-save) launch_file=""; LAUNCH_ARGS=(--new-document "$(case_value new_document)") ;;
+  esac
   app_log=$(first_app_log "$dir")
   if ! pid=$(launch_first "$launch_file" "$app_log"); then
     OBSERVED=launch-failed
     pid=$(app_pids | head -1)
   elif [ "$(case_value action)" = start-probe ]; then
     probe_start_screen "$dir" "$app_log"
+  elif [ "$(case_value action)" = new-save ]; then
+    state=$(wait_open "$app_log" 120)
+    case $state in
+      ready) save_new_document "$pid" "$dir" "$app_log" ;;
+      failed) OBSERVED=new-document-failed ;;
+      *) OBSERVED=open-timeout ;;
+    esac
   elif [ -n "$launch_file" ] || open_with_dialog "$pid" "$doc" "$app_log"; then
     state=$(wait_open "$app_log" 120)
     case $state in
@@ -1682,8 +1816,8 @@ run_case() {
     closed=$(close_app "$pid" "$(close_wait)")
     [ "$closed" = closed ] || note "app close: $closed"
   fi
-  if case_uses_portal; then
-    stop_portal
+  case_uses_portal && stop_portal
+  if case_uses_portal || case_sets_user_files; then
     put_back_user_files "$dir"
   fi
   clear_new_recovery

@@ -69,6 +69,9 @@ pub struct AppState {
     // Where a recovered document was saved before the crash: offered by the
     // first Save As, never written to without asking.
     pub save_suggestion: Mutex<Option<PathBuf>>,
+    // The extension a new document was created for (new_document_format.rs),
+    // until it has a file: its first Save As offers that format.
+    pub new_document_ext: Mutex<Option<&'static str>>,
     // The images of the open document the editor was served from media/: a
     // save checks they are still there (save_images.rs).
     pub shown_images: Mutex<crate::save_images::ShownImages>,
@@ -86,6 +89,7 @@ pub(crate) fn set_current_file(state: &AppState, path: Option<PathBuf>) {
         log_event(state, &format!("[OPEN-DOCUMENT] could not publish: {e}"));
     }
     *state.current_file.lock().unwrap() = path;
+    *state.new_document_ext.lock().unwrap() = None;
 }
 
 // How the bridge names an image chosen in the insert dialog to copy-to-media.
@@ -711,6 +715,8 @@ pub async fn save_file_as(
     // areas are ignored with it.
     all_sheets: Option<bool>,
     ignore_print_area: Option<bool>,
+    // File > Export: a copy in any format, the window keeps its document.
+    copy: Option<bool>,
 ) -> Result<String, String> {
     let lcid = crate::x2t_task::checked_lcid(lcid)?;
     let sheets = crate::x2t_task::SheetsInPdf::chosen(all_sheets, ignore_print_area);
@@ -719,7 +725,8 @@ pub async fn save_file_as(
     crate::save_target::check_writable_destination(&dest)?;
     let path = dest.to_string_lossy().to_string();
     let current = state.current_file.lock().unwrap().clone();
-    let plan = save_as_plan(current.as_deref(), &dest);
+    let asked = SaveAsKind::asked(copy);
+    let plan = save_as_plan(current.as_deref(), &dest, asked);
     save_editor_bin(&app, &state, &dest, plan.format_to, lcid, sheets).await?;
 
     // A copy leaves the document itself untouched (current_file keeps pointing
@@ -741,6 +748,22 @@ pub async fn save_file_as(
 // modified as it was. _EO_SAVED_COPY in src/bridge.js must match.
 pub const SAVED_COPY: &str = "copy";
 
+// What the page asked for: Save As, or Export, which writes a copy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SaveAsKind {
+    SaveAs,
+    Export,
+}
+
+impl SaveAsKind {
+    fn asked(copy: Option<bool>) -> Self {
+        if copy == Some(true) {
+            return SaveAsKind::Export;
+        }
+        SaveAsKind::SaveAs
+    }
+}
+
 // What a Save As to `dest` writes, and whether the window keeps its document.
 // The format comes from the destination's name and nothing else, so x2t never
 // writes a template under a document's name or a document under a template's.
@@ -750,9 +773,11 @@ struct SaveAsPlan {
     copy: bool,
 }
 
-fn save_as_plan(current: Option<&Path>, dest: &Path) -> SaveAsPlan {
+// An Export is always a copy. A Save As is one only where the window could
+// not go on editing what it wrote: a PDF, or a template.
+fn save_as_plan(current: Option<&Path>, dest: &Path, asked: SaveAsKind) -> SaveAsPlan {
     let format_to = detect_format(dest);
-    let copy = writes_a_copy(format_to, current, dest);
+    let copy = asked == SaveAsKind::Export || writes_a_copy(format_to, current, dest);
     SaveAsPlan { format_to, copy }
 }
 
@@ -1641,6 +1666,21 @@ pub fn take_pending_open_file(state: State<'_, AppState>) -> Option<PendingOpenF
     })
 }
 
+// The extension of the format a document with no file was created for, so
+// its first Save As offers it. None once it has a file, and for a document
+// that was not created here (a recovered one).
+#[tauri::command]
+pub fn unsaved_document_extension(state: State<'_, AppState>) -> Option<&'static str> {
+    unsaved_extension(&state)
+}
+
+fn unsaved_extension(state: &AppState) -> Option<&'static str> {
+    if state.current_file.lock().unwrap().is_some() {
+        return None;
+    }
+    *state.new_document_ext.lock().unwrap()
+}
+
 // The type of the blank document this window was started with
 // (new_blank_in_new_window), once: a page reload goes to the start screen.
 #[tauri::command]
@@ -1654,12 +1694,9 @@ pub async fn create_new(
     state: State<'_, AppState>,
     doc_type: String,
 ) -> Result<String, String> {
-    let template = match doc_type.as_str() {
-        "word" => "templates/blank.docx",
-        "cell" => "templates/blank.xlsx",
-        "slide" => "templates/blank.pptx",
-        _ => return Err(format!("Unknown type: {}", doc_type)),
-    };
+    let format = crate::new_document_format::load(&app);
+    let template = format.blank_template(&doc_type)?;
+    let ext = format.extension(&doc_type)?;
 
     let template_path = app
         .path()
@@ -1668,7 +1705,7 @@ pub async fn create_new(
         .join(template);
 
     let mut phases = OpenPhases::untracked();
-    open_as_new_document(app, state, &template_path, &mut phases).await
+    open_as_new_document(app, state, &template_path, ext, &mut phases).await
 }
 
 // A new document that starts as a copy of a template of the user's. The
@@ -1694,7 +1731,9 @@ async fn new_from_granted_template(
     phases: &mut OpenPhases,
 ) -> Result<String, String> {
     let template = template_source(&state.grants, &token)?;
-    open_as_new_document(app, state, &template, phases).await
+    let doc_type = crate::new_document_format::doc_type_of(&template);
+    let ext = crate::new_document_format::load(&app).extension(doc_type)?;
+    open_as_new_document(app, state, &template, ext, phases).await
 }
 
 fn template_source(grants: &crate::path_grants::PathGrants, token: &str) -> Result<PathBuf, String> {
@@ -1707,17 +1746,25 @@ fn template_source(grants: &crate::path_grants::PathGrants, token: &str) -> Resu
 }
 
 // The window drops its file before the conversion and has none after it.
+// `ext` is the format its first Save As offers (unsaved_document_extension).
 async fn open_as_new_document(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     source: &Path,
+    ext: &'static str,
     phases: &mut OpenPhases,
 ) -> Result<String, String> {
     set_current_file(&state, None);
     *state.save_suggestion.lock().unwrap() = None;
     crate::app_quit::mark_document_clean(&state);
     let source = source.to_string_lossy().to_string();
-    open_file_inner(app, state, source, OpenKind::NewFrom, phases).await
+    let opened = open_file_inner(app, state.clone(), source, OpenKind::NewFrom, phases).await;
+    // After the open, which ends by giving the window no file and so drops
+    // any format noted before it.
+    if opened.is_ok() {
+        *state.new_document_ext.lock().unwrap() = Some(ext);
+    }
+    opened
 }
 
 #[tauri::command]
@@ -1975,6 +2022,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         last_print_pdf: Mutex::new(None),
         pasted_images: Mutex::new(Vec::new()),
         save_suggestion: Mutex::new(None),
+        new_document_ext: Mutex::new(None),
         shown_images: Mutex::new(crate::save_images::ShownImages::default()),
         title_bar_args: Vec::new(),
     }
@@ -2047,7 +2095,7 @@ mod tests {
     }
 
     fn plan_for(current: Option<&str>, dest: &str) -> SaveAsPlan {
-        save_as_plan(current.map(Path::new), Path::new(dest))
+        save_as_plan(current.map(Path::new), Path::new(dest), SaveAsKind::SaveAs)
     }
 
     fn copy_when_saved_to(current: Option<&str>, dest: &str) -> bool {
@@ -2088,13 +2136,13 @@ mod tests {
             let typed = format!("/d/Model.{template_ext}");
             let dest = crate::file_dialogs::with_save_extension(PathBuf::from(&typed), document_ext);
             assert_eq!(dest, PathBuf::from(&typed));
-            let plan = save_as_plan(Some(Path::new(&open)), &dest);
+            let plan = save_as_plan(Some(Path::new(&open)), &dest, SaveAsKind::SaveAs);
             assert_eq!(plan, SaveAsPlan { format_to: template_format, copy: true }, "{typed}");
 
             let typed = format!("/d/Model.{document_ext}");
             let dest = crate::file_dialogs::with_save_extension(PathBuf::from(&typed), template_ext);
             assert_eq!(dest, PathBuf::from(&typed));
-            let plan = save_as_plan(Some(Path::new(&open)), &dest);
+            let plan = save_as_plan(Some(Path::new(&open)), &dest, SaveAsKind::SaveAs);
             assert_eq!(plan, SaveAsPlan { format_to: document_format, copy: false }, "{typed}");
         }
     }
@@ -2133,6 +2181,69 @@ mod tests {
         assert!(!copy_when_saved_to(Some("/d/Letter.docx"), "/d/Copy.docx"));
         assert!(!copy_when_saved_to(Some("/d/Letter.dotx"), "/d/Letter.docx"));
         assert!(!copy_when_saved_to(None, "/d/Letter.odt"));
+    }
+
+    // A new document offers the format it was created for until it has a
+    // file; a file, or the next open, ends that.
+    #[test]
+    fn a_new_document_offers_its_format_until_it_has_a_file() {
+        let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("eo-new-ext-{}-{}", std::process::id(), unique));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let state = test_state(&root);
+        assert_eq!(unsaved_extension(&state), None);
+
+        *state.new_document_ext.lock().unwrap() = Some("odt");
+        assert_eq!(unsaved_extension(&state), Some("odt"));
+
+        set_current_file(&state, Some(root.join("Saved.odt")));
+        assert_eq!(unsaved_extension(&state), None);
+        set_current_file(&state, None);
+        assert_eq!(unsaved_extension(&state), None, "a document opened next has no format of its own");
+
+        drop(state);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn export_to(current: Option<&str>, dest: &str) -> SaveAsPlan {
+        save_as_plan(current.map(Path::new), Path::new(dest), SaveAsKind::Export)
+    }
+
+    // Export leaves the window on its document in any format, the document's
+    // own included, and writes the format its destination is named after.
+    #[test]
+    fn an_export_is_a_copy_in_every_format() {
+        let names = [("docx", 65), ("odt", 67), ("rtf", 68), ("txt", 69), ("xlsx", 257), ("ods", 259), ("csv", 260), ("pptx", 129), ("odp", 131), ("pdf", 513), ("dotx", 76)];
+        for (ext, format) in names {
+            for current in OPEN_DOCUMENTS {
+                let dest = format!("/d/Out.{ext}");
+                let plan = export_to(current, &dest);
+                assert_eq!(plan, SaveAsPlan { format_to: format, copy: true }, "{dest} from {current:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_export_over_the_open_file_is_still_a_copy() {
+        assert!(export_to(Some("/d/Letter.docx"), "/d/Letter.docx").copy);
+        assert!(export_to(Some("/d/Letter.dotx"), "/d/Letter.dotx").copy);
+    }
+
+    // Only an explicit true is an Export: an older page that sends nothing,
+    // or false, still gets a Save As.
+    #[test]
+    fn only_copy_true_asks_for_an_export() {
+        assert_eq!(SaveAsKind::asked(Some(true)), SaveAsKind::Export);
+        assert_eq!(SaveAsKind::asked(Some(false)), SaveAsKind::SaveAs);
+        assert_eq!(SaveAsKind::asked(None), SaveAsKind::SaveAs);
+    }
+
+    #[test]
+    fn save_file_as_takes_the_copy_flag_and_no_path() {
+        let parameters = command_parameters("save_file_as");
+        assert!(parameters.contains("copy: Option<bool>"), "{parameters}");
+        assert!(!parameters.contains("path"), "{parameters}");
     }
 
     // A throwaway temp dir laid out like the app's: media/ with one inserted

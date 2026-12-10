@@ -1,0 +1,62 @@
+Origin: own (in the desktop app, Save as opens the panel of formats of Download as, and the entry that opened the native dialog straight away is hidden)
+
+diff --git a/apps/documenteditor/main/app/view/FileMenu.js b/apps/documenteditor/main/app/view/FileMenu.js
+index 0000000..0000000 100644
+--- a/apps/documenteditor/main/app/view/FileMenu.js
++++ b/apps/documenteditor/main/app/view/FileMenu.js
+@@ -414,10 +414,13 @@ define([
+             this.miClose[isVisible?'show':'hide']();
+ 
+             // 3: Download, save, print, rename
+-            this.miDownload[((this.mode.canDownload || this.mode.canDownloadOrigin) && (!this.mode.isDesktopApp || !this.mode.isOffline))?'show':'hide']();
++            // The desktop app saves in the format picked in the panel of Download as.
++            var pickFormatToSave = this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline;
++            this.miDownload[(((this.mode.canDownload || this.mode.canDownloadOrigin) && (!this.mode.isDesktopApp || !this.mode.isOffline)) || pickFormatToSave)?'show':'hide']();
++            pickFormatToSave && this.miDownload.setCaption(this.btnSaveAsCaption);
+             var isBCSupport = Common.Controllers.Desktop.isActive() ? Common.Controllers.Desktop.call("isBlockchainSupport") : false;
+             this.miSaveCopyAs[((this.mode.canDownload || this.mode.canDownloadOrigin) && (!this.mode.isDesktopApp || !this.mode.isOffline)) && (this.mode.canRequestSaveAs || this.mode.saveAsUrl) && !isBCSupport ?'show':'hide']();
+-            this.miSaveAs[((this.mode.canDownload || this.mode.canDownloadOrigin) && this.mode.isDesktopApp && this.mode.isOffline)?'show':'hide']();
++            this.miSaveAs[((this.mode.canDownload || this.mode.canDownloadOrigin) && this.mode.isDesktopApp && this.mode.isOffline) && !pickFormatToSave?'show':'hide']();
+             this.miSave[this.mode.showSaveButton && this.mode.canSaveToFile && Common.UI.LayoutManager.isElementVisible('toolbar-file-save') ?'show':'hide']();
+ 
+             var canEdit = this.mode.canRequestEditRights && (!this.mode.isEdit && this.mode.canEdit || this.mode.isPDFForm && this.mode.canFillForms && this.mode.isRestrictedEdit);
+diff --git a/apps/spreadsheeteditor/main/app/view/FileMenu.js b/apps/spreadsheeteditor/main/app/view/FileMenu.js
+index 0000000..0000000 100644
+--- a/apps/spreadsheeteditor/main/app/view/FileMenu.js
++++ b/apps/spreadsheeteditor/main/app/view/FileMenu.js
+@@ -391,10 +391,13 @@ define([
+             var isVisible = Common.UI.LayoutManager.isElementVisible('toolbar-file-close');
+             this.miClose[isVisible?'show':'hide']();
+ 
+-            this.miDownload[(this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline))?'show':'hide']();
++            // The desktop app saves in the format picked in the panel of Download as.
++            var pickFormatToSave = this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline;
++            this.miDownload[((this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline)) || pickFormatToSave)?'show':'hide']();
++            pickFormatToSave && this.miDownload.setCaption(this.btnSaveAsCaption);
+             var isBCSupport = window["AscDesktopEditor"] ? window["AscDesktopEditor"]["isBlockchainSupport"]() : false;
+             this.miSaveCopyAs[(this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline)) && (this.mode.canRequestSaveAs || this.mode.saveAsUrl) && !isBCSupport ?'show':'hide']();
+-            this.miSaveAs[(this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline)?'show':'hide']();
++            this.miSaveAs[(this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline) && !pickFormatToSave?'show':'hide']();
+             this.miExportToPDF[(this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline)?'show':'hide']();
+             this.miSave[this.mode.showSaveButton && Common.UI.LayoutManager.isElementVisible('toolbar-file-save') ?'show':'hide']();
+             this.miEdit[!this.mode.isEdit && this.mode.canEdit && this.mode.canRequestEditRights ?'show':'hide']();
+diff --git a/apps/presentationeditor/main/app/view/FileMenu.js b/apps/presentationeditor/main/app/view/FileMenu.js
+index 0000000..0000000 100644
+--- a/apps/presentationeditor/main/app/view/FileMenu.js
++++ b/apps/presentationeditor/main/app/view/FileMenu.js
+@@ -409,10 +409,13 @@ define([
+             var isVisible = Common.UI.LayoutManager.isElementVisible('toolbar-file-close');
+             this.miClose[isVisible?'show':'hide']();
+ 
+-            this.miDownload[(this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline))?'show':'hide']();
++            // The desktop app saves in the format picked in the panel of Download as.
++            var pickFormatToSave = this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline;
++            this.miDownload[((this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline)) || pickFormatToSave)?'show':'hide']();
++            pickFormatToSave && this.miDownload.setCaption(this.btnSaveAsCaption);
+             var isBCSupport = Common.Controllers.Desktop.isActive() ? Common.Controllers.Desktop.call("isBlockchainSupport") : false;
+             this.miSaveCopyAs[(this.mode.canDownload && (!this.mode.isDesktopApp || !this.mode.isOffline)) && (this.mode.canRequestSaveAs || this.mode.saveAsUrl) && !isBCSupport ?'show':'hide']();
+-            this.miSaveAs[(this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline)?'show':'hide']();
++            this.miSaveAs[(this.mode.canDownload && this.mode.isDesktopApp && this.mode.isOffline) && !pickFormatToSave?'show':'hide']();
+             this.miSave[this.mode.showSaveButton && Common.UI.LayoutManager.isElementVisible('toolbar-file-save') ?'show':'hide']();
+             this.miEdit[!this.mode.isEdit && this.mode.canEdit && this.mode.canRequestEditRights ?'show':'hide']();
+             this.miPrint[this.mode.canPrint && !this.mode.canPreviewPrint ?'show':'hide']();
