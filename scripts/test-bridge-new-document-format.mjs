@@ -34,6 +34,7 @@ async function firstSave({ docType, ext, platform = 'Linux x86_64', templateBase
   if (templateBase) bridge.run(`_eoTemplateBaseName = ${JSON.stringify(templateBase)}`);
   await bridge.run(`AscDesktopEditor.LocalFileSave('', '', null, 0, '{}')`);
   bridge.stopTimers();
+  firstSave.logs = bridge.logs;
   return picked[0];
 }
 
@@ -47,6 +48,13 @@ for (const [docType, ext] of [['word', 'docx'], ['cell', 'xlsx'], ['slide', 'ppt
   const args = await firstSave({ docType, ext });
   check(results, `Linux: a new ${docType} document in OOXML offers only ${ext}, as before`, extensions(args) === ext, extensions(args));
 }
+
+await firstSave({ docType: 'word', ext: 'odt' });
+check(results, 'the log says which formats the dialog got',
+  firstSave.logs.some((line) => line.includes('[SAVE] dialog filters=odt')), firstSave.logs.join(' | '));
+await firstSave({ docType: 'word', ext: 'odt', platform: 'MacIntel' });
+check(results, '... all of them where there are several',
+  firstSave.logs.some((line) => line.includes('[SAVE] dialog filters=odt,docx,rtf,txt,dotx,pdf')), firstSave.logs.join(' | '));
 
 let args = await firstSave({ docType: 'word', ext: 'odt', platform: 'Win32' });
 check(results, 'Windows: a new document in ODF lists every format, ODT first',

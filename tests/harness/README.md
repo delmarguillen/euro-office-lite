@@ -417,7 +417,7 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
 | `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure`, `xlsx-model` and for a `probe`: `REGEX`, an extended regex a line of the state must contain; for `zip-xpath`: `PART PATH`, an ElementTree path that must find an element of the part. A case judged by a state needs at least one |
 | `save_format_keys` | optional, for the actions that save through Save As: keys pressed in its panel of formats before Return, which starts on the format the document is saved in (`Tab` moves to the next format) |
-| `save_as_typed`, `title_match`, `kept_part`, `kept_match`, `new_document`, `new_document_format` | on Linux, see [Save As, Export and new documents](#save-as-export-and-new-documents-linux) |
+| `save_as_typed`, `title_match`, `log_match`, `kept_part`, `kept_match`, `new_document`, `new_document_format` | on Linux, see [Save As, Export and new documents](#save-as-export-and-new-documents-linux) |
 | `validate` | optional, with `zip-match`, `xlsx-model` or `zip-xpath`, on Linux: `ooxml` or `odf`. Once the check passed, the saved file goes through that validator, and a finding `validators/known.tsv` does not have fails the case |
 | `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux and Windows: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `platforms` | optional: the systems the case is for, among `linux`, `windows` and `macos`, separated by spaces. Without it the case is for every system. On another system the case is skipped: `"ok": true`, `"observed": "skipped"`, `"skipped": true`, with the reason in `detail`, and the app is not started |
@@ -539,6 +539,11 @@ seconds. The text `pdftotext` reads from it is kept as `exported.txt`.
   `save_as`. With `title_match`, once the file is as expected, the title of
   the window must match that extended regex within 10 s, or
   `title-not-of-saved-file`: the window edits the file it saved.
+  With `log_match`, the app log must then have a line that matches that
+  extended regex, or `log-mismatch`: the bridge logs the formats it gives the
+  dialog as `[SAVE] dialog filters=odt` (`new-save` reads it too). On Linux
+  the name typed is followed by Return a second time when the dialog is still
+  up 3 s later.
 - `open-export-save`: the `do` of the case (`file-export.js FORMAT`) opens
   File > Export and presses a format in its panel; the name of `save_as` goes
   into the dialog and the copy is judged by the check of the case. The case

@@ -761,6 +761,7 @@ save_as_document() {
   esac
   validate_saved "$file"
   check_title "$pid"
+  check_log "$log_file"
 }
 
 # title_match: once the saved file is as expected, the title of the window
@@ -777,6 +778,18 @@ check_title() {
 }
 
 title_matches() { main_window_title "$1" | grep -Eq -- "$2"; }
+
+# log_match: once the saved file is as expected, the app log must have a line
+# that matches this extended regex, such as the filters the dialog was given.
+check_log() {
+  local pattern
+  pattern=$(case_value log_match)
+  [ -n "$pattern" ] || return 0
+  [ "$OBSERVED" = saved-as-expected ] || return 0
+  grep -Eq -- "$pattern" "$1" && return 0
+  OBSERVED=log-mismatch
+  note "no line of the app log matches: $pattern"
+}
 
 # open-export-save: File > Export, pressed by the `do` of the case, writes the
 # copy named save_as, judged by the check of the case. The window stays on its
@@ -822,6 +835,7 @@ save_new_document() {
   case_has_edit && edit_document "$pid"
   save_as_named "$pid" "$file" "$log_file" || return 0
   check_saved "$file" ""
+  check_log "$log_file"
 }
 
 # --- recovery after a kill ---------------------------------------------------------

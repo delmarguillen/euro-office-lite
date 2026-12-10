@@ -241,6 +241,14 @@ type_save_path() {
   sleep 1
   send_keys ctrl+a
   send_text "$2"
+  # GTK may still be completing the typed path: the Return goes once the
+  # entry has settled, and once more if the dialog is still up.
+  sleep 1
+  send_keys Return
+  sleep 3
+  window_shown "$1" || return 0
+  log "the Save dialog is still up after Return: pressing it again"
+  x xdotool windowactivate --sync "$1"
   send_keys Return
 }
 

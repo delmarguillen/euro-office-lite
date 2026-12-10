@@ -4383,6 +4383,7 @@ window.AscDesktopEditor = {
         // the extension the chosen name gets are decided there.
         var filters = _eoSaveAsFilters(docType, requestedExt, offeredName, _isLinux, _isMac);
         var pickArgs = { filters: filters, requestedExt: requestedExt };
+        window._eoLog('[SAVE] dialog filters=' + filters.map(function(filter) { return filter.extensions[0]; }).join(','));
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
