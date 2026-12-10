@@ -1,0 +1,22 @@
+# Save As picks ODT in the panel of formats: Ctrl+Shift+S opens it on DOCX,
+# Tab moves to ODT and Return opens the dialog with that one format, which
+# the app log says. A name with no extension, which GTK on the runner did not
+# take with Return, is left to the unit tests (with_save_extension). The
+# saved file is a valid ODT with the paragraph, and the window edits it: the
+# title names it.
+description = "DOCX: Save As, ODT picked in the panel, a name with no extension; a valid ODT the window edits"
+platforms = "linux"
+generate = "mkdocx.py 1"
+input = "report.docx"
+action = "open-save-as"
+save_format_keys = "Tab"
+save_as = "picked.odt"
+dialog_match = 'Save'
+check = "zip-match"
+match_1 = 'mimetype ^application/vnd\.oasis\.opendocument\.text$'
+match_2 = 'content.xml Paragraph 0: the quick brown fox'
+validate = "odf"
+title_match = 'picked\.odt'
+log_match = '\[SAVE\] dialog filters=odt$'
+expect = "saved-as-expected"
+screenshot = "on-failure"

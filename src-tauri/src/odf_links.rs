@@ -201,7 +201,7 @@ fn is_open_document(name: &str) -> bool {
     normalized == "mimetype" || normalized == "meta-inf/manifest.xml"
 }
 
-fn has_open_document_extension(path: &Path) -> bool {
+pub(crate) fn has_open_document_extension(path: &Path) -> bool {
     has_extension(path, &["odt", "ott", "ods", "ots", "odp", "otp"])
 }
 

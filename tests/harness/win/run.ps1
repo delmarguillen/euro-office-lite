@@ -592,13 +592,16 @@ function Test-ExportEnded($run, [string]$pdf) {
     return ((Get-LogLine $run.Log 'SaveAs failed') -ne '')
 }
 
-# Ctrl+Shift+S opens the native Save As dialog, and the app takes the format
-# from the extension of the name typed there. Returns exported, or the outcome
-# of a case whose PDF was not written.
+# Ctrl+Shift+S opens the panel of formats of Save As on the document's own
+# format, Return opens the native Save As dialog with it, and the app takes
+# the format from the extension of the name typed there. Returns exported, or
+# the outcome of a case whose PDF was not written.
 function Save-AsPdf($run, [string]$pdf) {
     if (Test-Path -LiteralPath $pdf) { Remove-Item -LiteralPath $pdf -Force }
     if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
     Send-PageKeys $run 'ctrl+shift+s'
+    Start-Sleep -Seconds 1
+    Send-PageKeys $run 'Return'
     $dialogShown = Wait-Until 20 { Test-Dialog $run.ProcessId }
     if (-not $dialogShown) { return 'export-no-dialog' }
     $dialog = @(Get-Dialogs $run.ProcessId)[0]

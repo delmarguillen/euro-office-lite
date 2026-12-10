@@ -236,6 +236,8 @@ mod tests {
             saved_count: 0,
             created_ms: now_ms(),
             instance: Some(state.instance.id.clone()),
+            source: None,
+            save_ext: None,
         };
         write_doc_info(&dir, &info).unwrap();
         let entries = write_changes_file(&changes_path(&dir), &["AAAA".to_string()]).unwrap();

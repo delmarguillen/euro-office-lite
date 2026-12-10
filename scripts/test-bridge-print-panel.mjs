@@ -25,7 +25,7 @@ function between(startMarker, endMarker) {
 const helpers = between('    function _isPdfEditorFrame(win) {', '    function injectBridgeDeep(win) {')
   .replace('    function injectBridgeDeep(win) {', '');
 const styleBlock = source.includes('win._eoPrintPanelStyled')
-  ? between('          if (!win._eoPrintPanelStyled && _isLinux(win)) {', '\n          }\n')
+  ? between('          if (!win._eoPrintPanelStyled && _isLinuxFrame(win)) {', '\n          }\n')
   : '';
 const hookBlock = between(
   '          // Supply printer list to print preview panel',

@@ -487,10 +487,24 @@ jobs:
             Write-Output "::warning::could not set DisablePrivacyExperience: $($_.Exception.Message)"
           }
 
+      - name: Open the debugging channel of WebView2
+        # An app started by package activation does not get the variable of
+        # run.ps1; the policy AdditionalBrowserArguments reaches it by the
+        # name of its exe. The cases then type through the page.
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:GITHUB_WORKSPACE 'tests\harness\win\cdp-check.ps1'
+          & powershell -NoProfile -ExecutionPolicy Bypass -File $script -PolicyOnly
+          exit $LASTEXITCODE
+
       - name: Install the package and run the cases
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         shell: pwsh
+        env:
+          HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $certificate = @(Get-ChildItem -LiteralPath msix -Recurse -Filter '*.cer')
           if ($certificate.Count -ne 1) {

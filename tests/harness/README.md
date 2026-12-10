@@ -178,7 +178,10 @@ settings and logs from `%LOCALAPPDATA%\Packages\<family>\`. It then checks
 that every log says `packaged=<family>`, that nothing under the install
 folder changed, that the V8 caches are in the package, that the app's data
 is in the package's folder, and that none of the app's folders exists in the
-real `%APPDATA%` or `%LOCALAPPDATA%`. It runs on `windows-2025` and
+real `%APPDATA%` or `%LOCALAPPDATA%`. An app started by package activation
+does not get the variable that opens the debugging channel, so a step
+before sets the policy with `cdp-check.ps1 -PolicyOnly`, and the cases type
+through the page as in the harness job. It runs on `windows-2025` and
 `windows-11-arm`; `msix.json`, with each check, and the `result.json` of the
 cases are in the artifact `msix-windows-<arch>-result-<attempt>`.
 
@@ -298,6 +301,8 @@ would not get its view.
   how many the page and its editor got (a listener of the capture phase),
   whether they have the focus, and where the foreground went:
   `input save (keys): sent keys=2, page keys=2 focus=true/true active=textarea#area_id, foreground kept`.
+  Without the channel the note says only which way the keys went and how
+  many were sent: `input edit (keys): sent keys=16, page not asked`.
 - The browser process of WebView2 can outlive its app and keep files of
   its data folder open: before it removes the state, upgrade.ps1 waits 20 s
   for it and then ends it.
@@ -407,7 +412,7 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)), and on Linux `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)), and on Linux `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)), `open-export-save` and `new-save` (see [Save As, Export and new documents](#save-as-export-and-new-documents-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `dialog_match` | optional, for `open-export-pdf`, `open-twice` and `start-open-dialog`: an extended regex the text of the dialog the case waits for must contain. Other windows of the app are passed over, and the case goes on as if they were not there. The text is the title of the window on Linux and, on macOS, its name, the values of its static texts and the names of its buttons (`mac/windows.applescript`). run.ps1 does not read it |
@@ -416,6 +421,8 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `dialog`, `portal_response`, `portal_file`, `portal_delay_ms`, `save_as` | on Linux: the native dialog answered by a fake desktop portal, and the name Save As gives (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)) |
 | `expected_generate`, `expected_sha256` | for `expected-bytes`: the generator of the file the save must write, and optionally its sha256 |
 | `match_N` | for `zip-match`: `PART REGEX`, an extended regex the zip part must contain; for `pdf-text`: `REGEX`, an extended regex a line of the PDF's text must contain; for `pdf-structure`, `xlsx-model` and for a `probe`: `REGEX`, an extended regex a line of the state must contain; for `zip-xpath`: `PART PATH`, an ElementTree path that must find an element of the part. A case judged by a state needs at least one |
+| `save_format_keys` | optional, for the actions that save through Save As: keys pressed in its panel of formats before Return, which starts on the format the document is saved in (`Tab` moves to the next format) |
+| `save_as_typed`, `title_match`, `log_match`, `kept_part`, `kept_match`, `new_document`, `new_document_format` | on Linux, see [Save As, Export and new documents](#save-as-export-and-new-documents-linux) |
 | `validate` | optional, with `zip-match`, `xlsx-model` or `zip-xpath`, on Linux: `ooxml` or `odf`. Once the check passed, the saved file goes through that validator, and a finding `validators/known.tsv` does not have fails the case |
 | `probe`, `do`, `do_after_restart`, `probe_seconds` | on Linux and Windows: what the case asks the page (see [The state of the page](#the-state-of-the-page-linux-and-windows)) |
 | `platforms` | optional: the systems the case is for, among `linux`, `windows` and `macos`, separated by spaces. Without it the case is for every system. On another system the case is skipped: `"ok": true`, `"observed": "skipped"`, `"skipped": true`, with the reason in `detail`, and the app is not started |
@@ -462,7 +469,7 @@ Outcomes:
   `match_N` is in the text of the PDF, or not. `exported-not-pdf`: the file
   does not start with `%PDF-`. `no-pdftotext`: the harness found no
   `pdftotext`; run.sh and run.ps1 write which one they use when they start.
-- `export-no-dialog`: no Save As dialog within 20 s of Ctrl+Shift+S.
+- `export-no-dialog`: no Save As dialog within 20 s of Ctrl+Shift+S and Return.
   `export-not-written`: no PDF within 120 s of the name being typed.
 - `recovery-offered`, `recovery-not-offered` (`edit-kill-recover`): the log
   of the app started after the kill has `[RECOVER] candidates=N` with N at
@@ -520,11 +527,44 @@ Outcomes:
 
 ### Export to PDF
 
-`open-export-pdf` opens the input, presses Ctrl+Shift+S (Save As) and types
-the path of `exported.pdf`, in the folder of the case, into the native
-dialog, then Return. The app takes the format from the extension of the name.
+`open-export-pdf` opens the input, presses Ctrl+Shift+S (Save As), which
+opens the panel of formats on the document's own, and Return, which opens the
+native dialog with that format. It types the path of `exported.pdf`, in the
+folder of the case, into the dialog, then Return. The app takes the format
+from the extension of the name: a typed extension wins over the one picked,
+and a PDF is always a copy.
 The case waits until the file has content and its sha256 holds for two
 seconds. The text `pdftotext` reads from it is kept as `exported.txt`.
+
+### Save As, Export and new documents (Linux)
+
+- `open-save-as` without the fake portal types `save_as_typed`, when the case
+  has it, in place of `save_as`: a name with no extension, which the app
+  completes with the format picked in the panel; the case still expects
+  `save_as`. With `title_match`, once the file is as expected, the title of
+  the window must match that extended regex within 10 s, or
+  `title-not-of-saved-file`: the window edits the file it saved.
+  With `log_match`, the app log must then have a line that matches that
+  extended regex, or `log-mismatch`: the bridge logs the formats it gives the
+  dialog as `[SAVE] dialog filters=odt` (`new-save` reads it too). On Linux
+  the name typed is followed by Return a second time when the dialog is still
+  up 3 s later.
+- `open-export-save`: the `do` of the case (`file-export.js FORMAT`) opens
+  File > Export and presses a format in its panel; the name of `save_as` goes
+  into the dialog and the copy is judged by the check of the case. The case
+  then edits the document (`type`, `keys_after`) and presses Ctrl+S: the
+  document must change, still have the part `kept_part` (it kept its format)
+  and have `kept_match` (`PART REGEX`), and the copy must not change.
+  Outcomes: `exported-then-saved`, or `copy-written-again`,
+  `document-format-changed`, `document-not-saved-here`, and those of a save.
+- `new-save`: the app starts with `--new-document` and `new_document` (`word`,
+  `cell` or `slide`) and no input; the case types into the blank document and
+  Ctrl+S opens the dialog, where `save_as_typed` goes; the file the case
+  expects is `save_as`, judged by its check. `new-document-failed` when the
+  blank document does not open.
+- `new_document_format` (`ooxml` or `odf`): written to
+  `new-document-format.json` in the config folder before the app starts, and
+  the user's file is put back after the case, as for the fake portal.
 
 ### Recovery after a kill
 
@@ -623,8 +663,9 @@ start screen gets the input, the PDF export `exported.pdf` and
 waits 3 s, presses the keys of the action again and needs a second call: an
 app that stopped taking keys is not one that took the answer.
 
-- `open-save-as`: Ctrl+Shift+S, and the name of `save_as`. Without the fake
-  portal it is typed into the dialog of GTK, as for the PDF export.
+- `open-save-as`: Ctrl+Shift+S, `save_format_keys` and Return in the panel
+  of formats, and the name of `save_as`. Without the fake portal it is typed
+  into the dialog of GTK, as for the PDF export.
 - `open-print`: Ctrl+P prints without the panel. The app writes the PDF, then
   calls PreparePrint; the fake portal accepts with a token and keeps the file
   that Print hands over as `printed.pdf`, judged by `pdf-text`
@@ -856,10 +897,6 @@ macOS, where the app still refuses a TXT with a character above U+FFFF. On Linux
 it opens such a file from a UTF-16 copy, and the cases with the suffix
 `-linux` check the save. The three pairs merge when Windows and macOS open it.
 
-`docx-xlsx-content` fails today on both systems: the app takes any ZIP under
-`.docx` and the converter reads this one as a spreadsheet, so the open is not
-refused and `run.sh all` and `run.ps1 all` exit 1. The case stays as it is.
-
 `open-twice-before-previous` fails today: an earlier version started on a
 file the installed app has open opens it too. Versions before 0.18.6 look
 for the open files of other windows only in the temp folder, where they
@@ -894,7 +931,7 @@ arrives, and the comment of its file says what to change then. Its
 | `docx-empty` | DOCX with a whole `word/document.xml` and no paragraph | opens; the saved XML has the typed word |
 | `docx-encrypted` | `.docx` that is a CFB with the `EncryptionInfo` and `EncryptedPackage` streams of a document with a password; the streams hold filler | refused with the open error dialog, file unchanged |
 | `docx-export-pdf` | DOCX with one paragraph | the text of the exported PDF has the paragraph |
-| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A and U+2192. Today: EOLite Emoji is not among its families |
+| `docx-fonts-glyphs` (Linux) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono, Carlito and EOLite Emoji, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D |
 | `docx-fonts-glyphs-windows` (Windows) | the DOCX of `docx-export-pdf` | the editor lists Liberation Sans, Serif and Mono and Carlito, and has a font for A, U+263A, U+2192, U+2713 and U+1F44D. EOLite Emoji is not asked for: Windows scans it only when no font of the system has the emoji |
 | `docx-plain-background` (Linux, Windows) | the DOCX of `docx-export-pdf` | with the editor shown, the page background is plain, without its gradients |
 | `docx-open-dialog` | DOCX with one paragraph | opens from the start screen with Ctrl+O and its path typed into the Open dialog |

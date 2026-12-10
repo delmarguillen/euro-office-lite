@@ -264,7 +264,10 @@ function Start-InputWatch($run) {
 # Notes how many keydown events were sent and how many the page got, and
 # where the foreground went: in the detail of the case and in the log.
 function Stop-InputWatch($run, [string]$what) {
-    if (-not (Test-PageChannel)) { return }
+    if (-not (Test-PageChannel)) {
+        Write-InputWithoutChannel $run $what
+        return
+    }
     try {
         $seen = Invoke-PageScript $run $KeyCountRead
         # By window: the title of the app changes with the document.
@@ -277,6 +280,14 @@ function Stop-InputWatch($run, [string]$what) {
     } catch {
         Add-Note $run ('input watch: ' + $_.Exception.Message)
     }
+}
+
+# Without the channel the page cannot be asked: the log still says which
+# way the input went and how many keydown events were sent.
+function Write-InputWithoutChannel($run, [string]$what) {
+    $text = 'input {0} ({1}): sent keys={2}, page not asked' -f $what, (Get-PageInput), $run.KeysSent
+    Add-Note $run $text
+    Write-Log ($run.Name + ': ' + $text)
 }
 
 # The middle of the page or near its top left corner, where the start screen

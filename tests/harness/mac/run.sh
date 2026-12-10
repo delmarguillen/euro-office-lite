@@ -72,7 +72,7 @@ install_from_dmg() {
 # skip_reason: why the case read last cannot run on macOS, or nothing.
 skip_reason() {
   local key chord
-  for key in keys_before keys_after; do
+  for key in keys_before keys_after save_format_keys; do
     for chord in $(case_value "$key"); do
       chord_statements "$chord" >/dev/null && continue
       echo "key $chord of $key has no macOS equivalent in mac/lib.sh"

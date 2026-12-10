@@ -1,0 +1,21 @@
+# File > Export to ODS writes a copy and the window stays on the XLSX: the
+# ODS is valid and has the number of A1; text typed afterwards and Ctrl+S go
+# into the XLSX, which is still an XLSX, and the ODS is left as it was.
+description = "XLSX: Export to ODS, then an edit and Ctrl+S; a valid ODS, and the XLSX saved in place"
+platforms = "linux"
+generate = "mkxlsx.py"
+input = "number.xlsx"
+action = "open-export-save"
+do = "file-export.js 259"
+save_as = "exported.ods"
+dialog_match = 'Save'
+check = "zip-match"
+match_1 = 'mimetype ^application/vnd\.oasis\.opendocument\.spreadsheet$'
+match_2 = 'content.xml 1234[.,]5'
+validate = "odf"
+type = "AFTEREXPORT"
+keys_after = "Return"
+kept_part = "xl/workbook.xml"
+kept_match = 'xl/sharedStrings.xml AFTEREXPORT'
+expect = "exported-then-saved"
+screenshot = "on-failure"

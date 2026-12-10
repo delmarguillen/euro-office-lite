@@ -150,3 +150,40 @@ fn real_x2t_writes_a_template_and_a_document_from_it() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// The blanks new documents start from, in either format, open with a real x2t
+// and save again in their own format: a new document in OpenDocument is an
+// OpenDocument file once saved.
+#[test]
+#[ignore]
+fn real_x2t_opens_each_blank_and_saves_it_in_its_format() {
+    let Ok(binaries) = std::env::var("EO_X2T_BINARIES") else {
+        panic!("EO_X2T_BINARIES is not set");
+    };
+    let binaries_dir = PathBuf::from(binaries);
+    let root = std::env::temp_dir().join(format!("eo-real-x2t-blanks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let odf = [
+        ("odt", "application/vnd.oasis.opendocument.text"),
+        ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+        ("odp", "application/vnd.oasis.opendocument.presentation"),
+    ];
+    for (ext, mimetype) in odf {
+        let dir = root.join(ext);
+        let (editor_bin, temp_dir) = open(&binaries_dir, &templates.join(format!("blank.{ext}")), dir.join("open"));
+        let saved = dir.join(format!("saved.{ext}"));
+        convert(&binaries_dir, &editor_bin, &saved, detect_format(&saved), &temp_dir);
+        assert_eq!(read_part(&saved, "mimetype"), mimetype, "{ext}");
+        assert!(read_part(&saved, "content.xml").contains("office:body"), "{ext}");
+    }
+    for family in &FAMILIES {
+        let ext = family.document_ext;
+        let dir = root.join(ext);
+        let (editor_bin, temp_dir) = open(&binaries_dir, &templates.join(format!("blank.{ext}")), dir.join("open"));
+        let saved = dir.join(format!("saved.{ext}"));
+        convert(&binaries_dir, &editor_bin, &saved, detect_format(&saved), &temp_dir);
+        assert_eq!(main_content_type(&saved, family.main_part), family.document_type);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

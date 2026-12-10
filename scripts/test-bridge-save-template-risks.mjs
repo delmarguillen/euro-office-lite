@@ -50,8 +50,10 @@ async function save({ docType, current, fileType, saveAs, picked = null, answer 
   return calls;
 }
 
+// The destination's token, and whether the page asks for an Export: a Save
+// As asks for none.
 function onlyToken(args) {
-  return JSON.stringify(Object.keys(args || {})) === '["token"]';
+  return JSON.stringify(Object.keys(args || {})) === '["token","copy"]' && args.copy === false;
 }
 
 // A new document: no file open, so Ctrl+S picks a destination.
@@ -78,7 +80,7 @@ const flows = [
 ];
 for (const flow of flows) {
   const calls = await save(flow);
-  check(results, `${flow.name} sends save_file_as only the destination's token`,
+  check(results, `${flow.name} sends save_file_as only the destination's token, not as a copy`,
     calls.saveAs.length === 1 && onlyToken(calls.saveAs[0]) && calls.saveAs[0].token === 't-save',
     JSON.stringify(calls.saveAs));
   check(results, '... and writes nothing in place', calls.inPlace.length === 0, JSON.stringify(calls.inPlace));

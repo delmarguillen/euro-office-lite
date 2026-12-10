@@ -64,6 +64,16 @@ pub struct DocInfo {
     // <millis>-<pid> of temp_layout). None in folders written before that.
     #[serde(default)]
     pub instance: Option<String>,
+    // The file the content of a document with no file of its own came from:
+    // the blank of a new document, or the template of one. The bridge reads
+    // an ODF spreadsheet's columns by it (_eoIsOdfSheet).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    // The extension the first Save As of a document with no file offers
+    // (new_document_format.rs). Apart from `source`: a template's format is
+    // not the one chosen for documents made from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_ext: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -86,6 +96,7 @@ pub struct LoadedSession {
     pub name: String,
     pub path: Option<String>,
     pub doc_type: String,
+    pub source: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -616,6 +627,8 @@ pub fn begin_markdown_session(
             saved_count: 0,
             created_ms: now_ms(),
             instance: Some(instance.to_string()),
+            source: None,
+            save_ext: None,
         },
     )?;
     Ok(markdown_session(dir, lock))
@@ -689,6 +702,7 @@ pub fn recovery_begin(
     name: String,
     doc_type: String,
     data: String,
+    source: Option<String>,
 ) -> Result<String, String> {
     crate::protocol_limits::check_base64_size(
         "Recovery document",
@@ -726,6 +740,8 @@ pub fn recovery_begin(
             saved_count: 0,
             created_ms: now_ms(),
             instance: Some(state.instance.id.clone()),
+            source: source_name(current.as_deref(), source),
+            save_ext: crate::file_ops::unsaved_extension(&state).map(str::to_string),
         },
     )?;
 
@@ -923,6 +939,7 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
         .map(|info| info.name.clone())
         .unwrap_or_else(|| id.clone());
     let path = info.as_ref().and_then(|info| info.path.clone());
+    let source = info.as_ref().and_then(|info| info.source.clone());
 
     // The folder only holds the document and its changes; the images it
     // points at are in the temp folder of the instance that had it open. The
@@ -933,6 +950,13 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
     let (current, suggestion) = recovered_paths(path.as_deref());
     crate::file_ops::set_current_file(&state, current);
     *state.save_suggestion.lock().unwrap() = suggestion;
+    // After set_current_file, which drops the format of a new document. A
+    // document that was saved before offers its file instead (save_suggestion).
+    let save_ext = info
+        .as_ref()
+        .filter(|_| path.is_none())
+        .and_then(|info| info.save_ext.as_deref());
+    crate::file_ops::restore_new_document_ext(&state, save_ext);
 
     match copy_recovered_images(&state, info.as_ref()) {
         Ok(copied) => log_event(&state, &format!("[RECOVER] images copied={}", copied)),
@@ -972,7 +996,19 @@ fn load_session(state: &AppState, root: &Path, id: String) -> Result<LoadedSessi
         name,
         path,
         doc_type,
+        source,
     })
+}
+
+// Only a document with no file keeps where its content came from: one with a
+// file is read by that file's name. A name only, never a path.
+fn source_name(current: Option<&Path>, source: Option<String>) -> Option<String> {
+    if current.is_some() {
+        return None;
+    }
+    let source = source?;
+    let name = Path::new(&source).file_name()?.to_string_lossy().to_string();
+    Some(name)
 }
 
 // Copies the images of a recovered document from the folder of the instance
@@ -1031,6 +1067,43 @@ pub fn recovery_discard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_with_no_file_keeps_the_name_of_its_source() {
+        assert_eq!(source_name(None, Some("blank.ods".into())), Some("blank.ods".to_string()));
+        assert_eq!(source_name(None, Some("/t/Budget.ots".into())), Some("Budget.ots".to_string()));
+        assert_eq!(source_name(None, None), None);
+        assert_eq!(source_name(Some(Path::new("/d/a.ods")), Some("blank.ods".into())), None);
+    }
+
+    // Folders written before the field have none, and a folder without one
+    // is written as it was.
+    #[test]
+    fn the_source_is_read_back_and_optional() {
+        let dir = std::env::temp_dir().join(format!("eo-recovery-source-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut info = DocInfo {
+            path: None,
+            format: None,
+            name: "New spreadsheet".into(),
+            doc_type: "cell".into(),
+            app_version: String::new(),
+            saved_count: 0,
+            created_ms: 1,
+            instance: None,
+            source: None,
+            save_ext: None,
+        };
+        write_doc_info(&dir, &info).unwrap();
+        let raw = std::fs::read_to_string(dir.join(INFO_FILE)).unwrap_or_default();
+        assert!(!raw.contains("source"), "{raw}");
+        assert_eq!(read_doc_info(&dir).unwrap().source, None);
+        info.source = Some("blank.ods".into());
+        write_doc_info(&dir, &info).unwrap();
+        assert_eq!(read_doc_info(&dir).unwrap().source.as_deref(), Some("blank.ods"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -1298,6 +1371,8 @@ mod tests {
                     saved_count,
                     created_ms,
                     instance: None,
+                    source: None,
+                    save_ext: None,
                 },
             )
             .unwrap();
@@ -1688,6 +1763,92 @@ mod tests {
     }
 
     // --- loading ----------------------------------------------------------
+
+    // A new document's folder as recovery_begin writes it: no file, its
+    // source, and the format chosen for it when it was created, if any.
+    fn new_document_folder(recover_root: &Path, id: &str, save_ext: Option<&str>) {
+        let folder = Folder::new(recover_root, id).bin(b"XLSY;v10").changes(1);
+        let mut info = read_doc_info(&folder.info(0, now()).dir).unwrap();
+        info.path = None;
+        info.format = None;
+        info.name = "New spreadsheet".into();
+        info.doc_type = "cell".into();
+        info.source = Some("blank.ods".into());
+        info.save_ext = save_ext.map(str::to_string);
+        write_doc_info(&recover_root.join(id), &info).unwrap();
+    }
+
+    fn recovered_offer(save_ext: Option<&str>) -> Option<&'static str> {
+        let temp_root = scratch();
+        let state = crate::file_ops::test_state(&temp_root);
+        let recover_root = temp_root.join("recover");
+        new_document_folder(&recover_root, "2000-4", save_ext);
+        let loaded = load_session(&state, &recover_root, "2000-4".to_string()).unwrap();
+        assert_eq!(loaded.source.as_deref(), Some("blank.ods"));
+        let offered = crate::file_ops::unsaved_extension(&state);
+        end_session(&state, true);
+        offered
+    }
+
+    #[test]
+    fn a_recovered_new_document_offers_the_format_chosen_for_it() {
+        assert_eq!(recovered_offer(Some("ods")), Some("ods"));
+        assert_eq!(recovered_offer(Some("xlsx")), Some("xlsx"));
+    }
+
+    // A folder written before the field, or with a value the app never
+    // writes, offers what it did before: the doc type's default.
+    #[test]
+    fn a_folder_without_the_format_offers_none() {
+        assert_eq!(recovered_offer(None), None);
+        assert_eq!(recovered_offer(Some("pdf")), None);
+        assert_eq!(recovered_offer(Some("../ods")), None);
+    }
+
+    // It is offered its file on the first Save As (save_suggestion), whatever
+    // format a new document had before that file.
+    #[test]
+    fn a_recovered_document_with_a_file_keeps_none() {
+        let temp_root = scratch();
+        let file = temp_root.join("Budget.ods");
+        std::fs::write(&file, b"x").unwrap();
+        let state = crate::file_ops::test_state(&temp_root);
+        let recover_root = temp_root.join("recover");
+        new_document_folder(&recover_root, "2000-5", Some("ods"));
+        let mut info = read_doc_info(&recover_root.join("2000-5")).unwrap();
+        info.path = Some(file.to_string_lossy().to_string());
+        write_doc_info(&recover_root.join("2000-5"), &info).unwrap();
+        load_session(&state, &recover_root, "2000-5".to_string()).unwrap();
+        assert_eq!(*state.save_suggestion.lock().unwrap(), Some(file));
+        assert_eq!(crate::file_ops::unsaved_extension(&state), None);
+        end_session(&state, true);
+    }
+
+    #[test]
+    fn the_format_is_written_only_when_there_is_one() {
+        let dir = scratch().join("2000-6");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut info = DocInfo {
+            path: None,
+            format: None,
+            name: "New document".into(),
+            doc_type: "word".into(),
+            app_version: String::new(),
+            saved_count: 0,
+            created_ms: 1,
+            instance: None,
+            source: Some("blank.odt".into()),
+            save_ext: None,
+        };
+        write_doc_info(&dir, &info).unwrap();
+        let raw = std::fs::read_to_string(dir.join(INFO_FILE)).unwrap();
+        assert!(!raw.contains("save_ext"), "{raw}");
+        info.save_ext = Some("odt".into());
+        write_doc_info(&dir, &info).unwrap();
+        let read = read_doc_info(&dir).unwrap();
+        assert_eq!(read.save_ext.as_deref(), Some("odt"));
+        assert_eq!(read.source.as_deref(), Some("blank.odt"));
+    }
 
     #[test]
     fn recovering_a_file_open_in_another_window_leaves_it_to_that_window() {
