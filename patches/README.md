@@ -51,3 +51,4 @@ usually means upstream already has the change: remove that patch from here.
 | `sdkjs/0009-image-align-page-in-cell.patch` | own, a floating image aligned to the page (`wp:align` with `relativeFrom="page"`) and laid out in a table cell aligns to the cell's limits, from the same origin as an offset |
 | `doctrenderer-sdkjs/0001-skip-document-custom-functions-in-converter.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169` (`3679e0375a758d7dc59d31337a45461be3525ed8`) |
 | `doctrenderer-sdkjs/0002-print-options-bound-to-sheet.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169`: a spreadsheet PDF asked for all sheets keeps each sheet's scale instead of fitting it to one page |
+| `doctrenderer-sdkjs/0003-image-align-page-in-cell.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169`: the change of `sdkjs/0009-image-align-page-in-cell.patch` for the PDF that x2t writes |
