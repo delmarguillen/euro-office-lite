@@ -424,6 +424,9 @@ jobs:
       - name: ODF column width tests
         run: node scripts/test-sdkjs-ods-column-width.mjs
 
+      - name: Image alignment in table cell tests
+        run: node scripts/test-sdkjs-image-align-in-cell.mjs
+
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
 

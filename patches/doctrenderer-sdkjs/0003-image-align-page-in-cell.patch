@@ -1,0 +1,69 @@
+Origin: own
+
+diff --git a/word/Editor/Paragraph/ParaDrawing.js b/word/Editor/Paragraph/ParaDrawing.js
+index bf96ffa..a60f3fc 100644
+--- a/word/Editor/Paragraph/ParaDrawing.js
++++ b/word/Editor/Paragraph/ParaDrawing.js
+@@ -3819,13 +3819,14 @@ CAnchorPosition.prototype.Calculate_X = function(bInline, RelativeFrom, bAlign,
+ 
+ 			case c_oAscRelativeFromH.Page:
+ 			{
++				// Page_X is not 0 in a table cell: align from the same origin as an offset
+ 				if (true === bAlign)
+ 				{
+ 					switch (Value)
+ 					{
+ 						case c_oAscAlignH.Center:
+ 						{
+-							this.CalcX = (this.Page_W - Width) / 2 + Shift;
++							this.CalcX = this.Page_X + (this.Page_W - Width) / 2 + Shift;
+ 							break;
+ 						}
+ 
+@@ -3833,13 +3834,13 @@ CAnchorPosition.prototype.Calculate_X = function(bInline, RelativeFrom, bAlign,
+ 						case c_oAscAlignH.Outside:
+ 						case c_oAscAlignH.Left:
+ 						{
+-							this.CalcX = Shift;
++							this.CalcX = this.Page_X + Shift;
+ 							break;
+ 						}
+ 
+ 						case c_oAscAlignH.Right:
+ 						{
+-							this.CalcX = this.Page_W - Width + Shift;
++							this.CalcX = this.Page_X + this.Page_W - Width + Shift;
+ 							break;
+ 						}
+ 					}
+@@ -4074,6 +4075,7 @@ CAnchorPosition.prototype.Calculate_Y = function(bInline, RelativeFrom, bAlign,
+ 
+ 			case c_oAscRelativeFromV.Page:
+ 			{
++				// Page_Y is not 0 in a table cell: align from the same origin as an offset
+ 				if (true === bAlign)
+ 				{
+ 					switch (Value)
+@@ -4081,19 +4083,19 @@ CAnchorPosition.prototype.Calculate_Y = function(bInline, RelativeFrom, bAlign,
+ 						case c_oAscAlignV.Bottom:
+ 						case c_oAscAlignV.Outside:
+ 						{
+-							this.CalcY = this.Page_H - Height + Shift;
++							this.CalcY = this.Page_Y + this.Page_H - Height + Shift;
+ 							break;
+ 						}
+ 						case c_oAscAlignV.Center:
+ 						{
+-							this.CalcY = (this.Page_H - Height) / 2 + Shift;
++							this.CalcY = this.Page_Y + (this.Page_H - Height) / 2 + Shift;
+ 							break;
+ 						}
+ 
+ 						case c_oAscAlignV.Inside:
+ 						case c_oAscAlignV.Top:
+ 						{
+-							this.CalcY = Shift;
++							this.CalcY = this.Page_Y + Shift;
+ 							break;
+ 						}
+ 					}
