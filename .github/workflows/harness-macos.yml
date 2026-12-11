@@ -102,10 +102,8 @@ jobs:
 
       - name: Install harness dependencies
         # bash 4 for mac/run.sh, pdftotext for the pdf-text cases.
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install bash poppler
+        timeout-minutes: 12
+        run: /bin/bash tests/harness/mac/install-tools.sh
 
       - name: Let Tab reach buttons
         # The Markdown cases go from the preview to Edit with Shift+Tab; without
@@ -206,10 +204,8 @@ jobs:
 
       - name: Install harness dependencies
         # bash 4 for mac/upgrade.sh.
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install bash
+        timeout-minutes: 12
+        run: /bin/bash tests/harness/mac/install-tools.sh
 
       - name: Run the upgrade test
         # Below the job timeout, so the upload steps still run.
