@@ -50,6 +50,7 @@ usually means upstream already has the change: remove that patch from here.
 | `sdkjs/0008-ods-column-without-style-default-width.patch` | own, reads the `eoOdfSource` mark `src/bridge.js` sets on the editor |
 | `sdkjs/0009-image-align-page-in-cell.patch` | own, a floating image aligned to the page (`wp:align` with `relativeFrom="page"`) and laid out in a table cell aligns to the cell's limits, from the same origin as an offset |
 | `sdkjs/0010-page-break-drag-fits-page.patch` | own, a page break dragged in the page break preview moves as in Excel: the print scale goes down when the page before it no longer fits the paper, and a break dropped on an edge of the printed range is removed instead of written there |
+| `sdkjs/0011-moved-page-break-keeps-pt.patch` | own, a manual page break that is moved keeps `pt` empty: without it the break was saved with `pt="1"`, as made by a pivot table |
 | `doctrenderer-sdkjs/0001-skip-document-custom-functions-in-converter.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169` (`3679e0375a758d7dc59d31337a45461be3525ed8`) |
 | `doctrenderer-sdkjs/0002-print-options-bound-to-sheet.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169`: a spreadsheet PDF asked for all sheets keeps each sheet's scale instead of fitting it to one page |
 | `doctrenderer-sdkjs/0003-image-align-page-in-cell.patch` | own, against ONLYOFFICE/sdkjs `v10.0.0.169`: the change of `sdkjs/0009-image-align-page-in-cell.patch` for the PDF that x2t writes |

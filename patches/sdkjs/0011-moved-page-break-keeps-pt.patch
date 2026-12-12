@@ -1,0 +1,16 @@
+Origin: own
+
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index f6feb1e..ab9ef83 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -14578,7 +14578,8 @@
+ 			if (to) {
+ 				//change
+ 				checkInit();
+-				isChanged = rowColBreaks.changeBreak(from, to, min, max, true);
++				// Without pt the moved break is written to the file as made by a pivot table
++				isChanged = rowColBreaks.changeBreak(from, to, min, max, true, pt);
+ 			} else {
+ 				//delete
+ 				isChanged = rowColBreaks && rowColBreaks.removeBreak(from, min, max);
