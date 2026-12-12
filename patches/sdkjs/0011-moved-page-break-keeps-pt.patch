@@ -1,10 +1,30 @@
 Origin: own
 
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index f6feb1e..ab9ef83 100644
+index f6feb1e..ee88135 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -14578,7 +14578,8 @@
+@@ -14551,6 +14551,13 @@
+ 			}
+ 		}
+ 
++		// A break made by a pivot table is still one after it is moved
++		let rowColBreaks = byCol ? this.colBreaks : this.rowBreaks;
++		let fromBreak = rowColBreaks && rowColBreaks.getBreak(from, min, max);
++		if (fromBreak) {
++			pt = fromBreak.pt;
++		}
++
+ 		this._changeRowColBreaks(from, to, min, max, man, pt, byCol, addToHistory);
+ 	};
+ 
+@@ -14574,11 +14581,14 @@
+ 
+ 		let isChanged = false;
+ 		let oFromBreak = rowColBreaks && rowColBreaks.getBreak(from, min, max);
++		// Taken before the change: undo gives back the break as it was
++		let fromData = oFromBreak && new AscCommonExcel.UndoRedoData_RowColBreaks(from, oFromBreak.min, oFromBreak.max, oFromBreak.man, oFromBreak.pt, byCol);
+ 		if (oFromBreak) {
  			if (to) {
  				//change
  				checkInit();
@@ -14,3 +34,16 @@ index f6feb1e..ab9ef83 100644
  			} else {
  				//delete
  				isChanged = rowColBreaks && rowColBreaks.removeBreak(from, min, max);
+@@ -14586,11 +14596,10 @@
+ 		} else if (to) {
+ 			//add
+ 			checkInit();
+-			isChanged = rowColBreaks.addBreak(to, min, max, true, null)
++			isChanged = rowColBreaks.addBreak(to, min, max, man, pt)
+ 		}
+ 
+ 		if (isChanged && addToHistory) {
+-			let fromData = oFromBreak && new AscCommonExcel.UndoRedoData_RowColBreaks(from, oFromBreak.min, oFromBreak.max, oFromBreak.man, oFromBreak.pt, byCol);
+ 			let toData = new AscCommonExcel.UndoRedoData_RowColBreaks(to, min, max, man, pt, byCol);
+ 
+ 			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_ChangeRowColBreaks, this.getId(),
