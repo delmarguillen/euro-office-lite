@@ -390,7 +390,8 @@ const nestedDragged = {
 run = openEditor(null, { rows: 130, cols: 24 });
 run(`printRanges(['B1:J40', 'A1:X130']);`);
 checkGesture('range inside another: break of the outer one dragged right in its first pages', 'dragColumnBreak(10, 13, 50)', nested, nestedDragged);
-run('undo()');
+run = openEditor(null, { rows: 130, cols: 24 });
+run(`printRanges(['B1:J40', 'A1:X130']);`);
 checkGesture('range inside another: break of the outer one dragged right in its second pages', 'dragColumnBreak(10, 13, 70)', nested, nestedDragged);
 
 // --- A page that fits the paper at no scale: the scale stays ---
