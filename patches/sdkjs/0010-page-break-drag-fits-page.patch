@@ -1,0 +1,123 @@
+Origin: own
+
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index 156b29f..9c4cd1f 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -16073,14 +16073,11 @@ function isAllowPasteLink(pastedWb) {
+ 		if (!this.getFormulaEditMode()) {
+ 			if (this.pageBreakPreviewSelectionRange.pageBreakSelectionType === 2) {
+ 				//change page breaks
+-				if (toRange.colByX) {
+-					if (toRange.colByX !== fromRange.colByX) {
+-						this.changeRowColBreaks(fromRange.colByX, toRange.colByX, fromRange, true, true)
+-					}
++				// The start tells a column break from a row break: the end is 0 at the first column
++				if (undefined !== fromRange.colByX) {
++					this._dragPageBreak(fromRange.colByX, toRange.colByX, fromRange, true);
+ 				} else {
+-					if (toRange.rowByY !== fromRange.rowByY) {
+-						this.changeRowColBreaks(fromRange.rowByY, toRange.rowByY, fromRange, null, true)
+-					}
++					this._dragPageBreak(fromRange.rowByY, toRange.rowByY, fromRange, null);
+ 				}
+ 			} else if (!fromRange.isEqual(toRange)) {
+ 				//change all area
+@@ -16099,6 +16096,74 @@ function isAllowPasteLink(pastedWb) {
+ 		this.startCellMoveResizeRange = null;
+ 	};
+ 
++	// A break dragged in the page break preview moves as in Excel: dropped on an edge of the
++	// printed range it is removed, and a page that got too long for the paper lowers the scale.
++	WorksheetView.prototype._dragPageBreak = function (from, to, range, byCol) {
++		if (undefined === to) {
++			return;
++		}
++		const first = byCol ? range.c1 : range.r1;
++		const last = byCol ? range.c2 : range.r2;
++		const dropped = Math.min(Math.max(to, first), last + 1);
++		if (dropped === from) {
++			return;
++		}
++		const page = {start: this._getPageStart(from - 1, range, byCol), first: first, last: last};
++		this.changeRowColBreaks(from, dropped, range, byCol, true, page);
++	};
++
++	// The first column or row of the page of the range that ends at index; null when none does.
++	WorksheetView.prototype._getPageStart = function (index, range, byCol) {
++		const printPages = this.pagesModeData ? this.pagesModeData.printPages : [];
++		for (let i = 0; i < printPages.length; i++) {
++			const pageRange = printPages[i].page.pageRange;
++			if (range.containsRange(pageRange) && index === (byCol ? pageRange.c2 : pageRange.r2)) {
++				return byCol ? pageRange.c1 : pageRange.r1;
++			}
++		}
++		return null;
++	};
++
++	// Whether the columns or rows of the range from start to end fit one page at a print scale.
++	WorksheetView.prototype._fitsOnePage = function (start, end, range, byCol, scale) {
++		const span = byCol ? new asc_Range(start, range.r1, end, range.r2) : new asc_Range(range.c1, start, range.c2, end);
++		const isPrintArea = !!this.model.workbook.getDefinesNames("Print_Area", this.model.getId());
++		const pages = [];
++		this._calcPagesPrint(span, this.model.PagePrintOptions, undefined, pages, scale, undefined, isPrintArea);
++		return !pages.some(function (page) {
++			return (byCol ? page.pageRange.c2 : page.pageRange.r2) < end;
++		});
++	};
++
++	// Lowers the print scale to the largest one at which the page that ends at the dragged break
++	// fits the paper.
++	WorksheetView.prototype._fitDraggedPage = function (page, to, range, byCol) {
++		const end = Math.min(to, page.last + 1) - 1;
++		if (null === page.start || end <= page.start) {
++			return;
++		}
++		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
++		// With "fit to" the scale is computed from the number of pages
++		if (pageSetup.asc_getFitToWidth() || pageSetup.asc_getFitToHeight()) {
++			return;
++		}
++		// 10 is the smallest print scale
++		let low = 10;
++		let high = pageSetup.asc_getScale();
++		if (this._fitsOnePage(page.start, end, range, byCol, high)) {
++			return;
++		}
++		high--;
++		while (low < high) {
++			const middle = Math.ceil((low + high) / 2);
++			if (this._fitsOnePage(page.start, end, range, byCol, middle)) {
++				low = middle;
++			} else {
++				high = middle - 1;
++			}
++		}
++		this._setPrintScale(low);
++	};
+ 
+ 	WorksheetView.prototype.moveRangeHandle = function (arnFrom, arnTo, copyRange, opt_wsTo, callback) {
+ 		//opt_wsTo - for test reasons only
+@@ -23228,7 +23293,7 @@ function isAllowPasteLink(pastedWb) {
+ 		return res;
+ 	};
+ 
+-	WorksheetView.prototype.changeRowColBreaks = function (from, to, range, byCol, opt_handle_move) {
++	WorksheetView.prototype.changeRowColBreaks = function (from, to, range, byCol, opt_handle_move, opt_dragged_page) {
+ 		var t = this;
+ 
+ 		if (from === -1 || to === -1) {
+@@ -23258,7 +23323,12 @@ function isAllowPasteLink(pastedWb) {
+ 				}
+ 			}
+ 
+-			t.model.changeRowColBreaks(from, to, range, byCol, true);
++			// A break on an edge of the printed range has no page on one of its sides: it is not written
++			let isOnEdge = opt_dragged_page && (to <= opt_dragged_page.first || to > opt_dragged_page.last);
++			t.model.changeRowColBreaks(from, isOnEdge ? null : to, range, byCol, true);
++			if (opt_dragged_page) {
++				t._fitDraggedPage(opt_dragged_page, to, range, byCol);
++			}
+ 			t.changeViewPrintLines(true);
+ 
+ 			if(t.viewPrintLines) {
