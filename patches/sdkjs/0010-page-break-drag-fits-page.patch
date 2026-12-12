@@ -1,10 +1,46 @@
 Origin: own
 
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index 156b29f..9c4cd1f 100644
+index 156b29f..b23ecb7 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
-@@ -16073,14 +16073,11 @@ function isAllowPasteLink(pastedWb) {
+@@ -11755,6 +11755,7 @@ function isAllowPasteLink(pastedWb) {
+ 		let oPrintPages = this.isPageBreakPreview(true) && this.pagesModeData;
+ 		let res = null;
+ 		let _range = null;
++		let hitPage = null;
+ 		let pageBreakSelectionType = null;//1 - outer range, 2 - inner
+ 		if (oPrintPages) {
+ 			let printRanges = this._getPageBreakPreviewRanges(oPrintPages);
+@@ -11779,8 +11780,10 @@ function isAllowPasteLink(pastedWb) {
+ 							AscCommonExcel.selectionLineType.Resize, vr, x, y, offsetX, offsetY, true);
+ 						if (res) {
+ 							for (let j = 0; j < printRanges.length; j++) {
+-								if (printPages[i].page.pageRange.intersection(printRanges[j].range)) {
++								// The printed range the page is of: one that holds another also intersects its pages
++								if (printRanges[j].start <= i && i < printRanges[j].end) {
+ 									_range = printRanges[j].range.clone();
++									hitPage = printPages[i].page.pageRange;
+ 									pageBreakSelectionType = 2;
+ 									break;
+ 								}
+@@ -11797,6 +11800,7 @@ function isAllowPasteLink(pastedWb) {
+ 			col: res.col,
+ 			row: res.row,
+ 			range: _range,
++			hitPage: hitPage,
+ 			pageBreakSelectionType: pageBreakSelectionType
+ 		} : null;
+ 	};
+@@ -15738,6 +15742,7 @@ function isAllowPasteLink(pastedWb) {
+ 			this.startCellMoveResizeRange = _range.clone(true);
+ 
+ 			if (targetInfo.pageBreakSelectionType === 2) {
++				this.startCellMoveResizeRange.hitPage = targetInfo.hitPage;
+ 				if (targetInfo.cursor === kCurEWResize) {
+ 					this.startCellMoveResizeRange.colByX = targetInfo.col + 1;
+ 				} else {
+@@ -16073,14 +16078,11 @@ function isAllowPasteLink(pastedWb) {
  		if (!this.getFormulaEditMode()) {
  			if (this.pageBreakPreviewSelectionRange.pageBreakSelectionType === 2) {
  				//change page breaks
@@ -23,7 +59,7 @@ index 156b29f..9c4cd1f 100644
  				}
  			} else if (!fromRange.isEqual(toRange)) {
  				//change all area
-@@ -16099,6 +16096,74 @@ function isAllowPasteLink(pastedWb) {
+@@ -16099,6 +16101,77 @@ function isAllowPasteLink(pastedWb) {
  		this.startCellMoveResizeRange = null;
  	};
  
@@ -39,20 +75,20 @@ index 156b29f..9c4cd1f 100644
 +		if (dropped === from) {
 +			return;
 +		}
-+		const page = {start: this._getPageStart(from - 1, range, byCol), first: first, last: last};
++		const page = {start: this._getPageStart(from - 1, range.hitPage, byCol), first: first, last: last};
 +		this.changeRowColBreaks(from, dropped, range, byCol, true, page);
 +	};
 +
-+	// The first column or row of the page of the range that ends at index; null when none does.
-+	WorksheetView.prototype._getPageStart = function (index, range, byCol) {
-+		const printPages = this.pagesModeData ? this.pagesModeData.printPages : [];
-+		for (let i = 0; i < printPages.length; i++) {
-+			const pageRange = printPages[i].page.pageRange;
-+			if (range.containsRange(pageRange) && index === (byCol ? pageRange.c2 : pageRange.r2)) {
-+				return byCol ? pageRange.c1 : pageRange.r1;
-+			}
++	// The first column or row of the page under the pointer when it ends at index; null otherwise.
++	// Another printed range may have a page that ends there too, so the pages are not searched.
++	WorksheetView.prototype._getPageStart = function (index, hitPage, byCol) {
++		if (!hitPage) {
++			return null;
 +		}
-+		return null;
++		if (index !== (byCol ? hitPage.c2 : hitPage.r2)) {
++			return null;
++		}
++		return byCol ? hitPage.c1 : hitPage.r1;
 +	};
 +
 +	// Whether the columns or rows of the range from start to end fit one page at a print scale.
@@ -78,10 +114,13 @@ index 156b29f..9c4cd1f 100644
 +		if (pageSetup.asc_getFitToWidth() || pageSetup.asc_getFitToHeight()) {
 +			return;
 +		}
-+		// 10 is the smallest print scale
-+		let low = 10;
 +		let high = pageSetup.asc_getScale();
 +		if (this._fitsOnePage(page.start, end, range, byCol, high)) {
++			return;
++		}
++		// 10 is the smallest print scale: a page that does not fit even there stays split
++		let low = 10;
++		if (!this._fitsOnePage(page.start, end, range, byCol, low)) {
 +			return;
 +		}
 +		high--;
@@ -98,7 +137,7 @@ index 156b29f..9c4cd1f 100644
  
  	WorksheetView.prototype.moveRangeHandle = function (arnFrom, arnTo, copyRange, opt_wsTo, callback) {
  		//opt_wsTo - for test reasons only
-@@ -23228,7 +23293,7 @@ function isAllowPasteLink(pastedWb) {
+@@ -23228,7 +23301,7 @@ function isAllowPasteLink(pastedWb) {
  		return res;
  	};
  
@@ -107,7 +146,7 @@ index 156b29f..9c4cd1f 100644
  		var t = this;
  
  		if (from === -1 || to === -1) {
-@@ -23258,7 +23323,12 @@ function isAllowPasteLink(pastedWb) {
+@@ -23258,7 +23331,12 @@ function isAllowPasteLink(pastedWb) {
  				}
  			}
  
