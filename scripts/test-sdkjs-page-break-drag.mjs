@@ -4,7 +4,14 @@
 // page no longer fits the paper, the print scale goes down until it fits;
 // dropped on an edge of the printed range it is removed instead of written
 // where it would break nothing. A break that was moved is saved as a manual
-// break, not as one made by a pivot table.
+// break, and it is one made by a pivot table only when it already was.
+//
+// A sheet may print several ranges, each with its own pages and breaks: a break
+// of a column says which rows it is for (min and max), a break of a row which
+// columns. A gesture changes the breaks of the range the pointer is in and no
+// other, also when another range has a break with the same index or holds the
+// range, and undo puts every break back with its range, man and pt. A page
+// that fits the paper at no scale leaves the scale as it is.
 //
 // The gesture is the one cell/view/EventsController.js makes: the view says
 // what is under the pointer (getCursorTypeFromXY), the press and every move
@@ -33,7 +40,7 @@ import { makeReport } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
 const x2tDir = process.argv[3];
-const { check, same, finish } = makeReport();
+const { same, finish } = makeReport();
 
 const HELPERS = `
   function fill(rows, cols) {
@@ -48,12 +55,26 @@ const HELPERS = `
   function ids(list) { return breakList(list).map(function (item) { return item.id; }); }
   function scale() { return ws().PagePrintOptions.asc_getPageSetup().asc_getScale(); }
   function sheet() { return { cols: ids(ws().colBreaks), rows: ids(ws().rowBreaks), scale: scale() }; }
+  // What is saved: every break with its range, man and pt, and the scale.
+  function saved() { return { cols: breakList(ws().colBreaks), rows: breakList(ws().rowBreaks), scale: scale() }; }
+  // The same and the pages they give.
+  function layout() { return { cols: breakList(ws().colBreaks), rows: breakList(ws().rowBreaks), scale: scale(), pages: pageNames() }; }
   // The index of the last point: it moves by one for every undoable change.
   function historyPoints() { return AscCommon.History.Index; }
   function select(ref) {
     var range = ws().getRange2(ref).bbox;
     ws().selectionRange.ranges = [range];
     ws().selectionRange.activeCell = new AscCommon.CellBase(range.r1, range.c1);
+  }
+  // Set Print Area with several ranges selected: the sheet prints each of them.
+  function printRanges(refs) {
+    select(refs[0]);
+    ws().selectionRange.ranges = refs.map(function (ref) { return ws().getRange2(ref).bbox; });
+    api.asc_ChangePrintArea(Asc.c_oAscChangePrintAreaType.set);
+  }
+  function insertBreak(ref) {
+    select(ref);
+    api.asc_InsertPageBreak();
   }
   // Press on from, move to to when it is given, release. Returns the cursor over from.
   function drag(from, to) {
@@ -65,28 +86,61 @@ const HELPERS = `
     api.wb._onMoveResizeRangeHandleDone(target.pageBreakSelectionType);
     return target.cursor;
   }
-  // The pointer is on the line of the break, in row 6 or in column D, and is
-  // released inside the column or row that the break is to come before.
-  function onColumnBreak(col) { return { x: columnLeft(col), y: rowTop(5) + 4 }; }
+  // The pointer is on the line of the break, in row 6 (or in the row given,
+  // from 0) or in column D, and is released inside the column or row that the
+  // break is to come before.
+  function onColumnBreak(col, row) { return { x: columnLeft(col), y: rowTop(row === undefined ? 5 : row) + 4 }; }
   function onRowBreak(row) { return { x: columnLeft(3) + 5, y: rowTop(row) }; }
-  function dragColumnBreak(col, toCol) { return drag(onColumnBreak(col), { x: columnLeft(toCol) + 5, y: rowTop(5) + 4 }); }
+  function dragColumnBreak(col, toCol, row) {
+    var from = onColumnBreak(col, row);
+    return drag(from, { x: columnLeft(toCol) + 5, y: from.y });
+  }
   function dragRowBreak(row, toRow) { return drag(onRowBreak(row), { x: columnLeft(3) + 5, y: rowTop(toRow) + 4 }); }
   function undo() { AscCommon.History.Undo(); }
   function redo() { AscCommon.History.Redo(); }
 `;
 
-// A fresh editor on a sheet of 24 columns and 120 rows in page break preview,
-// or on a saved workbook.
-function openEditor(data) {
-  const run = openCellEditor({ sdkjsRoot, data, width: 2000, height: 1400 });
+// A fresh editor on a sheet of 24 columns and 120 rows (or of the size given)
+// in page break preview, or on a saved workbook.
+function openEditor(data, { rows = 120, cols = 24, width = 2000 } = {}) {
+  const run = openCellEditor({ sdkjsRoot, data, width, height: 1400 });
   run(HELPERS);
   if (!data) {
     run(`
-      fill(120, 24);
+      fill(${rows}, ${cols});
       api.asc_SetSheetViewType(Asc.c_oAscESheetViewType.pageBreakPreview);
     `);
   }
   return run;
+}
+
+// The gesture gives the layout expected, undo the one before it, redo the
+// expected one again.
+function checkGesture(label, gesture, before, after) {
+  same(label + ': before', run('layout()'), before);
+  run(gesture);
+  same(label, run('layout()'), after);
+  run('undo()');
+  same(label + ', undo', run('layout()'), before);
+  run('redo()');
+  same(label + ', redo', run('layout()'), after);
+}
+
+// A break as breakList gives it. A break of a sheet that prints no range has
+// no min: it is for every row or column up to max.
+function brk(id, min, max, man = true, pt = null) {
+  return { id, min, max, man, pt };
+}
+
+// A workbook written with BinaryFileWriter has the breaks and scale expected
+// when opened again. It is kept for the xlsx check at the end.
+const xlsxChecks = [];
+function checkSaved(label, expected, xlsx) {
+  const bin = run('api.asc_nativeGetFile()');
+  same(label + ': before saving', run('saved()'), expected);
+  const reopen = openEditor(bin);
+  same(label + ': saved and opened again', reopen('saved()'), expected);
+  xlsxChecks.push({ label, bin, ...xlsx });
 }
 
 let run = openEditor(null);
@@ -193,24 +247,251 @@ same('hidden column A and row 1: eleven columns on the first page', run('pageNam
 run('dragColumnBreak(11, 13);');
 same('hidden column A and row 1: break dragged right: the scale for the columns that print', run('sheet()'), { cols: [13], rows: [], scale: 85 });
 
-// --- The xlsx that x2t writes from the saved workbook ---
+// --- Two printed ranges: a break with the same index in the other one stays ---
+// A1:V50 and A70:V130 print three pages across each, with automatic breaks
+// before K and before U. Insert Page Break at K70 gives the lower range a
+// manual break before K (and one before row 70, its first row, which breaks
+// nothing).
+const upper = [0, 49];
+const lower = [69, 129];
+const lowerFirstRow = brk(69, 0, 21);
+run = openEditor(null, { rows: 130, cols: 22 });
+run(`
+  printRanges(['A1:V50', 'A70:V130']);
+  insertBreak('K70');
+`);
+const twoRanges = {
+  cols: [brk(10, ...lower)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:J50', 'K1:T50', 'U1:V50', 'A70:J130', 'K70:T130', 'U70:V130'],
+};
+checkGesture('two ranges: automatic break of the upper one dragged right: a break of its own, the lower one keeps its break', 'dragColumnBreak(10, 13)', twoRanges, {
+  cols: [brk(10, ...lower), brk(13, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 79,
+  pages: ['A1:M50', 'N1:V50', 'A70:J130', 'K70:V130'],
+});
+run('undo()');
+checkGesture('two ranges: automatic break of the upper one dragged left: a break of its own, the lower one keeps its break', 'dragColumnBreak(10, 7)', twoRanges, {
+  cols: [brk(7, ...upper), brk(10, ...lower)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:G50', 'H1:Q50', 'R1:V50', 'A70:J130', 'K70:T130', 'U70:V130'],
+});
+run('undo()');
+// A manual break before K in the upper range too: the one of the lower range
+// was made first.
+run(`insertBreak('K1');`);
+checkGesture('two ranges: manual break of the upper one dragged right: it moves, the one of the lower range stays', 'dragColumnBreak(10, 13)', {
+  ...twoRanges,
+  cols: [brk(10, ...lower), brk(10, ...upper)],
+}, {
+  cols: [brk(10, ...lower), brk(13, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 79,
+  pages: ['A1:M50', 'N1:V50', 'A70:J130', 'K70:V130'],
+});
+run('undo()');
+// A break before H in the upper range, dragged past its break before K.
+run(`insertBreak('H1');`);
+checkGesture('two ranges: break dragged over another one: undo puts that one back in its range', 'dragColumnBreak(7, 13)', {
+  cols: [brk(7, ...upper), brk(10, ...lower), brk(10, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:G50', 'H1:J50', 'K1:T50', 'U1:V50', 'A70:J130', 'K70:T130', 'U70:V130'],
+}, {
+  cols: [brk(10, ...lower), brk(13, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 79,
+  pages: ['A1:M50', 'N1:V50', 'A70:J130', 'K70:V130'],
+});
+checkSaved('two ranges', { cols: [brk(10, ...lower), brk(13, ...upper)], rows: [lowerFirstRow], scale: 79 }, {
+  rowBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '69', min: '0', max: '21', man: '1' }] },
+  colBreaks: { count: '2', manualBreakCount: '2', breaks: [{ id: '10', min: '69', max: '129', man: '1' }, { id: '13', min: '0', max: '49', man: '1' }] },
+  scale: '79',
+});
+
+// The lower range has a break before N: the upper one gets its own there.
+run = openEditor(null, { rows: 130, cols: 22 });
+run(`
+  printRanges(['A1:V50', 'A70:V130']);
+  insertBreak('N70');
+`);
+checkGesture('two ranges: break dragged to the index of a break of the other range: undo takes back the new one', 'dragColumnBreak(10, 13)', {
+  cols: [brk(13, ...lower)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:J50', 'K1:T50', 'U1:V50', 'A70:J130', 'K70:M130', 'N70:V130'],
+}, {
+  cols: [brk(13, ...lower), brk(13, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 79,
+  pages: ['A1:M50', 'N1:V50', 'A70:M130', 'N70:V130'],
+});
+
+// A break before Q made before the sheet printed ranges is for every row. Moved
+// in the upper range it becomes a break of that range, as any moved break.
+run = openEditor(null, { rows: 130, cols: 22 });
+run(`
+  insertBreak('Q1');
+  printRanges(['A1:V50', 'A70:V130']);
+  insertBreak('N70');
+`);
+checkGesture('two ranges: break for every row dragged to the index of a break of the other range: undo puts it back', 'dragColumnBreak(16, 13)', {
+  cols: [brk(13, ...lower), brk(16, null, 1048575)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:J50', 'K1:P50', 'Q1:V50', 'A70:J130', 'K70:M130', 'N70:P130', 'Q70:V130'],
+}, {
+  cols: [brk(13, ...lower), brk(13, ...upper)],
+  rows: [lowerFirstRow],
+  scale: 100,
+  pages: ['A1:J50', 'K1:M50', 'N1:V50', 'A70:J130', 'K70:M130', 'N70:V130'],
+});
+
+// Both ranges have a page that ends at T: K to T in the upper one, M to T in
+// the lower one. The page that is made to fit is the one of the range the
+// pointer is in: M to Y is 13 columns.
+run = openEditor(null, { rows: 130, cols: 30 });
+run(`
+  printRanges(['A1:AD50', 'A70:AD130']);
+  insertBreak('M70');
+  insertBreak('U70');
+`);
+checkGesture('two ranges: break of the lower one dragged right: the scale for its own page', 'dragColumnBreak(20, 25, 80)', {
+  cols: [brk(12, ...lower), brk(20, ...lower)],
+  rows: [brk(69, 0, 29)],
+  scale: 100,
+  pages: ['A1:J50', 'K1:T50', 'U1:AD50', 'A70:J130', 'K70:L130', 'M70:T130', 'U70:AD130'],
+}, {
+  cols: [brk(12, ...lower), brk(25, ...lower)],
+  rows: [brk(69, 0, 29)],
+  scale: 79,
+  pages: ['A1:M50', 'N1:Z50', 'AA1:AD50', 'A70:L130', 'M70:Y130', 'Z70:AD130'],
+});
+
+// --- A printed range inside another one: the page is the one under the pointer ---
+// B1:J40 is one page that ends at J, as the first page of A1:X130 does. The
+// break before K of the outer range is dragged from below the inner range, in
+// its first pages and in its second ones: A to M is 13 columns.
+const nested = {
+  cols: [],
+  rows: [],
+  scale: 100,
+  pages: ['B1:J40', 'A1:J65', 'K1:T65', 'U1:X65', 'A66:J130', 'K66:T130', 'U66:X130'],
+};
+const nestedDragged = {
+  cols: [brk(13, 0, 129)],
+  rows: [],
+  scale: 79,
+  pages: ['B1:J40', 'A1:M82', 'N1:X82', 'A83:M130', 'N83:X130'],
+};
+run = openEditor(null, { rows: 130, cols: 24 });
+run(`printRanges(['B1:J40', 'A1:X130']);`);
+checkGesture('range inside another: break of the outer one dragged right in its first pages', 'dragColumnBreak(10, 13, 50)', nested, nestedDragged);
+run('undo()');
+checkGesture('range inside another: break of the outer one dragged right in its second pages', 'dragColumnBreak(10, 13, 70)', nested, nestedDragged);
+
+// --- A page that fits the paper at no scale: the scale stays ---
+// K to X are 600 px wide, a page each. At 10 %, the smallest scale, a page
+// holds ten of them: K to V is twelve.
+run = openEditor(null, { rows: 40, cols: 24, width: 9000 });
+run(`
+  ws().setColWidth(85, 10, 23);
+  view().changeWorksheet('update', { reinitRanges: true });
+`);
+same('wide columns: 600 px each', run('columnLeft(12) - columnLeft(11)'), 600);
+const widePages = ['A1:J40', 'K1:K40', 'L1:L40', 'M1:M40', 'N1:N40', 'O1:O40', 'P1:P40', 'Q1:Q40', 'R1:R40', 'S1:S40', 'T1:T40', 'U1:U40', 'V1:V40', 'W1:W40', 'X1:X40'];
+checkGesture('wide columns: break dragged right past what fits at any scale: it moves, the scale stays', 'dragColumnBreak(11, 22)', {
+  cols: [],
+  rows: [],
+  scale: 100,
+  pages: widePages,
+}, {
+  cols: [brk(22, null, 1048575)],
+  rows: [],
+  scale: 100,
+  pages: widePages,
+});
+
+// --- Breaks made by a pivot table (pt): they stay so when moved ---
+// Insert Page Break at H31, then both breaks marked as a file with a pivot
+// table has them; the one of the row is not manual.
+run = openEditor(null);
+run(`
+  insertBreak('H31');
+  ws().colBreaks.getBreaks()[0].setPt(true);
+  ws().rowBreaks.getBreaks()[0].setPt(true);
+  ws().rowBreaks.getBreaks()[0].setMan(false);
+`);
+const pivotRowBreak = brk(30, null, 16383, false, true);
+const pivotBreaks = {
+  cols: [brk(7, null, 1048575, true, true)],
+  rows: [pivotRowBreak],
+  scale: 100,
+  pages: ['A1:G30', 'H1:Q30', 'R1:X30', 'A31:G95', 'H31:Q95', 'R31:X95', 'A96:G120', 'H96:Q120', 'R96:X120'],
+};
+checkGesture('pivot table break dragged left: it keeps pt', 'dragColumnBreak(7, 4)', pivotBreaks, {
+  cols: [brk(4, null, 1048575, true, true)],
+  rows: [pivotRowBreak],
+  scale: 100,
+  pages: ['A1:D30', 'E1:N30', 'O1:X30', 'A31:D95', 'E31:N95', 'O31:X95', 'A96:D120', 'E96:N120', 'O96:X120'],
+});
+run('undo()');
+checkGesture('pivot table row break dragged up: manual now, it keeps pt', 'dragRowBreak(30, 20)', pivotBreaks, {
+  cols: [brk(7, null, 1048575, true, true)],
+  rows: [brk(20, null, 16383, true, true)],
+  scale: 100,
+  pages: ['A1:G20', 'H1:Q20', 'R1:X20', 'A21:G85', 'H21:Q85', 'R21:X85', 'A86:G120', 'H86:Q120', 'R86:X120'],
+});
+checkSaved('pivot table breaks', { cols: [brk(7, null, 1048575, true, true)], rows: [brk(20, null, 16383, true, true)], scale: 100 }, {
+  rowBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '20', max: '16383', man: '1', pt: '1' }] },
+  colBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '7', max: '1048575', man: '1', pt: '1' }] },
+  scale: '100',
+});
+run('undo()');
+// The automatic break before R is dragged over the one before H.
+checkGesture('automatic break dragged over a pivot table break: undo puts it back with pt', 'dragColumnBreak(17, 5)', pivotBreaks, {
+  cols: [brk(5, null, 1048575)],
+  rows: [pivotRowBreak],
+  scale: 100,
+  pages: ['A1:E30', 'F1:O30', 'P1:X30', 'A31:E95', 'F31:O95', 'P31:X95', 'A96:E120', 'F96:O120', 'P96:X120'],
+});
+run('undo()');
+checkGesture('pivot table break dragged to the first column: undo puts it back with pt', 'dragColumnBreak(7, 0)', pivotBreaks, {
+  cols: [],
+  rows: [pivotRowBreak],
+  scale: 100,
+  pages: ['A1:J30', 'K1:T30', 'U1:X30', 'A31:J95', 'K31:T95', 'U31:X95', 'A96:J120', 'K96:T120', 'U96:X120'],
+});
+
+// --- The xlsx that x2t writes from the saved workbooks ---
+xlsxChecks.unshift({
+  label: 'moved breaks',
+  bin: saved,
+  rowBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '20', max: '16383', man: '1' }] },
+  colBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '22', max: '1048575', man: '1' }] },
+  scale: '85',
+});
 if (x2tDir) {
-  checkXlsx(saved);
+  xlsxChecks.forEach(checkXlsx);
 } else {
   console.log('note: no x2t folder given, the xlsx itself is not written');
 }
 
-function checkXlsx(editorBin) {
+function checkXlsx({ label, bin, rowBreaks, colBreaks, scale }) {
   const workDir = mkdtempSync(path.join(os.tmpdir(), 'page-break-drag-'));
-  const bin = path.join(workDir, 'Editor.bin');
+  const binFile = path.join(workDir, 'Editor.bin');
   const xlsx = path.join(workDir, 'saved.xlsx');
-  writeFileSync(bin, editorBin);
-  convertToXlsx(bin, xlsx, workDir);
+  writeFileSync(binFile, bin);
+  convertToXlsx(binFile, xlsx, workDir);
   const sheetXml = execFileSync('unzip', ['-p', xlsx, 'xl/worksheets/sheet1.xml'], { encoding: 'utf8' });
-  same('xlsx: rowBreaks', breaksOf(sheetXml, 'rowBreaks'), { count: '1', manualBreakCount: '1', breaks: [{ id: '20', max: '16383', man: '1' }] });
-  same('xlsx: colBreaks', breaksOf(sheetXml, 'colBreaks'), { count: '1', manualBreakCount: '1', breaks: [{ id: '22', max: '1048575', man: '1' }] });
+  same('xlsx, ' + label + ': rowBreaks', breaksOf(sheetXml, 'rowBreaks'), rowBreaks);
+  same('xlsx, ' + label + ': colBreaks', breaksOf(sheetXml, 'colBreaks'), colBreaks);
   const pageSetup = sheetXml.match(/<pageSetup\b[^>]*>/);
-  check('xlsx: pageSetup scale', pageSetup !== null && /\bscale="85"/.test(pageSetup[0]), pageSetup ? pageSetup[0] : 'no pageSetup');
+  const written = pageSetup && pageSetup[0].match(/\bscale="([^"]*)"/);
+  same('xlsx, ' + label + ': pageSetup scale', written && written[1], scale);
 }
 
 // The counts of a rowBreaks or colBreaks element and the id, min, max, man and pt of each brk.
