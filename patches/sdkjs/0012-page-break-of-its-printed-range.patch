@@ -1,0 +1,70 @@
+Origin: own
+
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index 8691859..cc624e4 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -4334,25 +4334,17 @@ function (window, undefined) {
+ 				ws.setSheetViewType(bUndo ? Data.from : Data.to);
+ 			}
+ 		} else if (AscCH.historyitem_Worksheet_ChangeRowColBreaks === Type) {
+-			let from, to, min, max, man, pt, byCol;
+-			if (bUndo) {
+-				from = Data.to && Data.to.id;
+-				to = Data.from && Data.from.id;
+-				min = Data.from && Data.from.min;
+-				max = Data.from && Data.from.max;
+-				man = Data.from && Data.from.man;
+-				pt = Data.from && Data.from.pt;
+-				byCol = (Data.from && Data.from.byCol) || (Data.to && Data.to.byCol);
+-			} else {
+-				from = Data.from && Data.from.id;
+-				to = Data.to && Data.to.id;
+-				min = Data.to && Data.to.min;
+-				max = Data.to && Data.to.max;
+-				man = Data.to && Data.to.man;
+-				pt = Data.to && Data.to.pt;
+-				byCol = (Data.from && Data.from.byCol) || (Data.to && Data.to.byCol);
+-			}
+-			ws._changeRowColBreaks(from, to, min, max, man, pt, byCol);
++			// The break is taken out of the printed range it is in and put back as it was: a move may
++			// have changed its range, and another range may have a break with the same index
++			let current = bUndo ? Data.to : Data.from;
++			let restored = bUndo ? Data.from : Data.to;
++			let byCol = (Data.from && Data.from.byCol) || (Data.to && Data.to.byCol);
++			if (current && current.id) {
++				ws._changeRowColBreaks(current.id, null, current.min, current.max, current.man, current.pt, byCol);
++			}
++			if (restored && restored.id) {
++				ws._changeRowColBreaks(null, restored.id, restored.min, restored.max, restored.man, restored.pt, byCol);
++			}
+ 		} else if (AscCH.historyitem_Worksheet_ChangeLegacyDrawingHFDrawing === Type) {
+ 			let from, to;
+ 			if (bUndo) {
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+index 349c5bb..5ebe0de 100644
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -17034,10 +17034,11 @@ function RangeDataManagerElem(bbox, data)
+ 		});
+ 		return res;
+ 	};
+-	CRowColBreaks.prototype.getBreak = function (id) {
++	CRowColBreaks.prototype.getBreak = function (id, min, max) {
+ 		let res = null;
+ 		this.forEach(function (breaksElem) {
+-			if (breaksElem.id === id) {
++			// Another printed range may have a break with the same index
++			if (breaksElem.isBreak(id, min, max)) {
+ 				res = breaksElem;
+ 				return true;
+ 			}
+@@ -17046,7 +17047,7 @@ function RangeDataManagerElem(bbox, data)
+ 	};
+ 
+ 	CRowColBreaks.prototype.changeBreak = function (idFrom, idTo, min, max, man, pt) {
+-		let breakElem = this.getBreak(idFrom);
++		let breakElem = this.getBreak(idFrom, min, max);
+ 		if (breakElem) {
+ 			let res = breakElem.set(idTo, min, max, man, pt);
+ 			this.reSortingBreaks();

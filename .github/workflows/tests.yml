@@ -29,6 +29,7 @@ on:
       - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
+      - 'scripts/sdkjs-cell-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
       - 'scripts/check-budget.mjs'
       - 'scripts/test-check-budget.mjs'
@@ -63,6 +64,7 @@ on:
       - 'src/dictionaries/**'
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
+      - 'scripts/sdkjs-cell-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
       - 'scripts/check-budget.mjs'
       - 'scripts/test-check-budget.mjs'
@@ -426,6 +428,9 @@ jobs:
 
       - name: Image alignment in table cell tests
         run: node scripts/test-sdkjs-image-align-in-cell.mjs
+
+      - name: Page break drag tests
+        run: node scripts/test-sdkjs-page-break-drag.mjs
 
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
