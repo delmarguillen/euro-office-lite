@@ -432,6 +432,9 @@ jobs:
       - name: Page break drag tests
         run: node scripts/test-sdkjs-page-break-drag.mjs
 
+      - name: Sheet changes after save and undo tests
+        run: node scripts/test-sdkjs-sheet-undo-after-save.mjs
+
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
 
