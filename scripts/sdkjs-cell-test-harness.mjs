@@ -149,13 +149,19 @@ const HELPERS = `
 
 // Loads the editor and returns a function that runs code in it. A fresh vm
 // per call, as a new editor session: data is a workbook from
-// asc_nativeGetFile, or nothing for an empty one.
-export function openCellEditor({ sdkjsRoot = defaultRoot, data = null, width = 1400, height = 1400 } = {}) {
+// asc_nativeGetFile, or nothing for an empty one. desktop loads the files of
+// the desktop editor too, as the app does: they save through
+// window.AscDesktopEditor, which the check provides.
+export function openCellEditor({ sdkjsRoot = defaultRoot, data = null, width = 1400, height = 1400, desktop = false } = {}) {
   const context = makeContext();
   context.workbookData = data;
   context.viewSize = { width, height };
   const config = JSON.parse(readFileSync(path.join(sdkjsRoot, 'configs/cell.json'), 'utf8')).sdk;
-  const files = ['vendor/polyfill.js', 'vendor/xregexp-all-min.js', 'common/applyDocumentChanges.js', ...config.min, ...config.common];
+  // The order of scripts/generate-sdk-bundle.sh.
+  const desktopMin = desktop ? config.desktop.min : [];
+  const desktopCommon = desktop ? config.desktop.common : [];
+  const sdk = [...config.min, ...desktopMin, ...config.common, ...desktopCommon];
+  const files = ['vendor/polyfill.js', 'vendor/xregexp-all-min.js', 'common/applyDocumentChanges.js', ...sdk];
   for (const file of files) {
     vm.runInContext(readFileSync(path.join(sdkjsRoot, file), 'utf8'), context, { filename: file });
   }
