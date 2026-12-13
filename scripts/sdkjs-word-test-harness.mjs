@@ -9,6 +9,9 @@
 // sdkjs has no reader for a .docx: x2t turns it into the editor's own format,
 // and x2t is not part of these checks. A check builds its document with the
 // model instead.
+//
+// openSlideEditor does the same for the presentation editor, and desktop loads
+// either one with the files of the desktop editor, as the app does.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -169,27 +172,99 @@ const HELPERS = `
   }
 `;
 
+// The files of an editor in the order of scripts/generate-sdk-bundle.sh. desktop
+// adds the ones of the desktop editor, as the app loads them: they save through
+// window.AscDesktopEditor, which the check provides.
+function sdkFiles(config, desktop) {
+  const desktopMin = desktop ? config.desktop.min : [];
+  const desktopCommon = desktop ? config.desktop.common : [];
+  return [...config.min, ...desktopMin, ...config.common, ...desktopCommon];
+}
+
+// The editor of tests/<editor>/common is a bare baseEditorsApi with stubs for
+// the interface. With the desktop files its save, autosave, undo and modified
+// state are the ones of the app: the prototype of the editor's api, as those
+// files leave it. api is that editor.
+const DESKTOP_API = `
+  Object.setPrototypeOf(AscTest.Editor, Asc.asc_docs_api.prototype);
+  delete AscTest.Editor.CheckChangedDocument;
+  var api = AscTest.Editor;
+`;
+
+function runFile(context, sdkjsRoot, file) {
+  vm.runInContext(readFileSync(path.join(sdkjsRoot, file), 'utf8'), context, { filename: file });
+}
+
+// afterSdk runs once the files of the editor are loaded, afterTestFiles once
+// the helpers of its tests are.
+function loadEditor({ sdkjsRoot, configName, afterSdk = '', testFiles, afterTestFiles = '', helpers, desktop }) {
+  const context = makeContext();
+  const config = JSON.parse(readFileSync(path.join(sdkjsRoot, `configs/${configName}.json`), 'utf8')).sdk;
+  const files = ['vendor/polyfill.js', 'vendor/xregexp-all-min.js', 'common/applyDocumentChanges.js', ...sdkFiles(config, desktop)];
+  for (const file of files) runFile(context, sdkjsRoot, file);
+  vm.runInContext(afterSdk, context);
+  for (const file of testFiles) runFile(context, sdkjsRoot, file);
+  vm.runInContext(afterTestFiles + (desktop ? DESKTOP_API : '') + helpers, context);
+  return (code) => vm.runInContext(code, context);
+}
+
 // Loads the editor and returns a function that runs code in it. A fresh vm
 // per call, as a new editor session.
-export function openWordEditor(sdkjsRoot = defaultRoot) {
-  const context = makeContext();
-  const config = JSON.parse(readFileSync(path.join(sdkjsRoot, 'configs/word.json'), 'utf8')).sdk;
-  const files = [
-    'vendor/polyfill.js',
-    'vendor/xregexp-all-min.js',
-    'common/applyDocumentChanges.js',
-    ...config.min,
-    ...config.common,
-    'tests/word/common/common.js',
-    'tests/word/common/editor.js',
-    'tests/word/common/document.js',
-    'tests/word/common/measurer.js',
-  ];
-  for (const file of files) {
-    vm.runInContext(readFileSync(path.join(sdkjsRoot, file), 'utf8'), context, { filename: file });
-  }
-  vm.runInContext(HELPERS, context);
-  return (code) => vm.runInContext(code, context);
+export function openWordEditor(sdkjsRoot = defaultRoot, { desktop = false } = {}) {
+  return loadEditor({
+    sdkjsRoot,
+    configName: 'word',
+    testFiles: [
+      'tests/word/common/common.js',
+      'tests/word/common/editor.js',
+      'tests/word/common/document.js',
+      'tests/word/common/measurer.js',
+    ],
+    helpers: HELPERS,
+    desktop,
+  });
+}
+
+// The presentation editor, on the helpers of src/sdkjs/tests/slide: its
+// History is the one of the document editor (word/Editor/History.js).
+// tests/slide/common/common.js puts a table of its own in place of the table
+// of ids, but the slide model keeps the one of the editor, so that one stays.
+// presentation is the model, with no slide yet.
+const SLIDE_HELPERS = `
+  var presentation = AscTest.CreateLogicDocument();
+`;
+
+// slide/api.js reads History through a variable it sets when the sdk has
+// loaded, in _onEndLoadSdk, before it builds the page of the editor. Run on an
+// object that has no page to build, that function sets the variable and stops.
+const SLIDE_DESKTOP_API = `
+  (function () {
+    var baseEndLoadSdk = AscCommon.baseEditorsApi.prototype._onEndLoadSdk;
+    AscCommon.baseEditorsApi.prototype._onEndLoadSdk = function () {};
+    try {
+      Asc.asc_docs_api.prototype._onEndLoadSdk.call({});
+    } catch (noPage) {
+    }
+    AscCommon.baseEditorsApi.prototype._onEndLoadSdk = baseEndLoadSdk;
+  })();
+  AscTest.DrawingDocument.CheckLayouts = function () {};
+`;
+
+export function openSlideEditor(sdkjsRoot = defaultRoot, { desktop = false } = {}) {
+  return loadEditor({
+    sdkjsRoot,
+    configName: 'slide',
+    afterSdk: 'var editorTableId = AscCommon.g_oTableId; editorTableId.init();',
+    testFiles: [
+      'tests/slide/common/common.js',
+      'tests/slide/common/editor.js',
+      'tests/slide/common/presentation.js',
+      'tests/slide/common/measurer.js',
+    ],
+    afterTestFiles: 'AscCommon.g_oTableId = editorTableId;' + (desktop ? SLIDE_DESKTOP_API : ''),
+    helpers: SLIDE_HELPERS,
+    desktop,
+  });
 }
 
 // check and same print one line per check; finish prints the count and sets the exit code.

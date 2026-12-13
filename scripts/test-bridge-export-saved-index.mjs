@@ -8,20 +8,10 @@
 //   changes is not marked modified by an Export.
 //
 // Run: node scripts/test-bridge-export-saved-index.mjs [path/to/bridge.js]
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { check, finish, loadBridge, projectRoot } from './bridge-test-harness.mjs';
+import { check, finish, loadBridge } from './bridge-test-harness.mjs';
+import { downloadAsOverride } from './sdkjs-desktop-test-harness.mjs';
 
 const results = [];
-const source = (await readFile(path.join(projectRoot, 'src/editor-patches.js'), 'utf8')).replace(/\r\n/g, '\n');
-
-// The override and the functions it calls, as editor-patches.js installs them.
-function overrideBlock() {
-  const start = source.indexOf('                var origDownloadAs = api.asc_DownloadAs;');
-  const end = source.indexOf('                if (typeof win.DesktopOfflineAppDocumentStartSave !== \'function\') {', start);
-  if (start < 0 || end < 0) throw new Error('editor-patches.js: cannot find the asc_DownloadAs override');
-  return source.slice(start, end);
-}
 
 async function download(docType, options, userSavedIndex) {
   const bridge = await loadBridge();
@@ -42,7 +32,7 @@ async function download(docType, options, userSavedIndex) {
   };
   bridge.sandbox.__win = win;
   bridge.sandbox.__api = api;
-  bridge.run('(function(win, api) {\n' + overrideBlock() + '\n})(__win, __api)');
+  bridge.run('(function(win, api) {\n' + downloadAsOverride() + '\n})(__win, __api)');
   api.asc_DownloadAs(options);
   bridge.stopTimers();
   return { seen, api };

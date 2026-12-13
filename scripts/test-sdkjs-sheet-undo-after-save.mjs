@@ -4,13 +4,17 @@
 // the next save, whatever is undone or redone after it. An undo and a redo
 // back to the saved point leave it without changes.
 //
-// The editor is the desktop one, as in the app: History is in user save mode
-// (src/bridge.js sets it after opening), Ctrl+S is asc_Save and the answer the
-// bridge gives when the file is written, and the autosave of sdkjs hands every
-// change to LocalFileSaveChanges, the recovery session of the app. Each step is
-// checked twice, before and after the autosave runs: the autosave moves the
-// saved point of History with every change and every undo, and a sheet that
-// had changes lost them there.
+// The editor is the desktop one, with the app around it
+// (scripts/sdkjs-desktop-test-harness.mjs): History is in user save mode,
+// Ctrl+S is asc_Save and the answer the bridge gives when the file is written,
+// Save as and Export are the asc_DownloadAs of src/editor-patches.js, and the
+// autosave of sdkjs hands every change to LocalFileSaveChanges, the recovery
+// session of the app. Each step is checked twice, before and after the
+// autosave runs: the autosave moves the saved point of History with every
+// change and every undo, and a sheet that had changes lost them there. What is
+// checked is the question the editor answers the app with
+// (Have_Changes(undefined, true)) and the answer the app has kept from
+// onDocumentModifiedChanged, which is what a close asks by.
 //
 // A cell is edited through the model, as scripts/test-sdkjs-page-break-drag.mjs
 // does, and a page break is dragged with the gesture of that check. Both make
@@ -20,27 +24,14 @@
 //      node scripts/test-sdkjs-sheet-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
 import { openCellEditor } from './sdkjs-cell-test-harness.mjs';
+import { CHANGED, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
 const { same, finish } = makeReport();
 
 const HELPERS = `
-  // What the app receives for its recovery session.
-  var recovery = [];
-  window.AscDesktopEditor = {
-    LocalFileSaveChanges: function (changes, deleteIndex, count) { recovery.push(deleteIndex + '/' + count); },
-    LocalFileSave: function () {},
-    LocalFileGetOpenChangesCount: function () { return 0; },
-    LocalFileGetSaved: function () { return true; },
-    LocalFileGetSourcePath: function () { return '/book.xlsx'; },
-    SetDocumentName: function () {},
-    onDocumentModifiedChanged: function () {},
-    OnSave: function () {},
-  };
-  api.isDocumentLoadComplete = true;
   api.collaborativeEditing.handlers.add('sendChanges', function () { api._onSaveChanges.apply(api, arguments); });
-  AscCommon.History.UserSaveMode = true;
 
   // The autosave as the timer of sdkjs runs it, without its waits. The first
   // tick after a save only notes the time, the second sends the changes.
@@ -52,21 +43,9 @@ const HELPERS = `
     api._autoSave();
   }
 
-  function modified() {
-    return { haveChanges: AscCommon.History.Have_Changes(), isDocumentModified: api.asc_isDocumentModified() };
-  }
   function edit(ref, value) { ws().getRange2(ref).setValue(value); }
   function undo() { api.asc_Undo(); }
   function redo() { api.asc_Redo(); }
-  // Ctrl+S, and the file written or not.
-  function save() {
-    api.asc_Save();
-    window.DesktopOfflineAppDocumentEndSave(0);
-  }
-  function failedSave() {
-    api.asc_Save();
-    window.DesktopOfflineAppDocumentEndSave(2);
-  }
 
   function fill(rows, cols) {
     for (var r = 0; r < rows; r++)
@@ -94,22 +73,23 @@ const HELPERS = `
 let run;
 function openEditor() {
   run = openCellEditor({ sdkjsRoot, width: 2000, desktop: true });
+  installDesktopApp(run, 'cell');
   run(HELPERS);
 }
 
-const CHANGED = { haveChanges: true, isDocumentModified: true };
-const UNCHANGED = { haveChanges: false, isDocumentModified: false };
-
 // Runs the steps of a case in a fresh editor: [what the user does, the code,
-// whether the sheet has changes after it]. The autosave runs after each step.
+// what the sheet says of its changes after it, and after the autosave has run
+// when that differs]. null in that place leaves the autosave out: the next
+// step comes before it has seen this one.
 function checkCase(name, steps, prepare = '') {
   openEditor();
   run(prepare);
-  for (const [label, code, expected] of steps) {
+  for (const [label, code, expected, autosaved = expected] of steps) {
     run(code);
     same(`${name}: ${label}`, run('modified()'), expected);
+    if (autosaved === null) continue;
     run('autosave()');
-    same(`${name}: ${label}, autosaved`, run('modified()'), expected);
+    same(`${name}: ${label}, autosaved`, run('modified()'), autosaved);
   }
 }
 
@@ -120,16 +100,31 @@ checkCase('save, undo, edit', [
   ['b in D5', `edit('D5', 'b')`, CHANGED],
   ['Ctrl+S again', `save()`, UNCHANGED],
 ]);
-// The fix leaves the recovery session as it was: a batch is "the index the
-// session is cut at/the changes added", and nothing is sent between them.
+same('save, undo, edit: both Ctrl+S write the file', run('savesAsked()'), 2);
+// The fix leaves the recovery session as it was: nothing is sent between
+// these batches.
 same('save, undo, edit: recovery batches', run('recovery'), ['null/2', '2/0', '0/0', '0/2', '2/0']);
 
-// The edit comes before the autosave has seen the undo.
-openEditor();
-run(`edit('B1', 'a'); autosave(); save(); autosave(); undo(); edit('D5', 'b');`);
-same('save, undo, edit before the autosave', run('modified()'), CHANGED);
-run('autosave()');
-same('save, undo, edit before the autosave, autosaved', run('modified()'), CHANGED);
+checkCase('save, undo, edit before the autosave', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED, null],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+]);
+
+// A save that fails puts back the saved point History had when it began. The
+// edit made before the autosave had moved that point to the one under it,
+// which the last undo comes back to.
+checkCase('save, undo, edit before the autosave, a save that fails', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED, null],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Ctrl+S that fails', `failedSave()`, CHANGED],
+  ['Ctrl+Z after it', `undo()`, CHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+]);
 
 checkCase('undo two, edit', [
   ['a in B1', `edit('B1', 'a')`, CHANGED],
@@ -169,12 +164,16 @@ checkCase('save, edit, undo', [
   ['Ctrl+Y', `redo()`, CHANGED],
 ]);
 
-// No save yet: the first point is the opened file.
+// No save yet: the first point is the opened file. The sheet editor tells the
+// app of an undo with the answer that counts a file never saved as changed
+// (SetDocumentModified of cell/api.js), and with the other one once the
+// autosave has run: until then a close asks about a sheet as it was opened.
+const UNCHANGED_NOT_TOLD = { asked: false, closeAsks: true };
 checkCase('edit, undo before any save', [
   ['a in B1', `edit('B1', 'a')`, CHANGED],
-  ['Ctrl+Z', `undo()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED_NOT_TOLD, UNCHANGED],
   ['b in D5', `edit('D5', 'b')`, CHANGED],
-  ['Ctrl+Z again', `undo()`, UNCHANGED],
+  ['Ctrl+Z again', `undo()`, UNCHANGED_NOT_TOLD, UNCHANGED],
 ]);
 
 // Once the saved point is dropped no point is the saved file, and a save
@@ -191,6 +190,84 @@ checkCase('after the saved point is dropped', [
   ['Ctrl+Z after the save', `undo()`, CHANGED],
   ['Ctrl+Y after the save', `redo()`, UNCHANGED],
 ]);
+
+// Save as writes the sheet as it is into the file the window goes on with:
+// that point is the saved one from then on.
+checkCase('save as', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Save as', `saveAs()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED],
+  ['Ctrl+Y', `redo()`, UNCHANGED],
+]);
+// Save as moves the point of the user's save only: the recovery session gets
+// the change it had not been sent yet.
+checkCase('save as before the autosave', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED, null],
+  ['Save as', `saveAs()`, UNCHANGED],
+]);
+same('save as before the autosave: recovery batches', run('recovery'), ['null/2']);
+
+// The edit made before the autosave left History asking for a save, whatever
+// the point: the Save as is that save.
+checkCase('save as after an edit before the autosave', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED, null],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Save as', `saveAs()`, UNCHANGED],
+  ['Ctrl+Z after it', `undo()`, CHANGED],
+]);
+
+// A Save as that is cancelled and an Export leave the window on its file.
+checkCase('save as that is cancelled', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Save as, cancelled', `cancelledSaveAs()`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+]);
+checkCase('export', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Export with no changes', `exportCopy()`, UNCHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Export', `exportCopy()`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+]);
+checkCase('save as after the saved point is dropped', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Save as, cancelled', `cancelledSaveAs()`, CHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED],
+  ['Save as', `saveAs()`, UNCHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+]);
+
+// The autosave at rest sends nothing. An edit that moves the point of the
+// user's save down, one made before the autosave has seen the undo under that
+// save, leaves History asking for a save (ForceSave): the autosave then sends
+// an empty batch at every tick until the next Ctrl+S. With the saved point
+// already dropped there is none to move, and such an edit sends its changes
+// once; before the fix the empty batches followed it too.
+function checkRecovery(name, code, batches) {
+  const seen = run('recovery.length');
+  run(code);
+  same(`autosave at rest: ${name}`, run('recovery').slice(seen), batches);
+}
+const REST = `autosave(); autosave(); autosave();`;
+openEditor();
+checkRecovery('after a save', `edit('B1', 'a'); autosave(); save(); ${REST}`, ['null/2', '2/0']);
+checkRecovery('after an edit the autosave saw the undo of', `undo(); autosave(); edit('D5', 'b'); ${REST}`, ['0/0', '0/2']);
+checkRecovery('after an edit before the autosave, the saved point dropped', `undo(); edit('D6', 'c'); ${REST}`, ['0/2']);
+checkRecovery('after an edit before the autosave that drops the saved point', `save(); autosave(); undo(); edit('D7', 'd'); ${REST}`,
+  ['2/0', '0/2', '2/0', '2/0']);
+same('autosave at rest: the sheet has changes', run('modified()'), CHANGED);
+checkRecovery('after the next save', `save(); ${REST}`, ['2/0']);
+same('autosave at rest: the sheet is saved', run('modified()'), UNCHANGED);
 
 // The page break preview: 24 columns of 64 px, so an A4 page ends before K.
 // The sheet is filled and saved first, as a file that was opened.
