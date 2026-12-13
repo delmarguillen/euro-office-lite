@@ -306,7 +306,8 @@ same('document: save, undo, type: both Ctrl+S write the file', run('savesAsked()
 same('document: save, undo, type: the text', run('text()'), 'one two threey');
 
 // History joins the letters of a word into one point, the ones typed after a
-// save into a point of their own.
+// save into a point of their own. With the saved point dropped the letters
+// typed next are joined too.
 checkCase(openDocument, 'document: letters joined into one point', [
   ['a typed', `type('a')`, CHANGED],
   ['b typed', `type('b')`, CHANGED],
@@ -318,7 +319,9 @@ checkCase(openDocument, 'document: letters joined into one point', [
   ['Ctrl+Z', `undo()`, UNCHANGED],
   ['Ctrl+Z again', `undo()`, CHANGED],
   ['g typed', `type('g')`, CHANGED],
-  ['Ctrl+Z after it', `undo()`, CHANGED],
+  ['h typed', `type('h')`, CHANGED],
+  ['i typed', `type('i')`, CHANGED],
+  ['Ctrl+Z after them', `undo()`, CHANGED],
 ]);
 same('document: letters joined into one point: the text', run('text()'), 'one two three');
 
