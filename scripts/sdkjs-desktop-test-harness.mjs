@@ -3,6 +3,11 @@
 // and keeps, and the Save as and Export of src/editor-patches.js. It runs in
 // the vm of an editor opened with desktop: true (sdkjs-cell-test-harness.mjs,
 // sdkjs-word-test-harness.mjs), where api is the editor.
+//
+// Every request to write the file is counted: a save asks the app for one
+// request of its kind, a save the editor refuses and the autosave for none.
+// What differs is kept for takeSaveFaults(), which a check reads after its
+// steps.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +30,14 @@ function desktopApp(docType) {
   var recovery = [];
   // The saves the editor asked the app for.
   var saves = [];
+  // What a check finds wrong in them: a request too many, one missing, one of
+  // another kind, a save left running.
+  var saveFaults = [];
+  // Set while a check asks for a save: a request outside one has no user behind it.
+  var userAsked = false;
+  // A check that reads what was written sets it: the document as the bridge
+  // takes it from the editor when the request arrives.
+  var serializeDocument = null;
   // What the bridge keeps of the document: a close asks when isModified is set
   // (its _isModified), and unsavedChanges is its _eoUnsavedChanges.
   var app = { isModified: false, unsavedChanges: false, exportRequested: false };
@@ -33,7 +46,16 @@ function desktopApp(docType) {
     _currentDocType: '${docType}',
     LocalFileSaveChanges: function (changes, deleteIndex, count) { recovery.push(deleteIndex + '/' + count); },
     LocalFileSave: function (param) {
-      saves.push({ saveAs: param.indexOf('saveas=true') !== -1, asCopy: app.exportRequested, wasModified: app.unsavedChanges });
+      saves.push({
+        saveAs: param.indexOf('saveas=true') !== -1,
+        asCopy: app.exportRequested,
+        wasModified: app.unsavedChanges,
+        written: serializeDocument ? serializeDocument() : null,
+      });
+      if (userAsked) return;
+      // The bridge writes the file all the same.
+      saveFaults.push('the app was asked for a ' + kindOf(saves[saves.length - 1]) + ' no user asked for');
+      endSaveWritten();
     },
     LocalFileGetOpenChangesCount: function () { return 0; },
     // The bridge answers true for a PDF only.
@@ -78,13 +100,38 @@ function desktopApp(docType) {
     app.unsavedChanges = true;
     app.isModified = true;
   }
-  // Asks the editor for a save and ends the one it asks the app for. An editor
-  // that sees nothing to save asks for none.
-  function saveAndEnd(ask, end) {
+  // What each way of saving asks the app for, once. A save the editor refuses
+  // asks for nothing.
+  var IN_PLACE = { saveAs: false, asCopy: false };
+  var SAVE_AS = { saveAs: true, asCopy: false };
+  var COPY = { saveAs: true, asCopy: true };
+  var NOTHING = null;
+  function kindOf(request) {
+    var kind = request.saveAs ? 'save as' : 'save in place';
+    return request.asCopy ? kind + ' of a copy' : kind;
+  }
+  function ask(what) {
+    userAsked = true;
+    try {
+      what();
+    } finally {
+      userAsked = false;
+    }
+  }
+  // Asks the editor for a save and ends each one it asks the app for, as the
+  // bridge does. The editor must ask for the expected one and no other, and
+  // have no save running that it had not before.
+  function saveAndEnd(name, what, expected, end) {
     var asked = saves.length;
-    ask();
-    if (saves.length === asked) return;
-    end();
+    var running = api.IsLongActionCurrent;
+    ask(what);
+    var made = saves.slice(asked).map(kindOf);
+    var wanted = expected ? [kindOf(expected)] : [];
+    if (made.join() !== wanted.join()) {
+      saveFaults.push(name + ' asked the app for [' + made.join(', ') + '], expected [' + wanted.join(', ') + ']');
+    }
+    made.forEach(function () { end(); });
+    if (api.IsLongActionCurrent !== running) saveFaults.push(name + ' left a save running');
   }
   function ctrlS() { api.asc_Save(); }
   // The panel of formats of Save as and the one of Export call asc_DownloadAs;
@@ -92,13 +139,22 @@ function desktopApp(docType) {
   function askSaveAs() { api.asc_DownloadAs({ isSaveAs: false }); }
   function askExport() { api.asc_DownloadAs({ isSaveAs: true }); }
 
-  function save() { saveAndEnd(ctrlS, endSaveWritten); }
-  function failedSave() { saveAndEnd(ctrlS, endSaveKeepingModified); }
-  function saveAs() { saveAndEnd(askSaveAs, endSaveWritten); }
-  function cancelledSaveAs() { saveAndEnd(askSaveAs, endSaveKeepingModified); }
-  function exportCopy() { saveAndEnd(askExport, endSaveKeepingModified); }
+  function save() { saveAndEnd('Ctrl+S', ctrlS, IN_PLACE, endSaveWritten); }
+  function failedSave() { saveAndEnd('Ctrl+S', ctrlS, IN_PLACE, endSaveKeepingModified); }
+  function saveAs() { saveAndEnd('Save as', askSaveAs, SAVE_AS, endSaveWritten); }
+  function cancelledSaveAs() { saveAndEnd('Save as', askSaveAs, SAVE_AS, endSaveKeepingModified); }
+  function exportCopy() { saveAndEnd('Export', askExport, COPY, endSaveKeepingModified); }
+  // The same gestures while the editor cannot save. The bridge would write
+  // what an editor that does not refuse them asks for.
+  function refusedSave() { saveAndEnd('Ctrl+S', ctrlS, NOTHING, endSaveWritten); }
+  function refusedSaveAs() { saveAndEnd('Save as', askSaveAs, NOTHING, endSaveWritten); }
+  function refusedExport() { saveAndEnd('Export', askExport, NOTHING, endSaveKeepingModified); }
   // How many times the editor asked the app to write the file.
   function savesAsked() { return saves.length; }
+  // The faults found since the last call.
+  function takeSaveFaults() { return saveFaults.splice(0); }
+  // What the last request wrote, when serializeDocument is set.
+  function lastWritten() { return saves[saves.length - 1].written; }
 `;
 }
 

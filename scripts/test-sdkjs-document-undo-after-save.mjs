@@ -38,6 +38,13 @@ const AUTOSAVE = `
 
   function undo() { api.Undo(); }
   function redo() { api.Redo(); }
+
+  // Both editors save nothing during a long action.
+  function whileBusy(gesture) {
+    api.sync_StartAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
+    gesture();
+    api.sync_EndAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
+  }
 `;
 
 // One paragraph of three words. format(0) to format(3) are four edits.
@@ -102,6 +109,14 @@ const PRESENTATION = `
     selectTitle();
     formats[index]();
   }
+
+  // The editor saves nothing during a group of actions either. The group is a
+  // point of History.
+  function inGroupOfActions(gesture) {
+    api.startGroupActions();
+    gesture();
+    api.endGroupActions();
+  }
 `;
 
 let run;
@@ -129,6 +144,13 @@ function checkCase(open, name, steps) {
     run('autosave()');
     same(`${name}: ${label}, autosaved`, run('modified()'), autosaved);
   }
+  checkSaves(name);
+}
+
+// Each save of the steps asked the app for one request of its kind, the
+// autosave for none, and no save is left running.
+function checkSaves(name) {
+  same(`${name}: what the app was asked to write`, run('takeSaveFaults()'), []);
 }
 
 // The cases both editors share, on edits of one point each.
@@ -281,6 +303,35 @@ function checkEditor(open, editor) {
     ['Save as', `saveAs()`, UNCHANGED],
     ['Ctrl+Y', `redo()`, CHANGED],
   ]);
+
+  // A Ctrl+S the editor refuses is over: the autosave after it sends the
+  // change to the recovery session and asks the app for no save. Left as the
+  // user's save, it made the autosave write the file.
+  checkCase(open, `${editor}: Ctrl+S refused while the editor is busy`, [
+    ['first format', `format(0)`, CHANGED],
+    ['Ctrl+S', `save()`, UNCHANGED],
+    ['second format', `format(1)`, CHANGED, null],
+    ['Ctrl+S while busy', `whileBusy(refusedSave)`, CHANGED],
+    ['Ctrl+Z', `undo()`, UNCHANGED],
+  ]);
+  same(`${editor}: Ctrl+S refused while the editor is busy: one Ctrl+S writes the file`, run('savesAsked()'), 1);
+  // The undo back to the saved point sends nothing: the autosave of these
+  // editors skips a document that says it has no changes.
+  same(`${editor}: Ctrl+S refused while the editor is busy: recovery batches`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
+
+  // The Save as after it asks the app for the Save as alone, with the change
+  // the recovery session had not been sent: cancelled, the file is as the
+  // Ctrl+S before left it.
+  checkCase(open, `${editor}: save as that is cancelled after a Ctrl+S refused`, [
+    ['first format', `format(0)`, CHANGED],
+    ['Ctrl+S', `save()`, UNCHANGED],
+    ['second format', `format(1)`, CHANGED, null],
+    ['Ctrl+S while busy', `whileBusy(refusedSave)`, CHANGED, null],
+    ['Save as, cancelled', `cancelledSaveAs()`, CHANGED],
+    ['Ctrl+Z', `undo()`, UNCHANGED],
+  ]);
+  same(`${editor}: save as that is cancelled after a Ctrl+S refused: the app was asked twice`, run('savesAsked()'), 2);
+  same(`${editor}: save as that is cancelled after a Ctrl+S refused: recovery batches`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
 }
 
 // A batch of the recovery session is "the index the session is cut at/the
@@ -294,6 +345,19 @@ function batchKind(batch) {
 
 checkEditor(openDocument, 'document');
 checkEditor(openPresentation, 'presentation');
+
+// The Save as and the Export of a presentation do not go through its asc_Save:
+// during a group of actions they would write the actions made so far and make
+// that point the saved one. The editor refuses them, as it does a Ctrl+S.
+checkCase(openPresentation, 'presentation: save as during a group of actions', [
+  ['first format', `format(0)`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['second format', `format(1)`, CHANGED],
+  ['Save as in the group', `inGroupOfActions(refusedSaveAs)`, CHANGED],
+  ['Export in the group', `inGroupOfActions(refusedExport)`, CHANGED],
+  ['Save as after it', `saveAs()`, UNCHANGED],
+]);
+same('presentation: save as during a group of actions: the app was asked twice', run('savesAsked()'), 2);
 
 checkCase(openDocument, 'document: save, undo, type', [
   ['x typed', `type('x')`, CHANGED],
@@ -325,6 +389,55 @@ checkCase(openDocument, 'document: letters joined into one point', [
 ]);
 same('document: letters joined into one point: the text', run('text()'), 'one two three');
 
+// The final view of the review sets the points after the current one aside,
+// shows the document in a point of its own and puts them back when it is
+// left. The point of the user's save comes back with them: Ctrl+Y leads to
+// the saved file, and a letter typed after it is not joined to the saved one.
+const FINAL_VIEW = `
+  function enterFinalView() { api.asc_BeginViewModeInReview(true); }
+  function leaveFinalView() { api.asc_EndViewModeInReview(); }
+`;
+function openDocumentWithFinalView() {
+  openDocument();
+  run(FINAL_VIEW);
+}
+checkCase(openDocumentWithFinalView, 'document: the final view under the saved point', [
+  ['x typed', `type('x')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED],
+  ['final view', `enterFinalView()`, CHANGED],
+  ['final view left', `leaveFinalView()`, CHANGED],
+  ['Ctrl+Y', `redo()`, UNCHANGED],
+  ['y typed', `type('y')`, CHANGED],
+  ['Ctrl+Z after it', `undo()`, UNCHANGED],
+]);
+same('document: the final view under the saved point: the text', run('text()'), 'one two threex');
+
+// Entered before the autosave has seen the undo, the view moves the saved
+// point of History down and leaves it asking for a save, as an edit there
+// does: the document has changes until the next Ctrl+S.
+checkCase(openDocumentWithFinalView, 'document: the final view under the saved point, before the autosave', [
+  ['x typed', `type('x')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED, null],
+  ['final view, left', `enterFinalView(); leaveFinalView();`, CHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+  ['y typed', `type('y')`, CHANGED],
+  ['Ctrl+Z after it', `undo()`, CHANGED],
+  ['Ctrl+S after it', `save()`, UNCHANGED],
+]);
+same('document: the final view under the saved point, before the autosave: the text', run('text()'), 'one two threex');
+
+// On the saved point the view sets no saved point aside.
+checkCase(openDocumentWithFinalView, 'document: the final view on the saved point', [
+  ['x typed', `type('x')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['final view, left', `enterFinalView(); leaveFinalView();`, UNCHANGED],
+  ['y typed', `type('y')`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+]);
+same('document: the final view on the saved point: the text', run('text()'), 'one two threex');
+
 // The autosave at rest sends nothing. An edit that moves the point of the
 // user's save down, one made before the autosave has seen the undo under that
 // save, leaves History asking for a save (ForceSave): the autosave then sends
@@ -335,6 +448,7 @@ function checkRecovery(name, code, batches) {
   const seen = run('recovery.length');
   run(code);
   same(`autosave at rest: ${name}`, run('recovery').slice(seen).map(batchKind), batches);
+  checkSaves(`autosave at rest: ${name}`);
 }
 const REST = `autosave(); autosave(); autosave();`;
 function checkAutosaveAtRest(open, editor) {

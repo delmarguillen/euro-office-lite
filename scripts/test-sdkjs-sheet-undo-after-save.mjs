@@ -84,6 +84,11 @@ function openEditor() {
 function checkCase(name, steps, prepare = '') {
   openEditor();
   run(prepare);
+  checkSteps(name, steps);
+  checkSaves(name);
+}
+
+function checkSteps(name, steps) {
   for (const [label, code, expected, autosaved = expected] of steps) {
     run(code);
     same(`${name}: ${label}`, run('modified()'), expected);
@@ -91,6 +96,12 @@ function checkCase(name, steps, prepare = '') {
     run('autosave()');
     same(`${name}: ${label}, autosaved`, run('modified()'), autosaved);
   }
+}
+
+// Each save of the steps asked the app for one request of its kind, the
+// autosave for none, and no save is left running.
+function checkSaves(name) {
+  same(`${name}: what the app was asked to write`, run('takeSaveFaults()'), []);
 }
 
 checkCase('save, undo, edit', [
@@ -247,6 +258,93 @@ checkCase('save as after the saved point is dropped', [
   ['Ctrl+Y', `redo()`, CHANGED],
 ]);
 
+// A Ctrl+S the editor refuses is over: the autosave after it sends the change
+// to the recovery session and asks the app for no save. Left as the user's
+// save, it made the autosave write the file.
+checkCase('Ctrl+S refused during a transaction', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED, null],
+  ['Ctrl+S during a transaction', `AscCommon.History.StartTransaction(); refusedSave(); AscCommon.History.EndTransaction();`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+]);
+same('Ctrl+S refused during a transaction: one Ctrl+S writes the file', run('savesAsked()'), 1);
+same('Ctrl+S refused during a transaction: recovery batches', run('recovery'), ['null/2', '2/0', '2/2', '2/0']);
+
+// Replacing a misspelled word in every cell is one transaction of History that
+// goes on a timer, a batch of cells at a time, with the editor free between
+// two batches. Here the timer waits for nextBatch(), and a batch ends after
+// some 400 cells: the clock moves 0.05 ms each time it is read, and a batch
+// lasts 20 ms.
+const REPLACEMENT = `
+  var timers = [];
+  window.setTimeout = function (callback) { timers.push(callback); return timers.length; };
+  window.clearTimeout = function (id) { timers[id - 1] = null; };
+  var clock = 0;
+  window.performance = { now: function () { clock += 0.05; return clock; } };
+  function nextBatch() {
+    var due = timers;
+    timers = [];
+    due.forEach(function (callback) { if (callback) callback(); });
+  }
+  function allBatches() {
+    while (timers.length > 0) nextBatch();
+  }
+
+  var misspelled = [];
+  function fillColumnA(rows, value) {
+    for (var row = 0; row < rows; row++) {
+      ws().getRange3(row, 0, row, 0).setValue(value);
+      misspelled.push(new Asc.Range(0, row, 0, row));
+    }
+  }
+  // What "Change all" of the spelling panel ends in, once the cells are found.
+  function replaceMisspelled(word, withWord) {
+    var options = new Asc.asc_CFindOptions();
+    options.isSpellCheck = true;
+    options.isMatchCase = true;
+    options.isReplaceAll = true;
+    api.spellcheckState.changeWords[word] = withWord;
+    api.spellcheckState.cellsChange = misspelled;
+    api.asc_replaceMisspelledWords(options);
+  }
+  function cell(ref) { return ws().getRange2(ref).getValue(); }
+
+  serializeDocument = function () { return api.asc_nativeGetFile(); };
+`;
+// The cell of the file the last save wrote, read in a fresh editor.
+function writtenCell(ref) {
+  const reopened = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
+  return reopened(`ws().getRange2('${ref}').getValue()`);
+}
+
+// A Save as between two batches would write the cells replaced so far and
+// make the open point the saved one: the replacement then ended on a sheet
+// with no changes and a file with the word in the cells of the later batches.
+// The editor refuses it, as it does a Ctrl+S.
+const replacement = 'save as during a replacement';
+openEditor();
+run(REPLACEMENT);
+run(`fillColumnA(1200, 'teh'); autosave();`);
+checkSteps(replacement, [
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['first batch of the replacement', `replaceMisspelled('teh', 'the'); nextBatch();`, CHANGED, null],
+]);
+same(`${replacement}: A1 and A1200 between two batches`, run(`[cell('A1'), cell('A1200')]`), ['the', 'teh']);
+checkSteps(replacement, [
+  ['Save as between two batches', `refusedSaveAs()`, CHANGED, null],
+  ['Export between two batches', `refusedExport()`, CHANGED, null],
+  ['Ctrl+S between two batches', `refusedSave()`, CHANGED, null],
+  ['the other batches', `allBatches()`, CHANGED],
+]);
+same(`${replacement}: A1200 of the sheet`, run(`cell('A1200')`), 'the');
+same(`${replacement}: A1200 of the file, which the sheet has changes from`, writtenCell('A1200'), 'teh');
+checkSteps(replacement, [['Save as after it', `saveAs()`, UNCHANGED]]);
+same(`${replacement}: A1200 of the file`, writtenCell('A1200'), 'the');
+checkSteps(replacement, [['Ctrl+Z', `undo()`, CHANGED]]);
+same(`${replacement}: A1200 of the sheet after Ctrl+Z`, run(`cell('A1200')`), 'teh');
+checkSaves(replacement);
+
 // The autosave at rest sends nothing. An edit that moves the point of the
 // user's save down, one made before the autosave has seen the undo under that
 // save, leaves History asking for a save (ForceSave): the autosave then sends
@@ -257,6 +355,7 @@ function checkRecovery(name, code, batches) {
   const seen = run('recovery.length');
   run(code);
   same(`autosave at rest: ${name}`, run('recovery').slice(seen), batches);
+  checkSaves(`autosave at rest: ${name}`);
 }
 const REST = `autosave(); autosave(); autosave();`;
 openEditor();
