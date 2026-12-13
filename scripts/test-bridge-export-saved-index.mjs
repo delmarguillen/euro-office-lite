@@ -5,7 +5,9 @@
 // - in the spreadsheet and presentation editors, which enter the desktop save
 //   without asc_Save, the saved point asc_Save would keep is kept, so the
 //   EndSave(1) that ends an Export puts back the same point: a document with no
-//   changes is not marked modified by an Export.
+//   changes is not marked modified by an Export;
+// - those two editors enter it only while the editor can save, by the answer
+//   its asc_Save refuses a Ctrl+S by.
 //
 // Run: node scripts/test-bridge-export-saved-index.mjs [path/to/bridge.js]
 import { check, finish, loadBridge } from './bridge-test-harness.mjs';
@@ -13,7 +15,14 @@ import { downloadAsOverride } from './sdkjs-desktop-test-harness.mjs';
 
 const results = [];
 
-async function download(docType, options, userSavedIndex) {
+// What the editor answers when asked whether it can save: canSave is false
+// while it sends a save, _saveLocalCheck during a long action, a group of
+// actions or a transaction.
+const CAN_SAVE = { canSave: true, localCheck: true };
+const SENDING_A_SAVE = { canSave: false, localCheck: true };
+const BUSY = { canSave: true, localCheck: false };
+
+async function download(docType, options, userSavedIndex, editorState = CAN_SAVE) {
   const bridge = await loadBridge();
   const seen = [];
   const win = {
@@ -26,6 +35,8 @@ async function download(docType, options, userSavedIndex) {
   const api = {
     asc_DownloadAs() { seen.push({ how: 'natural' }); },
     asc_closeCellEditor() {},
+    canSave: editorState.canSave,
+    _saveLocalCheck() { return editorState.localCheck; },
     asc_Save(noUser, isSaveAs, attack, opts) {
       seen.push({ how: 'asc_Save', exporting: bridge.run('_eoExportRequested'), fileType: opts && opts.fileType });
     },
@@ -52,6 +63,13 @@ for (const docType of ['cell', 'slide']) {
   run = await download(docType, saveAsOptions, 3);
   check(results, `${docType}: a Save As is outside the request`,
     run.seen.length === 1 && run.seen[0].exporting === false && run.seen[0].fileType === 259, JSON.stringify(run.seen));
+  for (const [state, name] of [[BUSY, 'busy'], [SENDING_A_SAVE, 'sending a save']]) {
+    run = await download(docType, saveAsOptions, 3, state);
+    check(results, `${docType}: a Save As asks for no save while the editor is ${name}`, run.seen.length === 0, JSON.stringify(run.seen));
+    check(results, `${docType}: ... and keeps no saved point for a save that does not begin`, run.api.LastUserSavedIndex === undefined, String(run.api.LastUserSavedIndex));
+    run = await download(docType, exportOptions, 3, state);
+    check(results, `${docType}: an Export asks for no save while the editor is ${name}`, run.seen.length === 0, JSON.stringify(run.seen));
+  }
 }
 
 let run = await download('word', exportOptions, null);

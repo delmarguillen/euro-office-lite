@@ -969,6 +969,7 @@
                     if (docType === 'cell' && typeof api.asc_closeCellEditor === 'function') {
                       api.asc_closeCellEditor();
                     }
+                    if (!editorCanSave()) return;
                     if (docType === 'slide') sendChangesToRecovery();
                     keepSavedIndexForEndSave(api);
                     saveCurrentPoint();
@@ -977,6 +978,16 @@
                   }
 
                   api.asc_Save(false, true, undefined, options);
+                };
+
+                // What asc_Save asks before it saves, and refuses a Ctrl+S by:
+                // no save, long action, group of actions or transaction of
+                // History under way. A Save As begun in one would write an
+                // edit half made and mark its open point as the saved one:
+                // the finished edit then shows a document with no changes.
+                var editorCanSave = function() {
+                  if (api.canSave !== true) return false;
+                  return api._saveLocalCheck();
                 };
 
                 // What asc_Save keeps before a save: a save that ends with any
