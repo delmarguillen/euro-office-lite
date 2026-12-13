@@ -13,6 +13,11 @@
 // the autosave runs, by the question the editor answers the app with and by
 // the answer the app has kept, which is what a close asks by.
 //
+// A save the editor refuses asks the app for nothing and leaves nothing
+// behind: by canSave, during a long action, a group of actions or another
+// save, with the editor of a chart open and, in a document, inside the Final
+// and Original views of the review.
+//
 // A format is set on a word or on the title of a slide through the api, as its
 // toolbar button does, and a letter is typed through the model. Each makes
 // one point in History.
@@ -20,7 +25,7 @@
 // Run: node scripts/apply-patches.mjs apply --only sdkjs
 //      node scripts/test-sdkjs-document-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
-import { CHANGED, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport, openSlideEditor, openWordEditor } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -44,6 +49,18 @@ const AUTOSAVE = `
     api.sync_StartAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
     gesture();
     api.sync_EndAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
+  }
+  // Nor during a group of actions, which is a point of History, nor while
+  // the editor of a chart is open over them.
+  function inGroupOfActions(gesture) {
+    api.startGroupActions();
+    gesture();
+    api.endGroupActions();
+  }
+  function withChartEditorOpen(gesture) {
+    api.isOpenedFrameEditor = true;
+    gesture();
+    api.isOpenedFrameEditor = false;
   }
 `;
 
@@ -109,14 +126,6 @@ const PRESENTATION = `
     selectTitle();
     formats[index]();
   }
-
-  // The editor saves nothing during a group of actions either. The group is a
-  // point of History.
-  function inGroupOfActions(gesture) {
-    api.startGroupActions();
-    gesture();
-    api.endGroupActions();
-  }
 `;
 
 let run;
@@ -137,6 +146,11 @@ function openPresentation() {
 // autosave has seen it.
 function checkCase(open, name, steps) {
   open();
+  checkSteps(name, steps);
+  checkSaves(name);
+}
+
+function checkSteps(name, steps) {
   for (const [label, code, expected, autosaved = expected] of steps) {
     run(code);
     same(`${name}: ${label}`, run('modified()'), expected);
@@ -144,7 +158,6 @@ function checkCase(open, name, steps) {
     run('autosave()');
     same(`${name}: ${label}, autosaved`, run('modified()'), autosaved);
   }
-  checkSaves(name);
 }
 
 // Each save of the steps asked the app for one request of its kind, the
@@ -332,7 +345,74 @@ function checkEditor(open, editor) {
   ]);
   same(`${editor}: save as that is cancelled after a Ctrl+S refused: the app was asked twice`, run('savesAsked()'), 2);
   same(`${editor}: save as that is cancelled after a Ctrl+S refused: recovery batches`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
+
+  // canSave alone refuses a gesture too, with no long action under way. The
+  // autosave after it has the second format to send: it asks the app for no
+  // save.
+  for (const [gesture, refused] of REFUSED_GESTURES) {
+    const name = `${editor}: ${gesture} refused while the editor cannot save`;
+    checkCase(open, name, [
+      ['first format', `format(0)`, CHANGED],
+      ['Ctrl+S', `save()`, UNCHANGED],
+      ['second format', `format(1)`, CHANGED, null],
+      [`${gesture} refused`, `whileCannotSave(${refused})`, CHANGED],
+      ['Ctrl+Z', `undo()`, UNCHANGED],
+    ]);
+    same(`${name}: one Ctrl+S writes the file`, run('savesAsked()'), 1);
+    same(`${name}: recovery batches`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
+  }
+
+  // While the bridge writes the file the editor counts the point as saved and
+  // refuses every other save: the one under way keeps the saved point it has
+  // to put back. It fails, and the saved point is the one of the Ctrl+S
+  // before.
+  checkCase(open, `${editor}: gestures while the file is being written, a save that fails`, [
+    ['first format', `format(0)`, CHANGED],
+    ['Ctrl+S', `save()`, UNCHANGED],
+    ['second format', `format(1)`, CHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
+    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+    ['Save as', `refusedSaveAs()`, UNCHANGED],
+    ['Export', `refusedExport()`, UNCHANGED],
+    ['the save fails', `failBegunSave()`, CHANGED],
+    ['Ctrl+Z', `undo()`, UNCHANGED],
+    ['Ctrl+Y', `redo()`, CHANGED],
+    ['Ctrl+S', `save()`, UNCHANGED],
+  ]);
+  same(`${editor}: gestures while the file is being written, a save that fails: the app was asked three times`, run('savesAsked()'), 3);
+
+  // The file is written: the refused Ctrl+S is over, and the autosave that
+  // sends the undo after it asks the app for no save.
+  checkCase(open, `${editor}: Ctrl+S while the file is being written`, [
+    ['first format', `format(0)`, CHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
+    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+    ['the file is written', `writeBegunSave()`, UNCHANGED],
+    ['Ctrl+Z', `undo()`, CHANGED],
+    ['Ctrl+Y', `redo()`, UNCHANGED],
+  ]);
+  same(`${editor}: Ctrl+S while the file is being written: one Ctrl+S writes the file`, run('savesAsked()'), 1);
+
+  // A save in a group of actions would write the actions made so far and
+  // make that point the saved one; one with the editor of a chart open, a
+  // chart half edited.
+  for (const [where, during] of NO_SAVE_DURING) {
+    const name = `${editor}: save ${where}`;
+    checkCase(open, name, [
+      ['first format', `format(0)`, CHANGED],
+      ['Ctrl+S', `save()`, UNCHANGED],
+      ['second format', `format(1)`, CHANGED],
+      ...REFUSED_GESTURES.map(([gesture, refused]) => [`${gesture} ${where}`, `${during}(${refused})`, CHANGED]),
+      ['Save as after it', `saveAs()`, UNCHANGED],
+    ]);
+    same(`${name}: the app was asked twice`, run('savesAsked()'), 2);
+  }
 }
+
+const NO_SAVE_DURING = [
+  ['in a group of actions', 'inGroupOfActions'],
+  ['with the chart editor open', 'withChartEditorOpen'],
+];
 
 // A batch of the recovery session is "the index the session is cut at/the
 // changes added". How many changes a format makes is not what is checked.
@@ -345,19 +425,6 @@ function batchKind(batch) {
 
 checkEditor(openDocument, 'document');
 checkEditor(openPresentation, 'presentation');
-
-// The Save as and the Export of a presentation do not go through its asc_Save:
-// during a group of actions they would write the actions made so far and make
-// that point the saved one. The editor refuses them, as it does a Ctrl+S.
-checkCase(openPresentation, 'presentation: save as during a group of actions', [
-  ['first format', `format(0)`, CHANGED],
-  ['Ctrl+S', `save()`, UNCHANGED],
-  ['second format', `format(1)`, CHANGED],
-  ['Save as in the group', `inGroupOfActions(refusedSaveAs)`, CHANGED],
-  ['Export in the group', `inGroupOfActions(refusedExport)`, CHANGED],
-  ['Save as after it', `saveAs()`, UNCHANGED],
-]);
-same('presentation: save as during a group of actions: the app was asked twice', run('savesAsked()'), 2);
 
 checkCase(openDocument, 'document: save, undo, type', [
   ['x typed', `type('x')`, CHANGED],
@@ -393,15 +460,30 @@ same('document: letters joined into one point: the text', run('text()'), 'one tw
 // shows the document in a point of its own and puts them back when it is
 // left. The point of the user's save comes back with them: Ctrl+Y leads to
 // the saved file, and a letter typed after it is not joined to the saved one.
-const FINAL_VIEW = `
+const REVIEW_VIEWS = `
   function enterFinalView() { api.asc_BeginViewModeInReview(true); }
   function leaveFinalView() { api.asc_EndViewModeInReview(); }
+  function enterOriginalView() { api.asc_BeginViewModeInReview(false); }
+  function leaveOriginalView() { api.asc_EndViewModeInReview(); }
+
+  // A word the review tracks as added: the final view shows it, the original
+  // one does not.
+  function typeTracked(text) {
+    doc.SetLocalTrackRevisions(true);
+    type(text);
+    doc.SetLocalTrackRevisions(false);
+  }
+  // The file a save writes is the document as the editor has it then.
+  serializeDocument = text;
+  function whatTheUserHas() {
+    return { text: text(), modified: modified(), writes: savesAsked(), recovery: recovery.slice() };
+  }
 `;
-function openDocumentWithFinalView() {
+function openDocumentWithViews() {
   openDocument();
-  run(FINAL_VIEW);
+  run(REVIEW_VIEWS);
 }
-checkCase(openDocumentWithFinalView, 'document: the final view under the saved point', [
+checkCase(openDocumentWithViews, 'document: the final view under the saved point', [
   ['x typed', `type('x')`, CHANGED],
   ['Ctrl+S', `save()`, UNCHANGED],
   ['Ctrl+Z', `undo()`, CHANGED],
@@ -416,7 +498,7 @@ same('document: the final view under the saved point: the text', run('text()'), 
 // Entered before the autosave has seen the undo, the view moves the saved
 // point of History down and leaves it asking for a save, as an edit there
 // does: the document has changes until the next Ctrl+S.
-checkCase(openDocumentWithFinalView, 'document: the final view under the saved point, before the autosave', [
+checkCase(openDocumentWithViews, 'document: the final view under the saved point, before the autosave', [
   ['x typed', `type('x')`, CHANGED],
   ['Ctrl+S', `save()`, UNCHANGED],
   ['Ctrl+Z', `undo()`, CHANGED, null],
@@ -429,7 +511,7 @@ checkCase(openDocumentWithFinalView, 'document: the final view under the saved p
 same('document: the final view under the saved point, before the autosave: the text', run('text()'), 'one two threex');
 
 // On the saved point the view sets no saved point aside.
-checkCase(openDocumentWithFinalView, 'document: the final view on the saved point', [
+checkCase(openDocumentWithViews, 'document: the final view on the saved point', [
   ['x typed', `type('x')`, CHANGED],
   ['Ctrl+S', `save()`, UNCHANGED],
   ['final view, left', `enterFinalView(); leaveFinalView();`, UNCHANGED],
@@ -437,6 +519,78 @@ checkCase(openDocumentWithFinalView, 'document: the final view on the saved poin
   ['Ctrl+Z', `undo()`, UNCHANGED],
 ]);
 same('document: the final view on the saved point: the text', run('text()'), 'one two threex');
+
+// Inside a view the editor does not tell the app of its changes: a close asks
+// by what the app has kept from before. The point of the view is above every
+// other, so the editor would answer that it has changes.
+const VIEW_OF_UNCHANGED = { asked: true, closeAsks: false };
+
+// A save inside a view would write the view, with every tracked change
+// accepted or rejected, and make its point the saved one. That point is undone
+// when the view is left, and the index it had is then the one of the next
+// point made or redone: the document had changes and said it had none. The
+// editor refuses the three ways to save there, and the autosave sends the
+// recovery session nothing until the view is left.
+const savedInView = 'document: save as in the final view under an undone edit';
+checkCase(openDocumentWithViews, savedInView, [
+  ['x typed', `type('x')`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+  ['final view', `enterFinalView()`, VIEW_OF_UNCHANGED],
+  ['Save as in the final view', `refusedSaveAs()`, VIEW_OF_UNCHANGED],
+  ['final view left', `leaveFinalView()`, UNCHANGED],
+  ['original view, left', `enterOriginalView(); leaveOriginalView();`, UNCHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+]);
+same(`${savedInView}: the text`, run('text()'), 'one two threex');
+same(`${savedInView}: nothing was written`, run('savesAsked()'), 0);
+checkSteps(savedInView, [['Ctrl+S', `save()`, UNCHANGED]]);
+same(`${savedInView}: the file`, run('lastWritten()'), 'one two threex');
+same(`${savedInView}: recovery batches`, run('recovery').map(batchKind), ['first', 'cut to 0', 'changes', 'empty']);
+checkSaves(`${savedInView}, then Ctrl+S`);
+
+// A word the review tracks is in the final view and not in the original one.
+// The x typed after the Ctrl+S waits for the views to be left.
+const refusedInViews = 'document: save in the final and original views';
+checkCase(openDocumentWithViews, refusedInViews, [
+  ['a word typed, tracked', `typeTracked(' four')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['x typed', `type('x')`, CHANGED, null],
+  ['final view', `enterFinalView()`, CHANGED],
+  ...REFUSED_GESTURES.map(([gesture, refused]) => [`${gesture} in the final view`, `${refused}()`, CHANGED]),
+  ['final view left, original view', `leaveFinalView(); enterOriginalView();`, CHANGED],
+]);
+same(`${refusedInViews}: the text of the original view`, run('text()'), 'one two threex');
+same(`${refusedInViews}: recovery batches inside the views`, run('recovery').map(batchKind), ['first', 'empty']);
+checkSteps(refusedInViews, [
+  ...REFUSED_GESTURES.map(([gesture, refused]) => [`${gesture} in the original view`, `${refused}()`, CHANGED]),
+  ['original view left', `leaveOriginalView()`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+]);
+same(`${refusedInViews}: one Ctrl+S wrote the file`, run('savesAsked()'), 1);
+same(`${refusedInViews}: the file`, run('lastWritten()'), 'one two three four');
+same(`${refusedInViews}: the text`, run('text()'), 'one two three fourx');
+same(`${refusedInViews}: recovery batches`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
+checkSaves(`${refusedInViews}, the views left`);
+
+// The views entered and left with no save asked for: the document, what it
+// says of its changes, the file and the recovery session are as before them.
+function checkViewsChangeNothing(name, prepare) {
+  openDocumentWithViews();
+  run(`${prepare} autosave();`);
+  const before = run('whatTheUserHas()');
+  run('enterFinalView(); autosave(); leaveFinalView(); autosave();');
+  same(`document: the final view entered and left ${name}`, run('whatTheUserHas()'), before);
+  run('enterOriginalView(); autosave(); leaveOriginalView(); autosave();');
+  same(`document: the original view entered and left ${name}`, run('whatTheUserHas()'), before);
+  checkSaves(`document: the views entered and left ${name}`);
+}
+const TRACKED_AND_SAVED = `typeTracked(' four'); autosave(); save();`;
+checkViewsChangeNothing('on a document as it was opened', ``);
+checkViewsChangeNothing('on the saved point', TRACKED_AND_SAVED);
+checkViewsChangeNothing('above the saved point', `${TRACKED_AND_SAVED} type('x');`);
+checkViewsChangeNothing('under the saved point', `${TRACKED_AND_SAVED} autosave(); undo();`);
+checkViewsChangeNothing('with the saved point dropped', `${TRACKED_AND_SAVED} autosave(); undo(); autosave(); type('x');`);
 
 // The autosave at rest sends nothing. An edit that moves the point of the
 // user's save down, one made before the autosave has seen the undo under that

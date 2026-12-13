@@ -24,7 +24,7 @@
 //      node scripts/test-sdkjs-sheet-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
 import { openCellEditor } from './sdkjs-cell-test-harness.mjs';
-import { CHANGED, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -270,6 +270,52 @@ checkCase('Ctrl+S refused during a transaction', [
 ]);
 same('Ctrl+S refused during a transaction: one Ctrl+S writes the file', run('savesAsked()'), 1);
 same('Ctrl+S refused during a transaction: recovery batches', run('recovery'), ['null/2', '2/0', '2/2', '2/0']);
+
+// canSave alone refuses a gesture too, with no long action nor transaction
+// under way. The autosave after it has the b to send: it asks the app for no
+// save.
+for (const [gesture, refused] of REFUSED_GESTURES) {
+  const name = `${gesture} refused while the editor cannot save`;
+  checkCase(name, [
+    ['a in B1', `edit('B1', 'a')`, CHANGED],
+    ['Ctrl+S', `save()`, UNCHANGED],
+    ['b in D5', `edit('D5', 'b')`, CHANGED, null],
+    [`${gesture} refused`, `whileCannotSave(${refused})`, CHANGED],
+    ['Ctrl+Z', `undo()`, UNCHANGED],
+  ]);
+  same(`${name}: one Ctrl+S writes the file`, run('savesAsked()'), 1);
+  same(`${name}: recovery batches`, run('recovery'), ['null/2', '2/0', '2/2', '2/0']);
+}
+
+// While the bridge writes the file the editor counts the point as saved and
+// refuses every other save: the one under way keeps the saved point it has to
+// put back. It fails, and the saved point is the one of the Ctrl+S before.
+checkCase('gestures while the file is being written, a save that fails', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+  ['b in D5', `edit('D5', 'b')`, CHANGED],
+  ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
+  ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+  ['Save as', `refusedSaveAs()`, UNCHANGED],
+  ['Export', `refusedExport()`, UNCHANGED],
+  ['the save fails', `failBegunSave()`, CHANGED],
+  ['Ctrl+Z', `undo()`, UNCHANGED],
+  ['Ctrl+Y', `redo()`, CHANGED],
+  ['Ctrl+S', `save()`, UNCHANGED],
+]);
+same('gestures while the file is being written, a save that fails: the app was asked three times', run('savesAsked()'), 3);
+
+// The file is written: the refused Ctrl+S is over, and the autosave that
+// sends the undo after it asks the app for no save.
+checkCase('Ctrl+S while the file is being written', [
+  ['a in B1', `edit('B1', 'a')`, CHANGED],
+  ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
+  ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+  ['the file is written', `writeBegunSave()`, UNCHANGED],
+  ['Ctrl+Z', `undo()`, CHANGED],
+  ['Ctrl+Y', `redo()`, UNCHANGED],
+]);
+same('Ctrl+S while the file is being written: one Ctrl+S writes the file', run('savesAsked()'), 1);
 
 // Replacing a misspelled word in every cell is one transaction of History that
 // goes on a timer, a batch of cells at a time, with the editor free between

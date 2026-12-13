@@ -8,6 +8,10 @@
 // request of its kind, a save the editor refuses and the autosave for none.
 // What differs is kept for takeSaveFaults(), which a check reads after its
 // steps.
+//
+// The bridge writes the file after the editor has returned from its save, and
+// the editor takes gestures and runs its autosave meanwhile: beginSave() leaves
+// a Ctrl+S at that point, for the check to end it later.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -118,19 +122,24 @@ function desktopApp(docType) {
       userAsked = false;
     }
   }
-  // Asks the editor for a save and ends each one it asks the app for, as the
-  // bridge does. The editor must ask for the expected one and no other, and
-  // have no save running that it had not before.
-  function saveAndEnd(name, what, expected, end) {
+  // Asks the editor for a save, which must ask the app for the expected one
+  // and no other. Answers how many it asked for.
+  function askForSave(name, what, expected) {
     var asked = saves.length;
-    var running = api.IsLongActionCurrent;
     ask(what);
     var made = saves.slice(asked).map(kindOf);
     var wanted = expected ? [kindOf(expected)] : [];
     if (made.join() !== wanted.join()) {
       saveFaults.push(name + ' asked the app for [' + made.join(', ') + '], expected [' + wanted.join(', ') + ']');
     }
-    made.forEach(function () { end(); });
+    return made.length;
+  }
+  // Asks the editor for a save and ends each one it asks the app for, as the
+  // bridge does. The editor must have no save running that it had not before.
+  function saveAndEnd(name, what, expected, end) {
+    var running = api.IsLongActionCurrent;
+    var made = askForSave(name, what, expected);
+    for (var ended = 0; ended < made; ++ended) end();
     if (api.IsLongActionCurrent !== running) saveFaults.push(name + ' left a save running');
   }
   function ctrlS() { api.asc_Save(); }
@@ -149,6 +158,18 @@ function desktopApp(docType) {
   function refusedSave() { saveAndEnd('Ctrl+S', ctrlS, NOTHING, endSaveWritten); }
   function refusedSaveAs() { saveAndEnd('Save as', askSaveAs, NOTHING, endSaveWritten); }
   function refusedExport() { saveAndEnd('Export', askExport, NOTHING, endSaveKeepingModified); }
+  // A Ctrl+S with the file still being written when the next step comes, and
+  // the two ways it ends. The steps between find the editor in that save.
+  function beginSave() { askForSave('Ctrl+S', ctrlS, IN_PLACE); }
+  function writeBegunSave() { endSaveWritten(); }
+  function failBegunSave() { endSaveKeepingModified(); }
+  // canSave is down while the editor hands its changes over, with no long
+  // action under way: a gesture made then is refused by canSave alone.
+  function whileCannotSave(gesture) {
+    api.canSave = false;
+    gesture();
+    api.canSave = true;
+  }
   // How many times the editor asked the app to write the file.
   function savesAsked() { return saves.length; }
   // The faults found since the last call.
@@ -166,3 +187,11 @@ export function installDesktopApp(run, docType) {
 
 export const CHANGED = { asked: true, closeAsks: true };
 export const UNCHANGED = { asked: false, closeAsks: false };
+
+// The three ways to ask for a save, each with the step that expects the
+// editor to refuse it.
+export const REFUSED_GESTURES = [
+  ['Ctrl+S', 'refusedSave'],
+  ['Save as', 'refusedSaveAs'],
+  ['Export', 'refusedExport'],
+];
