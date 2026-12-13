@@ -1,0 +1,17 @@
+Origin: own
+
+diff --git a/word/Local/api.js b/word/Local/api.js
+index 48773d4..2c16ec6 100644
+--- a/word/Local/api.js
++++ b/word/Local/api.js
+@@ -134,7 +134,9 @@ Asc['asc_docs_api'].prototype.SetDocumentModified = function(bValue)
+ 
+ Asc['asc_docs_api'].prototype._saveLocalCheck = function()
+ {
+-	return !this.isLongAction();
++	// The Final and Original views of the review show the document in a point of their own, which
++	// is undone when the view is left: a save there would write it and mark it as the saved one.
++	return this._saveCheck();
+ };
+ 
+ AscCommon.baseEditorsApi.prototype.asc_setCurrentPasswordBase = AscCommon.baseEditorsApi.prototype.asc_setCurrentPassword;
