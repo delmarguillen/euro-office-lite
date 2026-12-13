@@ -1,0 +1,36 @@
+Origin: own
+
+diff --git a/cell/model/History.js b/cell/model/History.js
+index 10e0700..542fadc 100644
+--- a/cell/model/History.js
++++ b/cell/model/History.js
+@@ -1083,6 +1083,21 @@ CHistory.prototype.CheckUnionLastPoints = function()
+ CHistory.prototype.Add_RecalcTableGrid = function()
+ {};
+ 
++// What UserSavedIndex holds once the point of the user's save is gone: the index of no point.
++var c_nUserSavedPointDropped = -2;
++
++// A new point drops the points after the current one. With the point of the user's save among
++// them nothing leads back to what was saved. The autosave moves SavedIndex down with every undo,
++// so SavedIndex alone does not tell.
++CHistory.prototype.forgetDroppedUserSave = function()
++{
++	if (null === this.UserSavedIndex)
++		return;
++	if (this.Index >= this.UserSavedIndex)
++		return;
++	this.UserSavedIndex = c_nUserSavedPointDropped;
++};
++
+ CHistory.prototype.Create_NewPoint = function(nDescription)
+ {
+ 	if ( 0 !== this.TurnOffHistory || 0 !== this.Transaction )
+@@ -1092,6 +1107,7 @@ CHistory.prototype.Create_NewPoint = function(nDescription)
+ 
+ 	if (null !== this.SavedIndex && this.Index < this.SavedIndex)
+ 		this.Set_SavedIndex(this.Index);
++	this.forgetDroppedUserSave();
+ 
+ 	var Items = [];
+ 	var UpdateRigions = {};
