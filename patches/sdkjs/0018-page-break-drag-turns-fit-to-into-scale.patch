@@ -1,0 +1,99 @@
+Origin: own
+
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index cc624e4..fe712ab 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -4137,6 +4137,10 @@ function (window, undefined) {
+ 			}
+ 		} else if (AscCH.historyitem_Worksheet_SetFitToPage === Type) {
+ 			ws.setFitToPage(bUndo ? Data.from : Data.to);
++			// The pages to fit to read as none while this is off: the pages and the layout tab are
++			// told again once it is back
++			wb.handlers.trigger("onChangePageSetupProps", nSheetId);
++			wb.oApi._onUpdateLayoutMenu(nSheetId);
+ 		} else if (AscCH.historyitem_Worksheet_PivotAdd === Type) {
+ 			if (bUndo) {
+ 				ws.deletePivotTable(Data.Id);
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index b23ecb7..693e95d 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -16113,6 +16113,10 @@ function isAllowPasteLink(pastedWb) {
+ 		if (dropped === from) {
+ 			return;
+ 		}
++		// The pages leave out the breaks of a fitted direction: its first edge has none to remove
++		if (dropped === first && this._isFitToDirection(byCol)) {
++			return;
++		}
+ 		const page = {start: this._getPageStart(from - 1, range.hitPage, byCol), first: first, last: last};
+ 		this.changeRowColBreaks(from, dropped, range, byCol, true, page);
+ 	};
+@@ -16140,6 +16144,23 @@ function isAllowPasteLink(pastedWb) {
+ 		});
+ 	};
+ 
++	// Whether the pages are fitted to a number of them across (for a column break) or down (for a
++	// row break): they do not break at the manual breaks of that direction.
++	WorksheetView.prototype._isFitToDirection = function (byCol) {
++		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
++		return !!(byCol ? pageSetup.asc_getFitToWidth() : pageSetup.asc_getFitToHeight());
++	};
++
++	// "Fit to" gives way to a set scale, the one it had computed, so the pages stay as they are:
++	// what the scale entry of the layout tab does.
++	WorksheetView.prototype._fitToGivesWayToScale = function () {
++		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
++		if (!pageSetup.asc_getFitToWidth() && !pageSetup.asc_getFitToHeight()) {
++			return;
++		}
++		this.fitToWidthHeight(0, 0, pageSetup.asc_getScale());
++	};
++
+ 	// Lowers the print scale to the largest one at which the page that ends at the dragged break
+ 	// fits the paper.
+ 	WorksheetView.prototype._fitDraggedPage = function (page, to, range, byCol) {
+@@ -16148,10 +16169,6 @@ function isAllowPasteLink(pastedWb) {
+ 			return;
+ 		}
+ 		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
+-		// With "fit to" the scale is computed from the number of pages
+-		if (pageSetup.asc_getFitToWidth() || pageSetup.asc_getFitToHeight()) {
+-			return;
+-		}
+ 		let high = pageSetup.asc_getScale();
+ 		if (this._fitsOnePage(page.start, end, range, byCol, high)) {
+ 			return;
+@@ -16170,6 +16187,8 @@ function isAllowPasteLink(pastedWb) {
+ 				high = middle - 1;
+ 			}
+ 		}
++		// "Fit to" computes the scale from the number of pages: a lowered one would not stay
++		this._fitToGivesWayToScale();
+ 		this._setPrintScale(low);
+ 	};
+ 
+@@ -23316,6 +23335,13 @@ function isAllowPasteLink(pastedWb) {
+ 			History.Create_NewPoint();
+ 			History.StartTransaction();
+ 
++			// A break on an edge of the printed range has no page on one of its sides: it is not written
++			let isOnEdge = opt_dragged_page && (to <= opt_dragged_page.first || to > opt_dragged_page.last);
++			// The pages leave out the breaks of a fitted direction: the one written is to break them
++			if (opt_dragged_page && !isOnEdge && t._isFitToDirection(byCol)) {
++				t._fitToGivesWayToScale();
++			}
++
+ 			//remove all breaks on path(from->to)
+ 			if (opt_handle_move) {
+ 				let reverse = from > to;
+@@ -23331,8 +23357,6 @@ function isAllowPasteLink(pastedWb) {
+ 				}
+ 			}
+ 
+-			// A break on an edge of the printed range has no page on one of its sides: it is not written
+-			let isOnEdge = opt_dragged_page && (to <= opt_dragged_page.first || to > opt_dragged_page.last);
+ 			t.model.changeRowColBreaks(from, isOnEdge ? null : to, range, byCol, true);
+ 			if (opt_dragged_page) {
+ 				t._fitDraggedPage(opt_dragged_page, to, range, byCol);
