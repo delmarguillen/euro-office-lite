@@ -16,28 +16,91 @@ index cc624e4..fe712ab 100644
  			if (bUndo) {
  				ws.deletePivotTable(Data.Id);
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index b23ecb7..693e95d 100644
+index b23ecb7..33297a8 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
-@@ -16113,6 +16113,10 @@ function isAllowPasteLink(pastedWb) {
+@@ -11776,8 +11776,7 @@ function isAllowPasteLink(pastedWb) {
+ 				let printPages = this.pagesModeData.printPages;
+ 				if (printPages) {
+ 					for (let i = 0; i < printPages.length; i++) {
+-						res = this._hitInRange(printPages[i].page.pageRange,
+-							AscCommonExcel.selectionLineType.Resize, vr, x, y, offsetX, offsetY, true);
++						res = this._hitPageBreak(printPages[i].page.pageRange, vr, x, y, offsetX, offsetY);
+ 						if (res) {
+ 							for (let j = 0; j < printRanges.length; j++) {
+ 								// The printed range the page is of: one that holds another also intersects its pages
+@@ -11805,6 +11804,17 @@ function isAllowPasteLink(pastedWb) {
+ 		} : null;
+ 	};
+ 
++	// The break of a page under the pointer: one of its sides. On a corner, where two breaks
++	// cross, the pointer is on no break to drag.
++	WorksheetView.prototype._hitPageBreak = function (pageRange, vr, x, y, offsetX, offsetY) {
++		const hit = this._hitInRange(pageRange, AscCommonExcel.selectionLineType.Resize, vr, x, y, offsetX, offsetY, true);
++		if (!hit) {
++			return null;
++		}
++		const isOnSide = kCurEWResize === hit.cursor || kCurNSResize === hit.cursor;
++		return isOnSide ? hit : null;
++	};
++
+ 	WorksheetView.prototype._hitCursorSelectionVisibleArea = function (vr, x, y, offsetX, offsetY) {
+ 		var range = this.getOleSize() && this.getOleSize().getLast();
+ 		if (!range) return null;
+@@ -16113,10 +16123,35 @@ function isAllowPasteLink(pastedWb) {
  		if (dropped === from) {
  			return;
  		}
-+		// The pages leave out the breaks of a fitted direction: its first edge has none to remove
-+		if (dropped === first && this._isFitToDirection(byCol)) {
+-		const page = {start: this._getPageStart(from - 1, range.hitPage, byCol), first: first, last: last};
++		const start = this._getPageStart(from - 1, range.hitPage, byCol);
++		// Not the break the page under the pointer ends at: the pointer is on its other side, with
++		// the page before it out of view
++		if (null === start) {
 +			return;
 +		}
- 		const page = {start: this._getPageStart(from - 1, range.hitPage, byCol), first: first, last: last};
++		const page = {start: start, first: first, last: last};
++		if (this._changesNothingOnFittedEdge(dropped, page, range, byCol)) {
++			return;
++		}
  		this.changeRowColBreaks(from, dropped, range, byCol, true, page);
  	};
-@@ -16140,6 +16144,23 @@ function isAllowPasteLink(pastedWb) {
+ 
++	// Whether a break dropped on an edge of a fitted direction changes nothing. The pages leave out
++	// the breaks of that direction, so an edge has none to remove: all there is to change is the
++	// scale, when the page that would reach the last edge needs a lower one.
++	WorksheetView.prototype._changesNothingOnFittedEdge = function (dropped, page, range, byCol) {
++		if (!this._isFitToDirection(byCol)) {
++			return false;
++		}
++		if (dropped === page.first) {
++			return true;
++		}
++		if (dropped <= page.last) {
++			return false;
++		}
++		return !this._fitsAtLowerScaleOnly(page.start, page.last, range, byCol);
++	};
++
+ 	// The first column or row of the page under the pointer when it ends at index; null otherwise.
+ 	// Another printed range may have a page that ends there too, so the pages are not searched.
+ 	WorksheetView.prototype._getPageStart = function (index, hitPage, byCol) {
+@@ -16140,28 +16175,55 @@ function isAllowPasteLink(pastedWb) {
  		});
  	};
  
+-	// Lowers the print scale to the largest one at which the page that ends at the dragged break
+-	// fits the paper.
+-	WorksheetView.prototype._fitDraggedPage = function (page, to, range, byCol) {
+-		const end = Math.min(to, page.last + 1) - 1;
+-		if (null === page.start || end <= page.start) {
+-			return;
+-		}
 +	// Whether the pages are fitted to a number of them across (for a column break) or down (for a
 +	// row break): they do not break at the manual breaks of that direction.
 +	WorksheetView.prototype._isFitToDirection = function (byCol) {
-+		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
+ 		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
+-		// With "fit to" the scale is computed from the number of pages
+-		if (pageSetup.asc_getFitToWidth() || pageSetup.asc_getFitToHeight()) {
 +		return !!(byCol ? pageSetup.asc_getFitToWidth() : pageSetup.asc_getFitToHeight());
 +	};
 +
@@ -46,26 +109,53 @@ index b23ecb7..693e95d 100644
 +	WorksheetView.prototype._fitToGivesWayToScale = function () {
 +		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
 +		if (!pageSetup.asc_getFitToWidth() && !pageSetup.asc_getFitToHeight()) {
-+			return;
-+		}
-+		this.fitToWidthHeight(0, 0, pageSetup.asc_getScale());
-+	};
-+
- 	// Lowers the print scale to the largest one at which the page that ends at the dragged break
- 	// fits the paper.
- 	WorksheetView.prototype._fitDraggedPage = function (page, to, range, byCol) {
-@@ -16148,10 +16169,6 @@ function isAllowPasteLink(pastedWb) {
  			return;
  		}
- 		const pageSetup = this.model.PagePrintOptions.asc_getPageSetup();
--		// With "fit to" the scale is computed from the number of pages
--		if (pageSetup.asc_getFitToWidth() || pageSetup.asc_getFitToHeight()) {
+-		let high = pageSetup.asc_getScale();
+-		if (this._fitsOnePage(page.start, end, range, byCol, high)) {
 -			return;
--		}
- 		let high = pageSetup.asc_getScale();
- 		if (this._fitsOnePage(page.start, end, range, byCol, high)) {
++		const scale = pageSetup.asc_getScale();
++		this.fitToWidthHeight(0, 0, scale);
++		this._keepScaleInHistory(scale);
++	};
++
++	// Writes the scale in use in the history point, though it does not change. Undo puts "fit to"
++	// back, which computes its scale again, another one at another zoom: redo sets this one.
++	WorksheetView.prototype._keepScaleInHistory = function (scale) {
++		const unchanged = new AscCommonExcel.UndoRedoData_Layout(scale, scale);
++		History.Add(AscCommonExcel.g_oUndoRedoLayout, AscCH.historyitem_Layout_Scale, this.model.getId(), null, unchanged);
++	};
++
++	// Whether the columns or rows from start to end are too many for one page at the print scale
++	// in use and fit one at a lower scale.
++	WorksheetView.prototype._fitsAtLowerScaleOnly = function (start, end, range, byCol) {
++		if (end <= start) {
++			return false;
++		}
++		const scale = this.model.PagePrintOptions.asc_getPageSetup().asc_getScale();
++		if (this._fitsOnePage(start, end, range, byCol, scale)) {
++			return false;
+ 		}
+ 		// 10 is the smallest print scale: a page that does not fit even there stays split
+-		let low = 10;
+-		if (!this._fitsOnePage(page.start, end, range, byCol, low)) {
++		return this._fitsOnePage(start, end, range, byCol, 10);
++	};
++
++	// Lowers the print scale to the largest one at which the page that ends at the dragged break
++	// fits the paper.
++	WorksheetView.prototype._fitDraggedPage = function (page, to, range, byCol) {
++		const end = Math.min(to, page.last + 1) - 1;
++		if (!this._fitsAtLowerScaleOnly(page.start, end, range, byCol)) {
  			return;
-@@ -16170,6 +16187,8 @@ function isAllowPasteLink(pastedWb) {
+ 		}
+-		high--;
++		let low = 10;
++		let high = this.model.PagePrintOptions.asc_getPageSetup().asc_getScale() - 1;
+ 		while (low < high) {
+ 			const middle = Math.ceil((low + high) / 2);
+ 			if (this._fitsOnePage(page.start, end, range, byCol, middle)) {
+@@ -16170,6 +16232,8 @@ function isAllowPasteLink(pastedWb) {
  				high = middle - 1;
  			}
  		}
@@ -74,7 +164,7 @@ index b23ecb7..693e95d 100644
  		this._setPrintScale(low);
  	};
  
-@@ -23316,6 +23335,13 @@ function isAllowPasteLink(pastedWb) {
+@@ -23316,6 +23380,13 @@ function isAllowPasteLink(pastedWb) {
  			History.Create_NewPoint();
  			History.StartTransaction();
  
@@ -88,7 +178,7 @@ index b23ecb7..693e95d 100644
  			//remove all breaks on path(from->to)
  			if (opt_handle_move) {
  				let reverse = from > to;
-@@ -23331,8 +23357,6 @@ function isAllowPasteLink(pastedWb) {
+@@ -23331,8 +23402,6 @@ function isAllowPasteLink(pastedWb) {
  				}
  			}
  
