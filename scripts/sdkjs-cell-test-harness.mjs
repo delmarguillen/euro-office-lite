@@ -6,10 +6,11 @@
 // workbook as the qunit tests in src/sdkjs/tests/cell do.
 //
 // The model, the history, the page layout (WorksheetView.calcPagesPrint) and
-// the hit test are real. Fonts and drawing are not: every character measures
-// 7 px and every line 15 px, the canvases have a size and nothing is painted
-// on them. The page break preview computes its pages while it paints the
-// grid, so a check calls refreshPages() where the editor would repaint.
+// the hit test are real, and so are a scroll and a zoom of the sheet. Fonts
+// and drawing are not: every character measures 7 px and every line 15 px,
+// the canvases have a size and nothing is painted on them. The page break
+// preview computes its pages while it paints the grid, so a check calls
+// refreshPages() where the editor would repaint.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -104,14 +105,18 @@ const START_UP = `
     return new Asc.TextMetrics(width, 15, 15, 12, 3);
   };
 
-  // No painting, and no drawing objects on the sheet.
+  // No painting, and no drawing objects on the sheet. A scroll paints the
+  // headers and cells it uncovers and a zoom resizes the canvas of the drawings.
   AscCommonExcel.WorksheetView.prototype.draw = function () {};
   AscCommonExcel.WorksheetView.prototype._drawSelection = function () {};
+  AscCommonExcel.WorksheetView.prototype._drawCellsAndBorders = function () {};
+  Asc.DrawingContext.prototype.fillText = function () { return this; };
   AscCommonExcel.WorksheetView.prototype._prepareDrawingObjects = function () {
     this.objectRender = new AscFormat.DrawingObjects();
     this.objectRender.checkCursorPlaceholder = function () { return null; };
     this.objectRender.checkCursorDrawingObject = function () { return null; };
     this.objectRender.selectedGraphicObjectsExists = function () { return false; };
+    this.objectRender.changeZoom = function () {};
   };
   AscCommonExcel.WorkbookView.prototype.showWorksheet = function () {};
   AscCommonExcel.WorkbookView.prototype.restoreFocus = function () {};
@@ -149,13 +154,19 @@ const HELPERS = `
 
 // Loads the editor and returns a function that runs code in it. A fresh vm
 // per call, as a new editor session: data is a workbook from
-// asc_nativeGetFile, or nothing for an empty one.
-export function openCellEditor({ sdkjsRoot = defaultRoot, data = null, width = 1400, height = 1400 } = {}) {
+// asc_nativeGetFile, or nothing for an empty one. desktop loads the files of
+// the desktop editor too, as the app does: they save through
+// window.AscDesktopEditor, which the check provides.
+export function openCellEditor({ sdkjsRoot = defaultRoot, data = null, width = 1400, height = 1400, desktop = false } = {}) {
   const context = makeContext();
   context.workbookData = data;
   context.viewSize = { width, height };
   const config = JSON.parse(readFileSync(path.join(sdkjsRoot, 'configs/cell.json'), 'utf8')).sdk;
-  const files = ['vendor/polyfill.js', 'vendor/xregexp-all-min.js', 'common/applyDocumentChanges.js', ...config.min, ...config.common];
+  // The order of scripts/generate-sdk-bundle.sh.
+  const desktopMin = desktop ? config.desktop.min : [];
+  const desktopCommon = desktop ? config.desktop.common : [];
+  const sdk = [...config.min, ...desktopMin, ...config.common, ...desktopCommon];
+  const files = ['vendor/polyfill.js', 'vendor/xregexp-all-min.js', 'common/applyDocumentChanges.js', ...sdk];
   for (const file of files) {
     vm.runInContext(readFileSync(path.join(sdkjsRoot, file), 'utf8'), context, { filename: file });
   }

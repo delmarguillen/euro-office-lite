@@ -969,12 +969,25 @@
                     if (docType === 'cell' && typeof api.asc_closeCellEditor === 'function') {
                       api.asc_closeCellEditor();
                     }
+                    if (!editorCanSave()) return;
+                    if (docType === 'slide') sendChangesToRecovery();
                     keepSavedIndexForEndSave(api);
+                    saveCurrentPoint();
                     win.DesktopOfflineAppDocumentStartSave(true, undefined, undefined, undefined, options);
                     return;
                   }
 
                   api.asc_Save(false, true, undefined, options);
+                };
+
+                // What asc_Save asks before it saves, and refuses a Ctrl+S by:
+                // no save, long action, group of actions or transaction of
+                // History under way. A Save As begun in one would write an
+                // edit half made and mark its open point as the saved one:
+                // the finished edit then shows a document with no changes.
+                var editorCanSave = function() {
+                  if (api.canSave !== true) return false;
+                  return api._saveLocalCheck();
                 };
 
                 // What asc_Save keeps before a save: a save that ends with any
@@ -985,6 +998,30 @@
                   var history = win.AscCommon && win.AscCommon.History;
                   if (!history) return;
                   api.LastUserSavedIndex = history.UserSavedIndex;
+                };
+
+                // What asc_Save does first, with the call the autosave makes:
+                // the recovery session gets the changes it has not been sent.
+                // The autosave of the presentation editor skips a document
+                // with no changes, which this one is once the save has ended.
+                // The one of the spreadsheet editor sends them all the same.
+                var sendChangesToRecovery = function() {
+                  var history = win.AscCommon && win.AscCommon.History;
+                  if (!history || typeof history.Have_Changes !== 'function') return;
+                  if (history.Have_Changes(true) !== true) return;
+                  api.asc_Save(true);
+                };
+
+                // What asc_Save does next: the point being written is the
+                // saved one, and stays so when the save ends with 0. Without
+                // it a Save As left the saved point on the file before, and
+                // an undo back to it showed a document with no changes.
+                // SavedIndex stays: it is what the recovery session has.
+                var saveCurrentPoint = function() {
+                  var history = win.AscCommon && win.AscCommon.History;
+                  if (!history) return;
+                  history.UserSavedIndex = history.Index;
+                  history.ForceSave = false;
                 };
 
                 if (typeof win.DesktopOfflineAppDocumentStartSave !== 'function') {

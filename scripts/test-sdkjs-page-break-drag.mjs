@@ -13,6 +13,22 @@
 // range, and undo puts every break back with its range, man and pt. A page
 // that fits the paper at no scale leaves the scale as it is.
 //
+// A sheet fitted to a number of pages ("fit to", fitToWidth and fitToHeight)
+// leaves out the manual breaks of the fitted direction and computes its scale.
+// A drag that "fit to" stands in the way of turns it into a set scale, the one
+// in use, and then moves as above: a break written in a fitted direction, and
+// a page that needs a lower scale. Any other drag leaves "fit to" as it is. It
+// is one history point: undo gives back "fit to", the scale and the breaks.
+// "Fit to" computes its scale again once undo has put it back, another one at
+// another zoom: redo sets the scale of the drag again, so the sheet is the one
+// that was saved after the drag and says so.
+//
+// A gesture that changes nothing leaves the history as it is: no point more,
+// and what was undone before it can still be redone. Where two breaks cross,
+// the pointer is on a corner of the pages around and on no break to drag. On
+// the first side of a page, with the page before it scrolled out of view, the
+// break is not the one that page ends at, and nothing is moved.
+//
 // The gesture is the one cell/view/EventsController.js makes: the view says
 // what is under the pointer (getCursorTypeFromXY), the press and every move
 // trigger "moveResizeRangeHandle" and the release
@@ -36,6 +52,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { openCellEditor } from './sdkjs-cell-test-harness.mjs';
+import { CHANGED, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -61,6 +78,11 @@ const HELPERS = `
   function layout() { return { cols: breakList(ws().colBreaks), rows: breakList(ws().rowBreaks), scale: scale(), pages: pageNames() }; }
   // The index of the last point: it moves by one for every undoable change.
   function historyPoints() { return AscCommon.History.Index; }
+  // The same, how many points there are and whether one can be redone: a
+  // gesture that changes nothing leaves the three as they are.
+  function historyState() {
+    return { index: AscCommon.History.Index, points: AscCommon.History.Points.length, canRedo: AscCommon.History.Can_Redo() };
+  }
   function select(ref) {
     var range = ws().getRange2(ref).bbox;
     ws().selectionRange.ranges = [range];
@@ -96,14 +118,52 @@ const HELPERS = `
     return drag(from, { x: columnLeft(toCol) + 5, y: from.y });
   }
   function dragRowBreak(row, toRow) { return drag(onRowBreak(row), { x: columnLeft(3) + 5, y: rowTop(toRow) + 4 }); }
+  // Where the break before a column crosses the one before a row, and a point
+  // some px to the right of it and under it.
+  function onCrossing(col, row) { return { x: columnLeft(col), y: rowTop(row) }; }
+  function offCrossing(col, row, right, down) { return { x: columnLeft(col) + right, y: rowTop(row) + down }; }
+  // Scrolls the sheet so that the column and the row are the first ones shown.
+  function scrollTo(col, row) {
+    view().scrollHorizontal(col - view().visibleRange.c1);
+    view().scrollVertical(row - view().visibleRange.r1);
+  }
+  function zoom(factor) { api.asc_setZoom(factor); }
   function undo() { AscCommon.History.Undo(); }
   function redo() { AscCommon.History.Redo(); }
+  // "Fit to": the pages across and down the sheet is fitted to, 0 for any number.
+  function fitTo() {
+    var setup = ws().PagePrintOptions.asc_getPageSetup();
+    return [setup.asc_getFitToWidth(), setup.asc_getFitToHeight()];
+  }
+  // "Fit to" as it is saved, in the words of the xlsx: fitToPage turns it on.
+  function savedFitTo() {
+    var setup = ws().PagePrintOptions.asc_getPageSetup();
+    var isOn = !!(ws().sheetPr && ws().sheetPr.FitToPage);
+    return { fitToPage: isOn ? '1' : '0', fitToWidth: String(setup.fitToWidth), fitToHeight: String(setup.fitToHeight) };
+  }
+  function fitLayout() { return { fitTo: fitTo(), scale: scale(), cols: ids(ws().colBreaks), rows: ids(ws().rowBreaks), pages: pageNames() }; }
+  // The app repaints at every change of the page setup, and painting computes
+  // the pages and, with "fit to", the scale.
+  function repaintAsTheApp() {
+    view().draw = function (lockDraw) {
+      if (!lockDraw && !this.pagesModeData) this.pagesModeData = this._getPagesModeData();
+    };
+  }
+  // What the layout tab shows: it reads "fit to" and the scale when the editor
+  // tells it to (asc_onUpdateDocumentProps).
+  var layoutTab = null;
+  function watchLayoutTab() {
+    api.asc_registerCallback('asc_onUpdateDocumentProps', function () {
+      var setup = api.asc_getPageOptions(api.asc_getActiveWorksheetIndex()).asc_getPageSetup();
+      layoutTab = [setup.asc_getFitToWidth(), setup.asc_getFitToHeight(), setup.asc_getScale()];
+    });
+  }
 `;
 
 // A fresh editor on a sheet of 24 columns and 120 rows (or of the size given)
 // in page break preview, or on a saved workbook.
-function openEditor(data, { rows = 120, cols = 24, width = 2000 } = {}) {
-  const run = openCellEditor({ sdkjsRoot, data, width, height: 1400 });
+function openEditor(data, { rows = 120, cols = 24, width = 2000, height = 1400 } = {}) {
+  const run = openCellEditor({ sdkjsRoot, data, width, height });
   run(HELPERS);
   if (!data) {
     run(`
@@ -126,6 +186,51 @@ function checkGesture(label, gesture, before, after) {
   same(label + ', redo', run('layout()'), after);
 }
 
+// A sheet in page break preview fitted to a number of pages across and down,
+// with the layout tab listening and the repaints of the app.
+function openFitToEditor(across, down, size) {
+  const run = openEditor(null, size);
+  run(`
+    repaintAsTheApp();
+    watchLayoutTab();
+    api.asc_SetPrintScale(${across}, ${down}, 100);
+  `);
+  return run;
+}
+
+// The gesture gives the "fit to", scale, breaks and pages expected in one
+// history point, undo the ones before it, redo the expected ones again, and
+// the layout tab shows each.
+function checkFitToGesture(label, gesture, before, after) {
+  same(label + ': before', run('fitLayout()'), before);
+  run('var pointsBefore = historyPoints(); ' + gesture);
+  same(label, run('fitLayout()'), after);
+  same(label + ': one history point', run('historyPoints() - pointsBefore'), 1);
+  same(label + ': the layout tab shows it', run('layoutTab'), [...after.fitTo, after.scale]);
+  run('undo()');
+  same(label + ', undo', run('fitLayout()'), before);
+  same(label + ', undo: the layout tab shows it', run('layoutTab'), [...before.fitTo, before.scale]);
+  run('redo()');
+  same(label + ', redo', run('fitLayout()'), after);
+  same(label + ', redo: the layout tab shows it', run('layoutTab'), [...after.fitTo, after.scale]);
+}
+
+// What the drag helper answers where the pointer is on no page break.
+const NO_BREAK = 'no page break under the pointer';
+
+// The gesture finds the cursor expected (or no break) under the pointer,
+// changes nothing and leaves the history as it is: no point more, and the
+// gesture undone before it can still be redone and gives its layout.
+function checkNoChange(label, gesture, cursor, layout, undone) {
+  run(undone.gesture + '; undo();');
+  run('var historyBefore = historyState(); var underPointer = ' + gesture + ';');
+  const history = { ...run('historyBefore'), canRedo: true };
+  same(label, run('[underPointer, fitLayout(), historyState()]'), [cursor, layout, history]);
+  run('redo()');
+  same(label + ': redo gives the gesture undone before it', run('fitLayout()'), undone.layout);
+  run('undo()');
+}
+
 // A break as breakList gives it. A break of a sheet that prints no range has
 // no min: it is for every row or column up to max.
 function brk(id, min, max, man = true, pt = null) {
@@ -133,13 +238,17 @@ function brk(id, min, max, man = true, pt = null) {
 }
 
 // A workbook written with BinaryFileWriter has the breaks and scale expected
-// when opened again. It is kept for the xlsx check at the end.
+// when opened again, and the "fit to" of xlsx.fitTo and the pages of
+// xlsx.layout when they are given. It is kept for the xlsx check at the end.
 const xlsxChecks = [];
 function checkSaved(label, expected, xlsx) {
   const bin = run('api.asc_nativeGetFile()');
   same(label + ': before saving', run('saved()'), expected);
+  if (xlsx.fitTo) same(label + ': "fit to" before saving', run('savedFitTo()'), xlsx.fitTo);
   const reopen = openEditor(bin);
   same(label + ': saved and opened again', reopen('saved()'), expected);
+  if (xlsx.fitTo) same(label + ': saved and opened again, the same "fit to"', reopen('savedFitTo()'), xlsx.fitTo);
+  if (xlsx.layout) same(label + ': saved and opened again, the same pages', reopen('fitLayout()'), xlsx.layout);
   xlsxChecks.push({ label, bin, ...xlsx });
 }
 
@@ -467,6 +576,333 @@ checkGesture('pivot table break dragged to the first column: undo puts it back w
   pages: ['A1:J30', 'K1:T30', 'U1:X30', 'A31:J95', 'K31:T95', 'U31:X95', 'A96:J120', 'K96:T120', 'U96:X120'],
 });
 
+// --- "Fit to" in the direction of the break: a set scale, the one in use ---
+// A sheet of 10 columns and 200 rows fitted to one page across and three down:
+// the scale that fits is 96 %, with 67 rows to a page. The pages do not break at
+// the breaks of rows nor of columns.
+const tall = { rows: 200, cols: 10, height: 3400 };
+const fitted1x3 = { fitTo: [1, 3], scale: 96, cols: [], rows: [], pages: ['A1:J67', 'A68:J134', 'A135:J200'] };
+const fitTo1x3Xlsx = { fitToPage: '1', fitToWidth: '1', fitToHeight: '3' };
+const fitToOffXlsx = { fitToPage: '0', fitToWidth: '0', fitToHeight: '0' };
+run = openFitToEditor(1, 3, tall);
+same('fit to 1 x 3: the pages', run('fitLayout()'), fitted1x3);
+checkSaved('fit to 1 x 3, nothing dragged', { cols: [], rows: [], scale: 96 }, {
+  rowBreaks: null,
+  colBreaks: null,
+  scale: '96',
+  fitTo: fitTo1x3Xlsx,
+});
+same('fit to 1 x 3, saved: "fit to" is as it was', run('fitLayout()'), fitted1x3);
+same('fit to 1 x 3: the resize cursor is on the row break', run('var pointsBefore = historyPoints(); drag(onRowBreak(67), null)'), 'ns-resize');
+same('fit to 1 x 3: press and release without moving: nothing changes', run('[fitLayout(), historyPoints() - pointsBefore]'), [fitted1x3, 0]);
+const draggedUp = { fitTo: [0, 0], scale: 96, cols: [], rows: [40], pages: ['A1:J40', 'A41:J107', 'A108:J174', 'A175:J200'] };
+const rowDraggedUp = { gesture: 'dragRowBreak(67, 40)', layout: draggedUp };
+checkNoChange('fit to 1 x 3: row break dragged to the first row: nothing changes', 'dragRowBreak(67, 0)', 'ns-resize', fitted1x3, rowDraggedUp);
+
+checkFitToGesture('fit to 1 x 3: row break dragged up: a break there at the scale in use', 'dragRowBreak(67, 40)', fitted1x3, draggedUp);
+checkSaved('fit to 1 x 3, row break dragged up', { cols: [], rows: [brk(40, null, 16383)], scale: 96 }, {
+  rowBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '40', max: '16383', man: '1' }] },
+  colBreaks: null,
+  scale: '96',
+  fitTo: fitToOffXlsx,
+  layout: draggedUp,
+});
+run('undo()');
+checkFitToGesture('fit to 1 x 3: row break dragged down: a break there, the scale at which the page fits', 'dragRowBreak(67, 80)', fitted1x3, {
+  fitTo: [0, 0],
+  scale: 81,
+  cols: [],
+  rows: [80],
+  pages: ['A1:J80', 'A81:J160', 'A161:J200'],
+});
+run('undo()');
+// The page before the break starts at row 68: to row 200 it is 133 rows.
+checkFitToGesture('fit to 1 x 3: row break dragged past the last row: no break, the scale at which the page fits', 'dragRowBreak(134, 203)', fitted1x3, {
+  fitTo: [0, 0],
+  scale: 48,
+  cols: [],
+  rows: [],
+  pages: ['A1:J135', 'A136:J200'],
+});
+
+// A break before row 31 made before the sheet was fitted: the pages leave it
+// out, and a drag to the first row does not remove it.
+run = openEditor(null, tall);
+run(`
+  insertBreak('A31');
+  repaintAsTheApp();
+  api.asc_SetPrintScale(1, 3, 100);
+`);
+const fittedWithBreak = { ...fitted1x3, rows: [30] };
+same('fit to 1 x 3 over a break: the pages leave it out', run('fitLayout()'), fittedWithBreak);
+checkNoChange('fit to 1 x 3 over a break: row break dragged to the first row: nothing changes', 'dragRowBreak(67, 0)', 'ns-resize', fittedWithBreak, {
+  gesture: 'dragRowBreak(67, 40)',
+  layout: { fitTo: [0, 0], scale: 96, cols: [], rows: [30, 40], pages: ['A1:J30', 'A31:J40', 'A41:J107', 'A108:J174', 'A175:J200'] },
+});
+
+// 24 columns and 40 rows fitted to two pages across and one down: 82 %, with
+// 12 columns to a page.
+const wide = { rows: 40, cols: 24 };
+const fitted2x1 = { fitTo: [2, 1], scale: 82, cols: [], rows: [], pages: ['A1:L40', 'M1:X40'] };
+run = openFitToEditor(2, 1, wide);
+checkFitToGesture('fit to 2 x 1: column break dragged left: a break there at the scale in use', 'dragColumnBreak(12, 8)', fitted2x1, {
+  fitTo: [0, 0],
+  scale: 82,
+  cols: [8],
+  rows: [],
+  pages: ['A1:H40', 'I1:T40', 'U1:X40'],
+});
+run('undo()');
+checkFitToGesture('fit to 2 x 1: column break dragged right: a break there, the scale at which the page fits', 'dragColumnBreak(12, 15)', fitted2x1, {
+  fitTo: [0, 0],
+  scale: 68,
+  cols: [15],
+  rows: [],
+  pages: ['A1:O40', 'P1:X40'],
+});
+checkSaved('fit to 2 x 1, column break dragged right', { cols: [brk(15, null, 1048575)], rows: [], scale: 68 }, {
+  rowBreaks: null,
+  colBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '15', max: '1048575', man: '1' }] },
+  scale: '68',
+  fitTo: fitToOffXlsx,
+  layout: { fitTo: [0, 0], scale: 68, cols: [15], rows: [], pages: ['A1:O40', 'P1:X40'] },
+});
+
+// A printed range fitted to one page across and two down: the break is for the
+// columns of the range.
+run = openEditor(null, { rows: 150, cols: 10, height: 2600 });
+run(`
+  select('A1:J150');
+  api.asc_ChangePrintArea(Asc.c_oAscChangePrintAreaType.set);
+  repaintAsTheApp();
+  watchLayoutTab();
+  api.asc_SetPrintScale(1, 2, 100);
+`);
+checkFitToGesture('print area fitted to 1 x 2: row break dragged up: a break there at the scale in use', 'dragRowBreak(75, 50)', {
+  fitTo: [1, 2],
+  scale: 86,
+  cols: [],
+  rows: [],
+  pages: ['A1:J75', 'A76:J150'],
+}, {
+  fitTo: [0, 0],
+  scale: 86,
+  cols: [],
+  rows: [50],
+  pages: ['A1:J50', 'A51:J125', 'A126:J150'],
+});
+same('print area fitted to 1 x 2: the break is for the columns of the area', run('breakList(ws().rowBreaks)'), [brk(50, 0, 9)]);
+
+// --- "Fit to" in the other direction only: it stays until the scale has to go down ---
+// One page across and any number down: the scale is the one the columns need,
+// and the pages break at the breaks of rows.
+const fitted1x0 = { fitTo: [1, 0], scale: 99, cols: [], rows: [], pages: ['A1:J65', 'A66:J130', 'A131:J195', 'A196:J200'] };
+const fitted1x0Up = { fitTo: [1, 0], scale: 99, cols: [], rows: [40], pages: ['A1:J40', 'A41:J105', 'A106:J170', 'A171:J200'] };
+run = openFitToEditor(1, 0, tall);
+checkFitToGesture('fit to 1 across: row break dragged up: a break there, "fit to" stays', 'dragRowBreak(65, 40)', fitted1x0, fitted1x0Up);
+checkFitToGesture('fit to 1 across: manual row break dragged down on a page with room: it moves, "fit to" stays', 'dragRowBreak(40, 50)', fitted1x0Up, {
+  fitTo: [1, 0],
+  scale: 99,
+  cols: [],
+  rows: [50],
+  pages: ['A1:J50', 'A51:J115', 'A116:J180', 'A181:J200'],
+});
+checkFitToGesture('fit to 1 across: manual row break dragged to the first row: it is removed, "fit to" stays', 'dragRowBreak(50, 0)', {
+  fitTo: [1, 0],
+  scale: 99,
+  cols: [],
+  rows: [50],
+  pages: ['A1:J50', 'A51:J115', 'A116:J180', 'A181:J200'],
+}, fitted1x0);
+checkFitToGesture('fit to 1 across: row break dragged down past what fits: a break there, the scale at which the page fits', 'dragRowBreak(65, 80)', fitted1x0, {
+  fitTo: [0, 0],
+  scale: 81,
+  cols: [],
+  rows: [80],
+  pages: ['A1:J80', 'A81:J160', 'A161:J200'],
+});
+run('undo()');
+// A break before row 198 splits the last page, rows 196 to 200: dragged past
+// the last row it is removed and the page fits as it is.
+run(`insertBreak('A198');`);
+checkFitToGesture('fit to 1 across: manual row break dragged past the last row, the page fits: it is removed, "fit to" stays', 'dragRowBreak(197, 203)', {
+  fitTo: [1, 0],
+  scale: 99,
+  cols: [],
+  rows: [197],
+  pages: ['A1:J65', 'A66:J130', 'A131:J195', 'A196:J197', 'A198:J200'],
+}, fitted1x0);
+
+// Any number of pages across and one down: the same for a column break.
+const fitted0x1 = { fitTo: [0, 1], scale: 100, cols: [], rows: [], pages: ['A1:J40', 'K1:T40', 'U1:X40'] };
+run = openFitToEditor(0, 1, wide);
+checkFitToGesture('fit to 1 down: column break dragged left: a break there, "fit to" stays', 'dragColumnBreak(10, 7)', fitted0x1, {
+  fitTo: [0, 1],
+  scale: 100,
+  cols: [7],
+  rows: [],
+  pages: ['A1:G40', 'H1:Q40', 'R1:X40'],
+});
+run('undo()');
+checkFitToGesture('fit to 1 down: column break dragged right past what fits: a break there, the scale at which the page fits', 'dragColumnBreak(10, 13)', fitted0x1, {
+  fitTo: [0, 0],
+  scale: 79,
+  cols: [13],
+  rows: [],
+  pages: ['A1:M40', 'N1:X40'],
+});
+
+// --- "Fit to" and a page that fits the paper at no scale ---
+// The wide columns again, fitted to fifteen pages across: dropped past the last
+// column there is no break to write and no scale to lower, so "fit to" stays.
+// Dropped inside, the break is written: "fit to" is off and the scale stays.
+run = openEditor(null, { rows: 40, cols: 24, width: 9000 });
+run(`
+  ws().setColWidth(85, 10, 23);
+  view().changeWorksheet('update', { reinitRanges: true });
+  repaintAsTheApp();
+  watchLayoutTab();
+  api.asc_SetPrintScale(15, 1, 100);
+`);
+const fittedWide = { fitTo: [15, 1], scale: 100, cols: [], rows: [], pages: widePages };
+const wideDragged = { fitTo: [0, 0], scale: 100, cols: [22], rows: [], pages: widePages };
+const wideBreakDragged = { gesture: 'dragColumnBreak(11, 22)', layout: wideDragged };
+same('wide columns fitted to 15 x 1: the pages', run('fitLayout()'), fittedWide);
+checkNoChange('wide columns fitted to 15 x 1: break dragged past the last column: nothing changes', 'dragColumnBreak(11, 25)', 'ew-resize', fittedWide, wideBreakDragged);
+checkFitToGesture('wide columns fitted to 15 x 1: break dragged right past what fits at any scale: a break there, the scale stays', 'dragColumnBreak(11, 22)', fittedWide, wideDragged);
+
+// A break before P made before the sheet was fitted: the pages leave it out,
+// and a drag past the last column does not remove it.
+run = openEditor(null, { rows: 40, cols: 24, width: 9000 });
+run(`
+  ws().setColWidth(85, 10, 23);
+  view().changeWorksheet('update', { reinitRanges: true });
+  insertBreak('P1');
+  repaintAsTheApp();
+  api.asc_SetPrintScale(15, 1, 100);
+`);
+checkNoChange('wide columns fitted to 15 x 1 over a break: break dragged past the last column: nothing changes', 'dragColumnBreak(11, 25)', 'ew-resize', { ...fittedWide, cols: [15] }, wideBreakDragged);
+
+// --- Where two breaks cross: no break to drag ---
+// 20 columns and 200 rows fitted to two pages across and three down: 96 %, with
+// breaks before K, before row 68 and before row 135. The break before K is
+// dragged when pressed 4 px under a crossing, and the one before row 68 when
+// pressed 5 px to its right.
+const grid = { rows: 200, cols: 20, height: 3400 };
+const fitted2x3 = { fitTo: [2, 3], scale: 96, cols: [], rows: [], pages: ['A1:J67', 'K1:T67', 'A68:J134', 'K68:T134', 'A135:J200', 'K135:T200'] };
+const columnNextToCrossing = {
+  gesture: '(scrollTo(0, 0), dragColumnBreak(10, 7, 67))',
+  layout: { fitTo: [0, 0], scale: 96, cols: [7], rows: [], pages: ['A1:G67', 'H1:Q67', 'R1:T67', 'A68:G134', 'H68:Q134', 'R68:T134', 'A135:G200', 'H135:Q200', 'R135:T200'] },
+};
+const rowNextToCrossing = {
+  gesture: '(scrollTo(0, 0), drag(offCrossing(10, 67, 5, 0), offCrossing(10, 40, 5, 4)))',
+  layout: { fitTo: [0, 0], scale: 96, cols: [], rows: [40], pages: ['A1:J40', 'K1:T40', 'A41:J107', 'K41:T107', 'A108:J174', 'K108:T174', 'A175:J200', 'K175:T200'] },
+};
+run = openFitToEditor(2, 3, grid);
+checkFitToGesture('fit to 2 x 3: column break pressed next to a crossing and dragged left: a break there', columnNextToCrossing.gesture, fitted2x3, columnNextToCrossing.layout);
+run('undo()');
+checkFitToGesture('fit to 2 x 3: row break pressed next to a crossing and dragged up: a break there', rowNextToCrossing.gesture, fitted2x3, rowNextToCrossing.layout);
+run('undo()');
+const fromCrossing = [
+  ['pressed and moved one px', 'offCrossing(10, 67, 1, 1)'],
+  ['dragged down to row 81', 'offCrossing(10, 80, 0, 4)'],
+  ['dragged up to row 41', 'offCrossing(10, 40, 0, 4)'],
+  ['dragged right to column N', 'offCrossing(13, 67, 5, 0)'],
+  ['dragged left to column H', 'offCrossing(7, 67, 5, 0)'],
+];
+for (const [moved, to] of fromCrossing) {
+  checkNoChange(`fit to 2 x 3: crossing of two breaks ${moved}: no break there, nothing changes`, `drag(onCrossing(10, 67), ${to})`, NO_BREAK, fitted2x3, columnNextToCrossing);
+}
+checkNoChange('fit to 2 x 3: the lower crossing pressed and moved one px: no break there, nothing changes', 'drag(onCrossing(10, 134), offCrossing(10, 134, 1, 1))', NO_BREAK, fitted2x3, rowNextToCrossing);
+
+// Scrolled to row 68, the break before it is on the top edge of what is shown
+// and the pages over it are out of view. Just under that edge the pointer is
+// on the top corner of a page, and then on its top side: the break there is
+// not the one that page ends at. An undo scrolls back to the selection, so
+// each gesture scrolls first.
+const underTopEdge = [
+  ['top corner of a page pressed and moved one px: no break there', 'drag(offCrossing(10, 67, 0, 1), offCrossing(10, 67, 1, 2))', NO_BREAK],
+  ['top corner of a page dragged down to row 101: no break there', 'drag(offCrossing(10, 67, 0, 1), offCrossing(10, 100, 1, 4))', NO_BREAK],
+  ['top side of a page pressed and moved one px', 'drag(offCrossing(3, 67, 5, 1), offCrossing(3, 67, 5, 2))', 'ns-resize'],
+  ['top side of a page dragged down to row 101', 'drag(offCrossing(3, 67, 5, 1), offCrossing(3, 100, 5, 4))', 'ns-resize'],
+];
+same('fit to 2 x 3, scrolled to row 68: the first column and row shown', run('scrollTo(0, 67), [view().visibleRange.c1, view().visibleRange.r1]'), [0, 67]);
+for (const [pressed, gesture, cursor] of underTopEdge) {
+  checkNoChange(`fit to 2 x 3, scrolled to row 68: ${pressed}, nothing changes`, `(scrollTo(0, 67), ${gesture})`, cursor, fitted2x3, columnNextToCrossing);
+}
+// Scrolled to column K: the same for the left side of a page.
+const besideLeftEdge = [
+  ['left side of a page pressed and moved one px', 'drag(offCrossing(10, 30, 1, 4), offCrossing(10, 30, 2, 4))'],
+  ['left side of a page dragged right to column N', 'drag(offCrossing(10, 30, 1, 4), offCrossing(13, 30, 5, 4))'],
+];
+same('fit to 2 x 3, scrolled to column K: the first column and row shown', run('scrollTo(10, 0), [view().visibleRange.c1, view().visibleRange.r1]'), [10, 0]);
+for (const [pressed, gesture] of besideLeftEdge) {
+  checkNoChange(`fit to 2 x 3, scrolled to column K: ${pressed}, nothing changes`, `(scrollTo(10, 0), ${gesture})`, 'ew-resize', fitted2x3, rowNextToCrossing);
+}
+
+// The same sheet with no "fit to": at 100 % the breaks are before K and before
+// rows 66, 131 and 196.
+const gridPages = ['A1:J65', 'K1:T65', 'A66:J130', 'K66:T130', 'A131:J195', 'K131:T195', 'A196:J200', 'K196:T200'];
+const notFitted = { fitTo: [0, 0], scale: 100, cols: [], rows: [], pages: gridPages };
+const columnDragged = {
+  gesture: 'dragColumnBreak(10, 7, 65)',
+  layout: { fitTo: [0, 0], scale: 100, cols: [7], rows: [], pages: ['A1:G65', 'H1:Q65', 'R1:T65', 'A66:G130', 'H66:Q130', 'R66:T130', 'A131:G195', 'H131:Q195', 'R131:T195', 'A196:G200', 'H196:Q200', 'R196:T200'] },
+};
+run = openEditor(null, grid);
+run('repaintAsTheApp();');
+checkNoChange('crossing of two breaks pressed and moved one px: no break there, nothing changes', 'drag(onCrossing(10, 65), offCrossing(10, 65, 1, 1))', NO_BREAK, notFitted, columnDragged);
+checkNoChange('crossing of two breaks dragged down to row 81: no break there, nothing changes', 'drag(onCrossing(10, 65), offCrossing(10, 80, 0, 4))', NO_BREAK, notFitted, columnDragged);
+
+// --- Undo and redo at another zoom: redo gives the sheet that was saved ---
+// The desktop editor with the app around it
+// (scripts/sdkjs-desktop-test-harness.mjs), for Ctrl+S, Ctrl+Z, Ctrl+Y and the
+// autosave. 21 columns and 40 rows fitted to two pages across and one down:
+// "fit to" computes 94 % at a zoom of 100 % and 93 % at one of 25 %.
+run = openCellEditor({ sdkjsRoot, width: 2000, height: 1400, desktop: true });
+installDesktopApp(run, 'cell');
+run(HELPERS);
+run(`
+  api.collaborativeEditing.handlers.add('sendChanges', function () { api._onSaveChanges.apply(api, arguments); });
+  // The autosave as the timer of sdkjs runs it, without its waits.
+  api.autoSaveGap = 1;
+  api.autoSaveGapFast = 0;
+  api.intervalWaitAutoSave = 0;
+  function autosave() {
+    api._autoSave();
+    api._autoSave();
+  }
+  fill(40, 21);
+  api.asc_SetSheetViewType(Asc.c_oAscESheetViewType.pageBreakPreview);
+  repaintAsTheApp();
+  watchLayoutTab();
+  api.asc_SetPrintScale(2, 1, 100);
+`);
+const fittedAt100 = { fitTo: [2, 1], scale: 94, cols: [], rows: [], pages: ['A1:J40', 'K1:T40', 'U1:U40'] };
+const fittedAt25 = { fitTo: [2, 1], scale: 93, cols: [], rows: [], pages: ['A1:K40', 'L1:U40'] };
+const draggedAt100 = { fitTo: [0, 0], scale: 94, cols: [8], rows: [], pages: ['A1:H40', 'I1:R40', 'S1:U40'] };
+same('fit to 2 x 1, zoom: the pages', run('fitLayout()'), fittedAt100);
+run('dragColumnBreak(10, 8); save();');
+same('fit to 2 x 1, zoom: column break dragged left and saved', run('[fitLayout(), modified()]'), [draggedAt100, UNCHANGED]);
+const savedAfterDrag = run('api.asc_nativeGetFile()');
+run('zoom(0.25); api.asc_Undo();');
+same('fit to 2 x 1, zoom: undo at 25 %: "fit to" is back with the scale it computes there', run('[fitLayout(), modified()]'), [fittedAt25, CHANGED]);
+same('fit to 2 x 1, zoom: undo at 25 %: the layout tab shows it', run('layoutTab'), [...fittedAt25.fitTo, fittedAt25.scale]);
+same('fit to 2 x 1, zoom: undo at 25 %: the pages computed again leave the redo', run('historyState().canRedo'), true);
+run('autosave(); api.asc_Redo(); zoom(1);');
+same('fit to 2 x 1, zoom: redo: the sheet that was saved, and it says so', run('[fitLayout(), modified(), api.asc_isDocumentModified()]'), [draggedAt100, UNCHANGED, false]);
+same('fit to 2 x 1, zoom: redo: the layout tab shows it', run('layoutTab'), [...draggedAt100.fitTo, draggedAt100.scale]);
+run('autosave()');
+same('fit to 2 x 1, zoom: redo, autosaved: the same', run('[fitLayout(), modified()]'), [draggedAt100, UNCHANGED]);
+same('fit to 2 x 1, zoom: the file that was saved has that sheet', openEditor(savedAfterDrag)('fitLayout()'), draggedAt100);
+same('fit to 2 x 1, zoom: what the app was asked to write', run('takeSaveFaults()'), []);
+checkSaved('fit to 2 x 1, undone and redone at another zoom', { cols: [brk(8, null, 1048575)], rows: [], scale: 94 }, {
+  rowBreaks: null,
+  colBreaks: { count: '1', manualBreakCount: '1', breaks: [{ id: '8', max: '1048575', man: '1' }] },
+  scale: '94',
+  fitTo: fitToOffXlsx,
+  layout: draggedAt100,
+});
+
 // --- The xlsx that x2t writes from the saved workbooks ---
 xlsxChecks.unshift({
   label: 'moved breaks',
@@ -481,7 +917,7 @@ if (x2tDir) {
   console.log('note: no x2t folder given, the xlsx itself is not written');
 }
 
-function checkXlsx({ label, bin, rowBreaks, colBreaks, scale }) {
+function checkXlsx({ label, bin, rowBreaks, colBreaks, scale, fitTo }) {
   const workDir = mkdtempSync(path.join(os.tmpdir(), 'page-break-drag-'));
   const binFile = path.join(workDir, 'Editor.bin');
   const xlsx = path.join(workDir, 'saved.xlsx');
@@ -493,6 +929,19 @@ function checkXlsx({ label, bin, rowBreaks, colBreaks, scale }) {
   const pageSetup = sheetXml.match(/<pageSetup\b[^>]*>/);
   const written = pageSetup && pageSetup[0].match(/\bscale="([^"]*)"/);
   same('xlsx, ' + label + ': pageSetup scale', written && written[1], scale);
+  if (fitTo) same('xlsx, ' + label + ': "fit to"', fitToOf(sheetXml), fitTo);
+}
+
+// "Fit to" as the xlsx has it: fitToPage of sheetPr/pageSetUpPr, which turns it
+// on, and the pages across and down of pageSetup.
+function fitToOf(sheetXml) {
+  const sheetPr = sheetXml.match(/<sheetPr\b[\s\S]*?<\/sheetPr>/);
+  const pageSetUpPr = sheetPr && sheetPr[0].match(/<pageSetUpPr\b[^>]*>/);
+  const pageSetup = sheetXml.match(/<pageSetup\b[^>]*>/);
+  return {
+    ...attributes(pageSetUpPr ? pageSetUpPr[0] : '', ['fitToPage']),
+    ...attributes(pageSetup ? pageSetup[0] : '', ['fitToWidth', 'fitToHeight']),
+  };
 }
 
 // The counts of a rowBreaks or colBreaks element and the id, min, max, man and pt of each brk.

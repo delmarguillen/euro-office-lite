@@ -1,0 +1,47 @@
+Origin: own
+
+diff --git a/cell/Local/api.js b/cell/Local/api.js
+index 8b24216..6a6d081 100644
+--- a/cell/Local/api.js
++++ b/cell/Local/api.js
+@@ -123,6 +123,10 @@ var c_oAscError = Asc.c_oAscError;
+ 		//is cell editor active - try to close
+ 		this.asc_closeCellEditor();
+ 
++		// A save that is refused is over: left as the user's, the next autosave would write the file.
++		if (true !== this.canSave || !this._saveLocalCheck())
++			return;
++
+ 		var t = this;
+ 		if (true !== isNoUserSave)
+ 			this.IsUserSave = true;
+diff --git a/slide/Local/api.js b/slide/Local/api.js
+index b5e9861..60bf7aa 100644
+--- a/slide/Local/api.js
++++ b/slide/Local/api.js
+@@ -110,6 +110,10 @@ Asc['asc_docs_api'].prototype.asc_Save = function (isNoUserSave, isSaveAs, isRes
+     if (!isResaveAttack && !isSaveAs && !this.asc_isDocumentCanSave())
+         return;
+ 
++	// A save that is refused is over: left as the user's, the next autosave would write the file.
++	if (true !== this.canSave || !this._saveLocalCheck())
++		return;
++
+     if (true !== isNoUserSave)
+         this.IsUserSave = true;
+ 	
+diff --git a/word/Local/api.js b/word/Local/api.js
+index f4ef7e4..48773d4 100644
+--- a/word/Local/api.js
++++ b/word/Local/api.js
+@@ -150,6 +150,10 @@ Asc['asc_docs_api'].prototype.asc_Save = function (isNoUserSave, isSaveAs, isRes
+ 	if (!isResaveAttack && !isSaveAs && !this.asc_isDocumentCanSave())
+ 		return;
+ 
++	// A save that is refused is over: left as the user's, the next autosave would write the file.
++	if (true !== this.canSave || !this._saveLocalCheck())
++		return;
++
+     if (true !== isNoUserSave)
+         this.IsUserSave = true;
+ 	

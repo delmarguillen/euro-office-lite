@@ -1,0 +1,45 @@
+Origin: own
+
+diff --git a/word/Editor/History.js b/word/Editor/History.js
+index b3bcfb4..4658af8 100644
+--- a/word/Editor/History.js
++++ b/word/Editor/History.js
+@@ -335,8 +335,12 @@ CHistory.prototype =
+         this.CanNotAddChanges = false;
+ 		this.CollectChanges   = false;
+ 
++		// Asked first: Set_SavedIndex moves UserSavedIndex down to the current point.
++		var bDropsUserSave = this.newPointDropsUserSave();
+ 		if (null !== this.SavedIndex && this.Index < this.SavedIndex)
+             this.Set_SavedIndex(this.Index);
++		if (bDropsUserSave)
++			this.forgetUserSave();
+ 
+         this.ClearAdditional();
+ 
+@@ -1142,6 +1146,25 @@ CHistory.prototype =
+ 		if (needOn)
+ 			this.Document.TurnOn_InterfaceEvents();
+ 	};
++
++	// What UserSavedIndex holds once the point of the user's save is gone: the index of no point.
++	var c_nUserSavedPointDropped = -2;
++
++	// A new point drops the points after the current one. With the point of the user's save among
++	// them nothing leads back to what was saved. The autosave moves SavedIndex down with every undo,
++	// so SavedIndex alone does not tell.
++	CHistory.prototype.newPointDropsUserSave = function()
++	{
++		if (null === this.UserSavedIndex)
++			return false;
++		return this.Index < this.UserSavedIndex;
++	};
++
++	CHistory.prototype.forgetUserSave = function()
++	{
++		this.UserSavedIndex = c_nUserSavedPointDropped;
++	};
++
+ CHistory.prototype.ClearAdditional = function()
+ {
+ 	if (this.Index >= 0)

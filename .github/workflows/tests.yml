@@ -30,6 +30,7 @@ on:
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/sdkjs-cell-test-harness.mjs'
+      - 'scripts/sdkjs-desktop-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
       - 'scripts/check-budget.mjs'
       - 'scripts/test-check-budget.mjs'
@@ -39,6 +40,7 @@ on:
       - 'scripts/get-x2t-ci.*'
       - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
+      - 'src/editor-patches.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
   pull_request:
@@ -65,6 +67,7 @@ on:
       - 'scripts/bridge-test-harness.mjs'
       - 'scripts/sdkjs-word-test-harness.mjs'
       - 'scripts/sdkjs-cell-test-harness.mjs'
+      - 'scripts/sdkjs-desktop-test-harness.mjs'
       - 'scripts/spell-languages.mjs'
       - 'scripts/check-budget.mjs'
       - 'scripts/test-check-budget.mjs'
@@ -74,6 +77,7 @@ on:
       - 'scripts/get-x2t-ci.*'
       - 'scripts/*msix*.ps1'
       - 'src/bridge.js'
+      - 'src/editor-patches.js'
       - 'src/font-patches.js'
       - '.github/workflows/tests.yml'
   workflow_dispatch:
@@ -431,6 +435,12 @@ jobs:
 
       - name: Page break drag tests
         run: node scripts/test-sdkjs-page-break-drag.mjs
+
+      - name: Sheet changes after save and undo tests
+        run: node scripts/test-sdkjs-sheet-undo-after-save.mjs
+
+      - name: Document and presentation changes after save and undo tests
+        run: node scripts/test-sdkjs-document-undo-after-save.mjs
 
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs

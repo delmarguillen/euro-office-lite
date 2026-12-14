@@ -1,0 +1,50 @@
+Origin: own
+
+diff --git a/word/Editor/History.js b/word/Editor/History.js
+index 4658af8..529c944 100644
+--- a/word/Editor/History.js
++++ b/word/Editor/History.js
+@@ -1165,6 +1165,26 @@ CHistory.prototype =
+ 		this.UserSavedIndex = c_nUserSavedPointDropped;
+ 	};
+ 
++	// The point of the user's save when it is among the points after the current one, which
++	// SaveRedoPoints sets aside.
++	CHistory.prototype.userSaveSetAside = function()
++	{
++		if (!this.newPointDropsUserSave())
++			return null;
++		return this.UserSavedIndex;
++	};
++
++	// The points set aside are back, the one of the user's save among them. A save made since then
++	// stays the user's save.
++	CHistory.prototype.putBackUserSave = function(nUserSavedIndex)
++	{
++		if (null === nUserSavedIndex)
++			return;
++		if (c_nUserSavedPointDropped !== this.UserSavedIndex)
++			return;
++		this.UserSavedIndex = nUserSavedIndex;
++	};
++
+ CHistory.prototype.ClearAdditional = function()
+ {
+ 	if (this.Index >= 0)
+@@ -1322,6 +1342,8 @@ CHistory.prototype.SaveRedoPoints = function()
+ 	{
+ 		arrData.push(this.Points[nIndex]);
+ 	}
++	// The point made while they are aside drops the point of the user's save.
++	arrData.UserSavedIndex = this.userSaveSetAside();
+ };
+ CHistory.prototype.PopRedoPoints = function()
+ {
+@@ -1334,6 +1356,7 @@ CHistory.prototype.PopRedoPoints = function()
+ 	{
+ 		this.Points[this.Index + nIndex + 1] = arrPoints[nIndex];
+ 	}
++	this.putBackUserSave(arrPoints.UserSavedIndex);
+ 
+ 	this.StoredData.length = this.StoredData.length - 1;
+ };
