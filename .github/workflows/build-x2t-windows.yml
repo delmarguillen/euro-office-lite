@@ -36,7 +36,7 @@ on:
   # workflow_dispatch only works from the default branch: a push to this branch
   # builds twice.
   push:
-    branches: [feat/173-x2t-own4-keep-with-next]
+    branches: [feat/155-x2t-own3]
 
 permissions:
   contents: read
