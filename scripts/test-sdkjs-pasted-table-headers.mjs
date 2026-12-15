@@ -22,6 +22,7 @@ const data = template(`
   row(1, ['Data', '1', '2', '3']);
   // Formulas are pasted in a second pass. A header takes the calculated text.
   row(4, ['New', 'City', 'Item', '="Cost"']);
+  row(5, ['New', 'City', 'Item', 'Cost']);
   ws().autoFilters.addAutoFilter('TableStyleLight1', new Asc.Range(1, 0, 3, 1), true);
   api.asc_nativeGetFile();
 `);
@@ -50,7 +51,7 @@ function checkPaste(label, paste, expected) {
     }
   `);
   same(label + ' before paste', run(headers), before);
-  run(paste);
+  paste(run);
   same(label + ' cells and table names', run(headers), expected);
   for (const action of ['saveAs', 'exportCopy']) {
     run(action + '()');
@@ -64,16 +65,32 @@ function checkPaste(label, paste, expected) {
   same(label + ' redo', run(headers), expected);
 }
 
-checkPaste('Text starting in the table', `
-  select('B1');
-  api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Text, 'City\\tItem\\tCost');
-`, [['Label', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
+checkPaste('Text starting in the table', function (run) {
+  run(`
+    select('B1');
+    api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Text, 'City\\tItem\\tCost');
+  `);
+}, [['Label', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
 
-checkPaste('Internal copy starting outside the table', `
-  select('A5:D5');
-  var copy = AscCommonExcel.g_clipboardExcel.copyProcessor.getBinaryForCopy(ws(), view().objectRender);
-  select('A1');
-  api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Internal, copy);
-`, [['New', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
+// Copy the same row from outside the table with just A1 selected. Only the
+// formula needs recalculation before the table reads D1 and replaces it with text.
+function checkInternalCopy(label, row, isFormula) {
+  checkPaste(label, function (run) {
+    const source = run(`
+      var cell = ws().getRange2('D${row}');
+      [cell.isFormula(), cell.getValueWithFormat()]
+    `);
+    same(label + ' source', source, [isFormula, 'Cost']);
+    run(`
+      select('A${row}:D${row}');
+      var copy = AscCommonExcel.g_clipboardExcel.copyProcessor.getBinaryForCopy(ws(), view().objectRender);
+      select('A1');
+      api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Internal, copy);
+    `);
+  }, [['New', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
+}
+
+checkInternalCopy('Internal copy of literal Cost', 6, false);
+checkInternalCopy('Internal copy of formula ="Cost"', 5, true);
 
 finish();
