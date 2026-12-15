@@ -86,8 +86,50 @@ def keep_fixtures():
     docx("keep-after-start.docx", w_p("Start") + KEEP_BODY, KEEP_STYLES)
 
 
+# PPTX themes
+
+
+A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+# Colours no default theme of x2t has, one set for the slides and one for the notes,
+# so that a test can tell which theme a master ended up with.
+THEMES = {
+    "ppt/theme/theme1.xml": ("Slide Theme", ["10203A", "F1F2E3", "203040", "E4E5D6",
+                                             "C00001", "C00002", "C00003", "C00004", "C00005", "C00006", "C00007", "C00008"]),
+    "ppt/theme/theme2.xml": ("Notes Theme", ["0A1020", "E3F1F2", "402030", "D6E4E5",
+                                             "00C001", "00C002", "00C003", "00C004", "00C005", "00C006", "00C007", "00C008"]),
+}
+COLOUR_SLOTS = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                "hlink", "folHlink"]
+
+
+def recolour_themes(name):
+    """Gives the themes of the fixture NAME the names and colours of THEMES; the rest stays as it is."""
+    import re
+    path = os.path.join(FIXTURES, name)
+    with zipfile.ZipFile(path) as package:
+        parts = [(info, package.read(info.filename)) for info in package.infolist()]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as package:
+        for info, data in parts:
+            if info.filename in THEMES:
+                theme_name, colours = THEMES[info.filename]
+                scheme = "".join(f'<a:{slot}><a:srgbClr val="{colour}"/></a:{slot}>'
+                                 for slot, colour in zip(COLOUR_SLOTS, colours))
+                text = data.decode("utf-8")
+                text = re.sub(r'(<a:theme [^>]*\bname=")[^"]*"', r'\g<1>' + theme_name + '"', text, count=1)
+                text = re.sub(r"<a:clrScheme [^>]*>.*?</a:clrScheme>",
+                              f'<a:clrScheme name="{theme_name} Colours">{scheme}</a:clrScheme>', text, count=1, flags=re.S)
+                data = text.encode("utf-8")
+            package.writestr(info, data)
+
+
+def notes_fixtures():
+    # Made once by python-pptx 1.0 ("Title and Content" slide with notes); only its themes are rewritten here.
+    recolour_themes("notes-python-pptx.pptx")
+
+
 GROUPS = {
     "keep": keep_fixtures,
+    "notes": notes_fixtures,
 }
 
 

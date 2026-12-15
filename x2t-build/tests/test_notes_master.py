@@ -14,11 +14,20 @@ The fixtures, each with one slide and the speaker notes "Note":
     passes also without the patch (from Euro-Office/core#472);
   - notes-python-pptx.pptx: a "Title and Content" slide with notes, as
     python-pptx 1.0 writes it; its Editor.bin loses the notes master too.
+The themes of notes-python-pptx.pptx have names and colours of their own (see
+make_fixtures.py), so that the theme a master ends up with can be told apart.
 Each is opened the way of the app, through Editor.bin, and saved as PPTX and
 as ODP. The checks:
   - PPTX: the notes slide has the text and uses notesMaster1.xml, which
-    presentation.xml lists; the theme of the notes master is a part of the
-    package with a content type;
+    presentation.xml lists; each slide master and the notes master has one
+    theme, a part of the package, and the notes master shares none with a
+    slide master; the slide master of notes-python-pptx.pptx keeps the name
+    and colours of the theme of the file; where Editor.bin has no notes
+    master, the theme of the notes master is a new part, after the slide
+    themes, used by the notes master alone and with other colours than the
+    slides; each theme, slide master, notes master and notes slide has an
+    Override with its exact content type, and each such Override names a
+    part of the package;
   - ODP: the slide has <presentation:notes> with the text.
 
 Usage: test_notes_master.py X2T_DIR [WORK_DIR]
@@ -44,7 +53,21 @@ OFFICE = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
 THEME_REL = R + "/theme"
 NOTES_MASTER_REL = R + "/notesMaster"
 FORMAT = {"bin": 8192, "pptx": 129, "odp": 131}
-CASES = ["notes-bareframe.odp", "notesmaster-bareframe.odp", "notes-python-pptx.pptx"]
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+SLIDE_MASTER_REL = R + "/slideMaster"
+# new_notes_theme: Editor.bin has no notes master, so the notes master is made on saving and needs
+# a theme of its own; slide_theme: the theme of the fixture the slide master has to keep.
+CASES = {
+    "notes-bareframe.odp": {"new_notes_theme": True, "slide_theme": None},
+    "notesmaster-bareframe.odp": {"new_notes_theme": False, "slide_theme": None},
+    "notes-python-pptx.pptx": {"new_notes_theme": True, "slide_theme": "ppt/theme/theme1.xml"},
+}
+CONTENT_TYPES = {
+    "ppt/theme/": "application/vnd.openxmlformats-officedocument.theme+xml",
+    "ppt/slideMasters/": "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml",
+    "ppt/notesMasters/": "application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml",
+    "ppt/notesSlides/": "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml",
+}
 NOTE = "Note"
 
 
@@ -81,8 +104,36 @@ def rel_targets(package, part, rel_type):
             for rel in root.iter("{%s}Relationship" % REL) if rel.get("Type") == rel_type]
 
 
-def pptx_problem(pptx):
-    """"" when the notes slide, its notes master and its theme are right, else what is wrong."""
+def theme_properties(package, part):
+    """(name, colours) of the theme PART: what a master takes from its theme."""
+    theme = etree.fromstring(package.read(part))
+    scheme = theme.find(".//{%s}clrScheme" % A)
+    colours = []
+    for slot in scheme if scheme is not None else []:
+        colour = slot[0] if len(slot) else None
+        colours.append((etree.QName(slot).localname,
+                        None if colour is None else colour.get("val") if colour.get("lastClr") is None else colour.get("lastClr")))
+    return theme.get("name"), colours
+
+
+def content_type_problem(package):
+    """"" when each part of a kind in CONTENT_TYPES has an Override with its exact type, and each such
+    Override names a part of the package, else what is wrong."""
+    names = set(package.namelist())
+    overrides = {o.get("PartName").lstrip("/"): o.get("ContentType")
+                 for o in etree.fromstring(package.read("[Content_Types].xml")).iter("{%s}Override" % CT)}
+    wrong = []
+    for prefix, content_type in CONTENT_TYPES.items():
+        for part in sorted(n for n in names | set(overrides) if n.startswith(prefix) and n.endswith(".xml")):
+            if part not in names:
+                wrong.append(f"Override for {part}, which is not in the package")
+            elif overrides.get(part) != content_type:
+                wrong.append(f"{part} has the content type {overrides.get(part)}")
+    return "; ".join(wrong)
+
+
+def pptx_problem(pptx, case):
+    """"" when the notes slide, the masters, their themes and the content types are right, else what is wrong."""
     package = zipfile.ZipFile(pptx)
     names = package.namelist()
     notes = "ppt/notesSlides/notesSlide1.xml"
@@ -102,11 +153,43 @@ def pptx_problem(pptx):
     themes = rel_targets(package, master, THEME_REL)
     if len(themes) != 1 or themes[0] not in names:
         return f"the theme of the notes master is {themes}"
-    overrides = {o.get("PartName") for o in etree.fromstring(package.read("[Content_Types].xml")).iter("{%s}Override" % CT)}
-    missing = [part for part in (notes, master, themes[0]) if "/" + part not in overrides]
-    if missing:
-        return f"no content type for {missing}"
-    return ""
+    notes_theme = themes[0]
+    slide_masters = rel_targets(package, "ppt/presentation.xml", SLIDE_MASTER_REL)
+    if not slide_masters:
+        return "presentation.xml lists no slide master"
+    slide_themes = []
+    for slide_master in slide_masters:
+        themes = rel_targets(package, slide_master, THEME_REL)
+        if len(themes) != 1 or themes[0] not in names:
+            return f"the theme of {slide_master} is {themes}"
+        slide_themes.append(themes[0])
+    if notes_theme in slide_themes:
+        return f"the notes master shares the theme {notes_theme} of a slide master"
+    source = CASES[case]
+    if source["slide_theme"]:
+        # The slide master has to keep the theme of the file, not take the one of the notes.
+        want = theme_properties(zipfile.ZipFile(os.path.join(FIXTURES, case)), source["slide_theme"])
+        found = theme_properties(package, slide_themes[0])
+        if found != want:
+            return f"the slide theme {slide_themes[0]} is {found[0]} {dict(found[1])}, not {want[0]} {dict(want[1])}"
+    if source["new_notes_theme"]:
+        # Without a notes master in Editor.bin the notes master gets a default theme in a part of its
+        # own: after the themes of the binary, used by nothing else, and not the colours of the slides.
+        users = [rels for rels in names if rels.endswith(".rels") and any(
+            posixpath.normpath(posixpath.join(posixpath.dirname(posixpath.dirname(rels)), rel.get("Target"))) == notes_theme
+            for rel in etree.fromstring(package.read(rels)).iter("{%s}Relationship" % REL))]
+        if users != ["ppt/notesMasters/_rels/notesMaster1.xml.rels"]:
+            return f"{notes_theme} is used by {users}, not only by the notes master"
+        if theme_number(notes_theme) <= max(theme_number(t) for t in slide_themes):
+            return f"the notes theme {notes_theme} is not a new part after the slide themes {slide_themes}"
+        if any(theme_properties(package, t)[1] == theme_properties(package, notes_theme)[1] for t in slide_themes):
+            return f"the notes theme {notes_theme} has the colours of a slide theme"
+    return content_type_problem(package)
+
+
+def theme_number(part):
+    """N of ppt/theme/themeN.xml."""
+    return int(posixpath.basename(part)[len("theme"):-len(".xml")])
 
 
 def odp_problem(odp):
@@ -134,7 +217,7 @@ def main():
         editor_bin = os.path.join(folder, "open", "Editor.bin")
         os.makedirs(os.path.dirname(editor_bin), exist_ok=True)
         opened = convert(x2t_dir, os.path.join(FIXTURES, name), editor_bin)
-        for ext, check in (("pptx", pptx_problem), ("odp", odp_problem)):
+        for ext, check in (("pptx", lambda out: pptx_problem(out, name)), ("odp", odp_problem)):
             # Each save gets its own folder, so that none sees what another one unpacked.
             out = os.path.join(folder, ext, "result." + ext)
             os.makedirs(os.path.dirname(out), exist_ok=True)
