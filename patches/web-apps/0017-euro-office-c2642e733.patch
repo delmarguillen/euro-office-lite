@@ -1,0 +1,422 @@
+Origin: https://github.com/Euro-Office/web-apps/pull/422 (c2642e733701d6d8c21aa71ac704f2b144c3a534)
+Application changes only. The pinned web-apps test suite predates the Metric tests extended by the PR.
+
+diff --git a/apps/common/main/lib/controller/ReviewChanges.js b/apps/common/main/lib/controller/ReviewChanges.js
+index 3731a9b253..f69adcf037 100644
+--- a/apps/common/main/lib/controller/ReviewChanges.js
++++ b/apps/common/main/lib/controller/ReviewChanges.js
+@@ -474,11 +474,11 @@ define([
+                         if (value.Get_SpacingBeforeAutoSpacing())
+                             proptext += (me.textSpacingBefore + ' ' + me.textAuto +cmm);
+                         else if (value.Get_SpacingBefore() !== undefined)
+-                            proptext += (me.textSpacingBefore + ' ' + Common.Utils.Metric.fnRecalcFromMM(value.Get_SpacingBefore()).toFixed(2) + ' ' + Common.Utils.Metric.getCurrentMetricName() + cmm);
++                            proptext += (me.textSpacingBefore + ' ' + Common.Utils.Metric.fnRecalcSpacingFromMM(value.Get_SpacingBefore()).toFixed(2) + ' ' + Common.Utils.Metric.getSpacingMetricName() + cmm);
+                         if (value.Get_SpacingAfterAutoSpacing())
+                             proptext += (me.textSpacingAfter + ' ' + me.textAuto +cmm);
+                         else if (value.Get_SpacingAfter() !== undefined)
+-                            proptext += (me.textSpacingAfter + ' ' + Common.Utils.Metric.fnRecalcFromMM(value.Get_SpacingAfter()).toFixed(2) + ' ' + Common.Utils.Metric.getCurrentMetricName() + cmm);
++                            proptext += (me.textSpacingAfter + ' ' + Common.Utils.Metric.fnRecalcSpacingFromMM(value.Get_SpacingAfter()).toFixed(2) + ' ' + Common.Utils.Metric.getSpacingMetricName() + cmm);
+                         if (value.Get_WidowControl())
+                             proptext += ((value.Get_WidowControl() ? me.textWidow : me.textNoWidow) + cmm);
+                         if (value.Get_Tabs() !== undefined)
+diff --git a/apps/common/main/lib/util/utils.js b/apps/common/main/lib/util/utils.js
+index 83073c747d..f224089fb3 100644
+--- a/apps/common/main/lib/util/utils.js
++++ b/apps/common/main/lib/util/utils.js
+@@ -569,6 +569,35 @@ define([], function () {
+         me.currentMetric = me.c_MetricUnits.pt;
+         me.metricName = ['Cm', 'Pt', 'Inch'];
+         me.defaultMetric = me.c_MetricUnits.cm;
++        me.spacingMetric = null; // null: paragraph spacing uses the current metric
++
++        function recalcToMM(value, metric) {
++            // value in pt/cm/inch. need to convert to mm
++            if (value !== null && value !== undefined) {
++                switch (metric) {
++                    case me.c_MetricUnits.cm:
++                        return value * 10;
++                    case me.c_MetricUnits.pt:
++                        return value * 25.4 / 72.0;
++                    case me.c_MetricUnits.inch:
++                        return value * 25.4;
++                }
++            }
++            return value;
++        }
++
++        function recalcFromMM(value, metric) {
++            // value in mm. need to convert to pt/cm/inch
++            switch (metric) {
++                case me.c_MetricUnits.cm:
++                    return parseFloat((value / 10.).toFixed(4));
++                case me.c_MetricUnits.pt:
++                    return parseFloat((value * 72.0 / 25.4).toFixed(3));
++                case me.c_MetricUnits.inch:
++                    return parseFloat((value / 25.4).toFixed(3));
++            }
++            return value;
++        }
+ 
+         return {
+             c_MetricUnits: me.c_MetricUnits,
+@@ -601,31 +630,32 @@ define([], function () {
+             },
+ 
+             fnRecalcToMM: function (value) {
+-                // value in pt/cm/inch. need to convert to mm
+-                if (value !== null && value !== undefined) {
+-                    switch (me.currentMetric) {
+-                        case me.c_MetricUnits.cm:
+-                            return value * 10;
+-                        case me.c_MetricUnits.pt:
+-                            return value * 25.4 / 72.0;
+-                        case me.c_MetricUnits.inch:
+-                            return value * 25.4;
+-                    }
+-                }
+-                return value;
++                return recalcToMM(value, me.currentMetric);
+             },
+ 
+             fnRecalcFromMM: function (value) {
+-                // value in mm. need to convert to pt/cm/inch
+-                switch (me.currentMetric) {
+-                    case me.c_MetricUnits.cm:
+-                        return parseFloat((value / 10.).toFixed(4));
+-                    case me.c_MetricUnits.pt:
+-                        return parseFloat((value * 72.0 / 25.4).toFixed(3));
+-                    case me.c_MetricUnits.inch:
+-                        return parseFloat((value / 25.4).toFixed(3));
+-                }
+-                return value;
++                return recalcFromMM(value, me.currentMetric);
++            },
++
++            // paragraph spacing before and after can have its own unit, e.g. pt while the rest is in cm
++            setSpacingMetric: function (value) {
++                me.spacingMetric = (value === undefined) ? null : value;
++            },
++
++            getSpacingMetric: function () {
++                return (me.spacingMetric !== null) ? me.spacingMetric : me.currentMetric;
++            },
++
++            getSpacingMetricName: function () {
++                return this.getMetricName(this.getSpacingMetric());
++            },
++
++            fnRecalcSpacingToMM: function (value) {
++                return recalcToMM(value, this.getSpacingMetric());
++            },
++
++            fnRecalcSpacingFromMM: function (value) {
++                return recalcFromMM(value, this.getSpacingMetric());
+             }
+         }
+     })();
+diff --git a/apps/documenteditor/main/app/controller/Main.js b/apps/documenteditor/main/app/controller/Main.js
+index 62d4c749eb..9ccb635cea 100644
+--- a/apps/documenteditor/main/app/controller/Main.js
++++ b/apps/documenteditor/main/app/controller/Main.js
+@@ -2035,6 +2035,13 @@ define([
+                 (value===undefined) && (value = Common.Utils.Metric.getDefaultMetric());
+                 Common.Utils.Metric.setCurrentMetric(value);
+                 Common.Utils.InternalSettings.set("de-settings-unit", value);
++                this.applySpacingMetric();
++            },
++
++            applySpacingMetric: function() {
++                var value = Common.localStorage.getBool("de-settings-spacing-pt");
++                Common.Utils.InternalSettings.set("de-settings-spacing-pt", value);
++                Common.Utils.Metric.setSpacingMetric(value ? Common.Utils.Metric.c_MetricUnits.pt : null);
+             },
+ 
+             applyModeEditorElements: function() {
+@@ -2937,6 +2944,7 @@ define([
+                 value = (value!==null) ? parseInt(value) : Common.Utils.Metric.getDefaultMetric();
+                 Common.Utils.Metric.setCurrentMetric(value);
+                 Common.Utils.InternalSettings.set("de-settings-unit", value);
++                this.applySpacingMetric();
+                 this.api.asc_SetDocumentUnits((value==Common.Utils.Metric.c_MetricUnits.inch) ? Asc.c_oAscDocumentUnits.Inch : ((value==Common.Utils.Metric.c_MetricUnits.pt) ? Asc.c_oAscDocumentUnits.Point : Asc.c_oAscDocumentUnits.Millimeter));
+                 this.getApplication().getController('RightMenu').updateMetricUnit();
+                 this.getApplication().getController('Toolbar').getView().updateMetricUnit();
+diff --git a/apps/documenteditor/main/app/controller/PageLayout.js b/apps/documenteditor/main/app/controller/PageLayout.js
+index ea13f85931..30e7336200 100644
+--- a/apps/documenteditor/main/app/controller/PageLayout.js
++++ b/apps/documenteditor/main/app/controller/PageLayout.js
+@@ -287,7 +287,7 @@ define([
+             onNumSpacingBeforeChange: function(field, newValue, oldValue, eOpts){
+                 if (this.api)  {
+                     var num = field.getNumberValue();
+-                    this._state.LineSpacingBefore = (num<0) ? -1 : Common.Utils.Metric.fnRecalcToMM(num);
++                    this._state.LineSpacingBefore = (num<0) ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(num);
+                     this.api.put_LineSpacingBeforeAfter(0, this._state.LineSpacingBefore);
+                 }
+             },
+@@ -295,7 +295,7 @@ define([
+             onNumSpacingAfterChange: function(field, newValue, oldValue, eOpts){
+                 if (this.api){
+                     var num = field.getNumberValue();
+-                    this._state.LineSpacingAfter = (num<0) ? -1 : Common.Utils.Metric.fnRecalcToMM(num);
++                    this._state.LineSpacingAfter = (num<0) ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(num);
+                     this.api.put_LineSpacingBeforeAfter(1, this._state.LineSpacingAfter);
+                 }
+             },
+@@ -350,14 +350,14 @@ define([
+                 if ( Math.abs(this._state.LineSpacingBefore-before)>0.001 ||
+                     (this._state.LineSpacingBefore===null || before===null)&&(this._state.LineSpacingBefore!==before)) {
+ 
+-                    this.toolbar.numSpacingBefore.setValue((before !== null) ? ((before<0) ? before : Common.Utils.Metric.fnRecalcFromMM(before) ) : '', true);
++                    this.toolbar.numSpacingBefore.setValue((before !== null) ? ((before<0) ? before : Common.Utils.Metric.fnRecalcSpacingFromMM(before) ) : '', true);
+                     this._state.LineSpacingBefore=before;
+                 }
+ 
+                 if ( Math.abs(this._state.LineSpacingAfter-after)>0.001 ||
+                     (this._state.LineSpacingAfter===null || after===null)&&(this._state.LineSpacingAfter!==after)) {
+ 
+-                    this.toolbar.numSpacingAfter.setValue((after !== null) ? ((after<0) ? after : Common.Utils.Metric.fnRecalcFromMM(after) ) : '', true);
++                    this.toolbar.numSpacingAfter.setValue((after !== null) ? ((after<0) ? after : Common.Utils.Metric.fnRecalcSpacingFromMM(after) ) : '', true);
+                     this._state.LineSpacingAfter=after;
+                 }
+             }
+diff --git a/apps/documenteditor/main/app/view/FileMenuPanels.js b/apps/documenteditor/main/app/view/FileMenuPanels.js
+index 955c1a2df8..06146bc3a1 100644
+--- a/apps/documenteditor/main/app/view/FileMenuPanels.js
++++ b/apps/documenteditor/main/app/view/FileMenuPanels.js
+@@ -427,6 +427,10 @@ define([], function () {
+                     '<td><label><%= scope.strUnit %></label></td>',
+                     '<td><span id="fms-cmb-unit"></span></td>',
+                 '</tr>',
++                '<tr class="edit">',
++                    '<td></td>',
++                    '<td><div id="fms-chb-spacing-pt"></div></td>',
++                '</tr>',
+                 '<tr>',
+                     '<td><label><%= scope.strZoom %></label></td>',
+                     '<td><div id="fms-cmb-zoom" class="input-group-nr"></div></td>',
+@@ -749,6 +753,17 @@ define([], function () {
+                 dataHint: '2',
+                 dataHintDirection: 'bottom',
+                 dataHintOffset: 'big'
++            }).on('selected', function(combo, record) {
++                // spacing is already shown in points when the unit is Point
++                me.chSpacingPt.setDisabled(record.value == Common.Utils.Metric.c_MetricUnits.pt);
++            });
++
++            this.chSpacingPt = new Common.UI.CheckBox({
++                el: $markup.findById('#fms-chb-spacing-pt'),
++                labelText: this.txtSpacingInPt,
++                dataHint: '2',
++                dataHintDirection: 'left',
++                dataHintOffset: 'small'
+             });
+ 
+             this.cmbMacros = new Common.UI.ComboBox({
+@@ -1021,6 +1036,9 @@ define([], function () {
+             item = this.cmbUnit.store.findWhere({value: value});
+             this.cmbUnit.setValue(item ? parseInt(item.get('value')) : Common.Utils.Metric.getDefaultMetric());
+             this._oldUnits = this.cmbUnit.getValue();
++            this.chSpacingPt.setValue(!!Common.Utils.InternalSettings.get("de-settings-spacing-pt"));
++            this._oldSpacingPt = this.chSpacingPt.isChecked();
++            this.chSpacingPt.setDisabled(this.cmbUnit.getValue() == Common.Utils.Metric.c_MetricUnits.pt);
+ 
+             value = Common.Utils.InternalSettings.get("de-settings-autosave");
+             this.chAutosave.setValue(value == 1);
+@@ -1102,6 +1120,7 @@ define([], function () {
+             var item = this.cmbFontRender.store.findWhere({value: 'custom'});
+             Common.localStorage.setItem("de-settings-cachemode", item && !item.get('checked') ? 0 : 1);
+             Common.localStorage.setItem("de-settings-unit", this.cmbUnit.getValue());
++            Common.localStorage.setItem("de-settings-spacing-pt", this.chSpacingPt.isChecked() ? 1 : 0);
+             if (this.mode.isEdit && (this.mode.canChangeCoAuthoring || !Common.Utils.InternalSettings.get("de-settings-coauthmode")))
+                 Common.localStorage.setItem("de-settings-autosave", this.chAutosave.isChecked() ? 1 : 0);
+             if (this.mode.canForcesave)
+@@ -1152,7 +1171,7 @@ define([], function () {
+             if (this.menu) {
+                 this.menu.fireEvent('settings:apply', [this.menu]);
+ 
+-                if (this._oldUnits !== this.cmbUnit.getValue())
++                if (this._oldUnits !== this.cmbUnit.getValue() || this._oldSpacingPt !== this.chSpacingPt.isChecked())
+                     Common.NotificationCenter.trigger('settings:unitschanged', this);
+             }
+         },
+@@ -1227,6 +1246,7 @@ define([], function () {
+         txtNative: 'Native',
+         strFontRender: 'Font Hinting',
+         strUnit: 'Unit of Measurement',
++        txtSpacingInPt: 'Show paragraph spacing before and after in points',
+         txtCm: 'Centimeter',
+         txtPt: 'Point',
+         textAutoSave: 'Autosave',
+diff --git a/apps/documenteditor/main/app/view/ParagraphSettings.js b/apps/documenteditor/main/app/view/ParagraphSettings.js
+index 3f5baaed45..d674e88df0 100644
+--- a/apps/documenteditor/main/app/view/ParagraphSettings.js
++++ b/apps/documenteditor/main/app/view/ParagraphSettings.js
+@@ -316,7 +316,7 @@ define([
+         onNumSpacingBeforeChange: function(field, newValue, oldValue, eOpts){
+             if (this.api)  {
+                 var num = field.getNumberValue();
+-                this._state.LineSpacingBefore = (num<0) ? -1 : Common.Utils.Metric.fnRecalcToMM(num);
++                this._state.LineSpacingBefore = (num<0) ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(num);
+                 this.api.put_LineSpacingBeforeAfter(0, this._state.LineSpacingBefore);
+             }
+         },
+@@ -324,7 +324,7 @@ define([
+         onNumSpacingAfterChange: function(field, newValue, oldValue, eOpts){
+             if (this.api){
+                 var num = field.getNumberValue();
+-                this._state.LineSpacingAfter = (num<0) ? -1 : Common.Utils.Metric.fnRecalcToMM(num);
++                this._state.LineSpacingAfter = (num<0) ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(num);
+                 this.api.put_LineSpacingBeforeAfter(1, this._state.LineSpacingAfter);
+             }
+         },
+@@ -496,14 +496,14 @@ define([
+                 if ( Math.abs(this._state.LineSpacingBefore-Spacing.Before)>0.001 ||
+                     (this._state.LineSpacingBefore===null || Spacing.Before===null)&&(this._state.LineSpacingBefore!==Spacing.Before)) {
+ 
+-                    this.numSpacingBefore.setValue((Spacing.Before !== null) ? ((Spacing.Before<0) ? Spacing.Before : Common.Utils.Metric.fnRecalcFromMM(Spacing.Before) ) : '', true);
++                    this.numSpacingBefore.setValue((Spacing.Before !== null) ? ((Spacing.Before<0) ? Spacing.Before : Common.Utils.Metric.fnRecalcSpacingFromMM(Spacing.Before) ) : '', true);
+                     this._state.LineSpacingBefore=Spacing.Before;
+                 }
+ 
+                 if ( Math.abs(this._state.LineSpacingAfter-Spacing.After)>0.001 ||
+                     (this._state.LineSpacingAfter===null || Spacing.After===null)&&(this._state.LineSpacingAfter!==Spacing.After)) {
+ 
+-                    this.numSpacingAfter.setValue((Spacing.After !== null) ? ((Spacing.After<0) ? Spacing.After : Common.Utils.Metric.fnRecalcFromMM(Spacing.After) ) : '', true);
++                    this.numSpacingAfter.setValue((Spacing.After !== null) ? ((Spacing.After<0) ? Spacing.After : Common.Utils.Metric.fnRecalcSpacingFromMM(Spacing.After) ) : '', true);
+                     this._state.LineSpacingAfter=Spacing.After;
+                 }
+ 
+@@ -580,12 +580,14 @@ define([
+         updateMetricUnit: function() {
+             if (this.spinners) {
+                 for (var i=0; i<this.spinners.length; i++) {
+-                    var spinner = this.spinners[i];
+-                    spinner.setDefaultUnit(Common.Utils.Metric.getCurrentMetricName());
+-                    if (spinner.el.id == 'paragraphadv-spin-position' || spinner.el.id == 'paragraph-spin-spacing-before' || spinner.el.id == 'paragraph-spin-spacing-after')
+-                        spinner.setStep(Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.01);
++                    var spinner = this.spinners[i],
++                        isSpacing = spinner.el.id == 'paragraph-spin-spacing-before' || spinner.el.id == 'paragraph-spin-spacing-after',
++                        metric = isSpacing ? Common.Utils.Metric.getSpacingMetric() : Common.Utils.Metric.getCurrentMetric();
++                    spinner.setDefaultUnit(Common.Utils.Metric.getMetricName(metric));
++                    if (spinner.el.id == 'paragraphadv-spin-position' || isSpacing)
++                        spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.01);
+                     else
+-                        spinner.setStep(Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.1);
++                        spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.1);
+                 }
+             }
+             this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getCurrentMetricName();
+@@ -604,9 +606,9 @@ define([
+             }
+ 
+             var val = this._state.LineSpacingBefore;
+-            this.numSpacingBefore && this.numSpacingBefore.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcFromMM(val) ) : '', true);
++            this.numSpacingBefore && this.numSpacingBefore.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcSpacingFromMM(val) ) : '', true);
+             val = this._state.LineSpacingAfter;
+-            this.numSpacingAfter && this.numSpacingAfter.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcFromMM(val) ) : '', true);
++            this.numSpacingAfter && this.numSpacingAfter.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcSpacingFromMM(val) ) : '', true);
+         },
+ 
+         createDelayedElements: function() {
+diff --git a/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js b/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
+index b8e9b21d55..f3bb4fb67e 100644
+--- a/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
++++ b/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
+@@ -200,7 +200,7 @@ define([
+                     this.Spacing = properties.get_Spacing();
+                 }
+                 var value = field.getNumberValue();
+-                this.Spacing.put_Before(value<0 ? -1 : Common.Utils.Metric.fnRecalcToMM(value));
++                this.Spacing.put_Before(value<0 ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(value));
+             }, this));
+             this.spinners.push(this.numSpacingBefore);
+ 
+@@ -221,7 +221,7 @@ define([
+                     this.Spacing = properties.get_Spacing();
+                 }
+                 var value = field.getNumberValue();
+-                this.Spacing.put_After(value<0 ? -1 : Common.Utils.Metric.fnRecalcToMM(value));
++                this.Spacing.put_After(value<0 ? -1 : Common.Utils.Metric.fnRecalcSpacingToMM(value));
+             }, this));
+             this.spinners.push(this.numSpacingAfter);
+ 
+@@ -866,9 +866,9 @@ define([
+                 this.numIndentsRight.setValue((props.get_Ind() !== null && props.get_Ind().get_Right() !== null) ? Common.Utils.Metric.fnRecalcFromMM(props.get_Ind().get_Right()) : '', true);
+ 
+                 var value = props.get_Spacing() ? props.get_Spacing().get_Before() : null;
+-                this.numSpacingBefore.setValue((value !== null) ? (value<0 ? value : Common.Utils.Metric.fnRecalcFromMM(value)) : '', true);
++                this.numSpacingBefore.setValue((value !== null) ? (value<0 ? value : Common.Utils.Metric.fnRecalcSpacingFromMM(value)) : '', true);
+                 value = props.get_Spacing() ? props.get_Spacing().get_After() : null;
+-                this.numSpacingAfter.setValue((value !== null) ? (value<0 ? value : Common.Utils.Metric.fnRecalcFromMM(value)) : '', true);
++                this.numSpacingAfter.setValue((value !== null) ? (value<0 ? value : Common.Utils.Metric.fnRecalcSpacingFromMM(value)) : '', true);
+ 
+                 var linerule = props.get_Spacing().get_LineRule();
+                 this.cmbLineRule.setValue((linerule !== null) ? linerule : '');
+@@ -995,12 +995,14 @@ define([
+         updateMetricUnit: function() {
+             if (this.spinners) {
+                 for (var i=0; i<this.spinners.length; i++) {
+-                    var spinner = this.spinners[i];
+-                    spinner.setDefaultUnit(Common.Utils.Metric.getCurrentMetricName());
+-                    if (spinner.el.id == 'paragraphadv-spin-spacing' || spinner.el.id == 'paragraphadv-spin-position' || spinner.el.id == 'paragraphadv-spin-spacing-before' || spinner.el.id == 'paragraphadv-spin-spacing-after')
+-                        spinner.setStep(Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.01);
++                    var spinner = this.spinners[i],
++                        isSpacing = spinner.el.id == 'paragraphadv-spin-spacing-before' || spinner.el.id == 'paragraphadv-spin-spacing-after',
++                        metric = isSpacing ? Common.Utils.Metric.getSpacingMetric() : Common.Utils.Metric.getCurrentMetric();
++                    spinner.setDefaultUnit(Common.Utils.Metric.getMetricName(metric));
++                    if (spinner.el.id == 'paragraphadv-spin-spacing' || spinner.el.id == 'paragraphadv-spin-position' || isSpacing)
++                        spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.01);
+                     else
+-                        spinner.setStep(Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.1);
++                        spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.1);
+                 }
+             }
+             this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getCurrentMetricName();
+diff --git a/apps/documenteditor/main/app/view/Toolbar.js b/apps/documenteditor/main/app/view/Toolbar.js
+index 06d3a22106..5903c126b2 100644
+--- a/apps/documenteditor/main/app/view/Toolbar.js
++++ b/apps/documenteditor/main/app/view/Toolbar.js
+@@ -738,7 +738,7 @@ define([
+                         dataHintOffset: 'big'
+                     });
+                     this.paragraphControls.push(this.numSpacingBefore);
+-                    this.spinners.push({cmp: this.numSpacingBefore, step: .01});
++                    this.spinners.push({cmp: this.numSpacingBefore, step: .01, spacing: true});
+ 
+                     this.lblSpacingBefore = new Common.UI.Label({
+                         caption: this.textSpaceBefore,
+@@ -762,7 +762,7 @@ define([
+                         dataHintOffset: 'small'
+                     });
+                     this.paragraphControls.push(this.numSpacingAfter);
+-                    this.spinners.push({cmp: this.numSpacingAfter, step: .01});
++                    this.spinners.push({cmp: this.numSpacingAfter, step: .01, spacing: true});
+ 
+                     this.lblSpacingAfter = new Common.UI.Label({
+                         caption: this.textSpaceAfter,
+@@ -3373,9 +3373,10 @@ define([
+                 }
+                 if (this.spinners) {
+                     for (var i=0; i<this.spinners.length; i++) {
+-                        var spinner = this.spinners[i].cmp;
+-                        spinner.setDefaultUnit(Common.Utils.Metric.getCurrentMetricName());
+-                        spinner.setStep(Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt ? 1 : this.spinners[i].step);
++                        var spinner = this.spinners[i].cmp,
++                            metric = this.spinners[i].spacing ? Common.Utils.Metric.getSpacingMetric() : Common.Utils.Metric.getCurrentMetric();
++                        spinner.setDefaultUnit(Common.Utils.Metric.getMetricName(metric));
++                        spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : this.spinners[i].step);
+                     }
+                 }
+             },
+diff --git a/apps/documenteditor/main/locale/en.json b/apps/documenteditor/main/locale/en.json
+index cb07d88ac9..2c30f88b36 100644
+--- a/apps/documenteditor/main/locale/en.json
++++ b/apps/documenteditor/main/locale/en.json
+@@ -2826,6 +2826,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Enable all macros without a notification",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Turn on screen reader support",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Show track changes",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Show paragraph spacing before and after in points",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Spell checking",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Disable All",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Disable all macros without a notification",

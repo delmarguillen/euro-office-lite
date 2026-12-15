@@ -1,0 +1,149 @@
+Origin: own (use the paragraph spacing preference for exact and minimum line spacing too)
+
+diff --git a/apps/common/main/lib/controller/ReviewChanges.js b/apps/common/main/lib/controller/ReviewChanges.js
+--- a/apps/common/main/lib/controller/ReviewChanges.js
++++ b/apps/common/main/lib/controller/ReviewChanges.js
+@@ -469,7 +469,7 @@
+                         if (value.Get_SpacingLineRule() !== undefined && value.Get_SpacingLine() !== undefined) {
+                             proptext += me.textLineSpacing;
+                             proptext += (((value.Get_SpacingLineRule() == c_paragraphLinerule.LINERULE_LEAST) ? me.textAtLeast : ((value.Get_SpacingLineRule() == c_paragraphLinerule.LINERULE_AUTO) ? me.textMultiple : me.textExact)) + ' ');
+-                            proptext += (((value.Get_SpacingLineRule()==c_paragraphLinerule.LINERULE_AUTO) ? value.Get_SpacingLine() : Common.Utils.Metric.fnRecalcFromMM(value.Get_SpacingLine()).toFixed(2) + ' ' + Common.Utils.Metric.getCurrentMetricName()) + cmm);
++                            proptext += (((value.Get_SpacingLineRule()==c_paragraphLinerule.LINERULE_AUTO) ? value.Get_SpacingLine() : Common.Utils.Metric.fnRecalcSpacingFromMM(value.Get_SpacingLine()).toFixed(2) + ' ' + Common.Utils.Metric.getSpacingMetricName()) + cmm);
+                         }
+                         if (value.Get_SpacingBeforeAutoSpacing())
+                             proptext += (me.textSpacingBefore + ' ' + me.textAuto +cmm);
+diff --git a/apps/documenteditor/main/app/view/FileMenuPanels.js b/apps/documenteditor/main/app/view/FileMenuPanels.js
+--- a/apps/documenteditor/main/app/view/FileMenuPanels.js
++++ b/apps/documenteditor/main/app/view/FileMenuPanels.js
+@@ -1246,7 +1246,7 @@
+         txtNative: 'Native',
+         strFontRender: 'Font Hinting',
+         strUnit: 'Unit of Measurement',
+-        txtSpacingInPt: 'Show paragraph spacing before and after in points',
++        txtSpacingInPt: 'Show paragraph and line spacing in points',
+         txtCm: 'Centimeter',
+         txtPt: 'Point',
+         textAutoSave: 'Autosave',
+diff --git a/apps/documenteditor/main/app/view/ParagraphSettings.js b/apps/documenteditor/main/app/view/ParagraphSettings.js
+--- a/apps/documenteditor/main/app/view/ParagraphSettings.js
++++ b/apps/documenteditor/main/app/view/ParagraphSettings.js
+@@ -310,7 +310,7 @@
+                 return;
+             var type = c_paragraphLinerule.LINERULE_AUTO;
+             if (this.api)
+-                this.api.put_PrLineSpacing(this.cmbLineRule.getValue(), (this.cmbLineRule.getValue()==c_paragraphLinerule.LINERULE_AUTO) ? field.getNumberValue() : Common.Utils.Metric.fnRecalcToMM(field.getNumberValue()));
++                this.api.put_PrLineSpacing(this.cmbLineRule.getValue(), (this.cmbLineRule.getValue()==c_paragraphLinerule.LINERULE_AUTO) ? field.getNumberValue() : Common.Utils.Metric.fnRecalcSpacingToMM(field.getNumberValue()));
+         },
+ 
+         onNumSpacingBeforeChange: function(field, newValue, oldValue, eOpts){
+@@ -363,7 +363,7 @@
+                 if ( linerule == c_paragraphLinerule.LINERULE_AUTO ) {
+                     val = line;
+                 } else if (linerule !== null && line !== null ) {
+-                    val = Common.Utils.Metric.fnRecalcFromMM(line);
++                    val = Common.Utils.Metric.fnRecalcSpacingFromMM(line);
+                 }
+                 this.numLineHeight.setValue((val !== null) ? val : '', true);
+ 
+@@ -486,7 +486,7 @@
+                     if ( Spacing.LineRule == c_paragraphLinerule.LINERULE_AUTO ) {
+                         val = Spacing.Line;
+                     } else if (Spacing.LineRule !== null && Spacing.Line !== null ) {
+-                        val = Common.Utils.Metric.fnRecalcFromMM(Spacing.Line);
++                        val = Common.Utils.Metric.fnRecalcSpacingFromMM(Spacing.Line);
+                     }
+                     this.numLineHeight.setValue((val !== null) ?  val : '', true);
+ 
+@@ -591,7 +591,7 @@
+                 }
+             }
+-            this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getCurrentMetricName();
+-            this._arrLineRule[2].minValue =  this._arrLineRule[0].minValue = parseFloat(Common.Utils.Metric.fnRecalcFromMM(0.3).toFixed(2));
+-            this._arrLineRule[2].step =  this._arrLineRule[0].step = (Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt) ? 1 : 0.01;
++            this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getSpacingMetricName();
++            this._arrLineRule[2].minValue =  this._arrLineRule[0].minValue = parseFloat(Common.Utils.Metric.fnRecalcSpacingFromMM(0.3).toFixed(2));
++            this._arrLineRule[2].step =  this._arrLineRule[0].step = (Common.Utils.Metric.getSpacingMetric()==Common.Utils.Metric.c_MetricUnits.pt) ? 1 : 0.01;
+             if (this._state.LineRuleIdx !== null) {
+                 this.numLineHeight.setDefaultUnit(this._arrLineRule[this._state.LineRuleIdx].defaultUnit);
+@@ -600,7 +600,7 @@
+                 if ( this._state.LineRuleIdx == c_paragraphLinerule.LINERULE_AUTO ) {
+                     val = this._state.LineHeight;
+                 } else if (this._state.LineHeight !== null ) {
+-                    val = Common.Utils.Metric.fnRecalcFromMM(this._state.LineHeight);
++                    val = Common.Utils.Metric.fnRecalcSpacingFromMM(this._state.LineHeight);
+                 }
+                 this.numLineHeight && this.numLineHeight.setValue((val !== null) ?  val : '', true);
+             }
+diff --git a/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js b/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
+--- a/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
++++ b/apps/documenteditor/main/app/view/ParagraphSettingsAdvanced.js
+@@ -874,7 +874,7 @@
+                 this.cmbLineRule.setValue((linerule !== null) ? linerule : '');
+ 
+                 if(props.get_Spacing() !== null && props.get_Spacing().get_Line() !== null) {
+-                    this.numLineHeight.setValue((linerule==c_paragraphLinerule.LINERULE_AUTO) ? props.get_Spacing().get_Line() : Common.Utils.Metric.fnRecalcFromMM(props.get_Spacing().get_Line()), true);
++                    this.numLineHeight.setValue((linerule==c_paragraphLinerule.LINERULE_AUTO) ? props.get_Spacing().get_Line() : Common.Utils.Metric.fnRecalcSpacingFromMM(props.get_Spacing().get_Line()), true);
+                 } else {
+                     this.numLineHeight.setValue('', true);
+                 }
+@@ -997,7 +997,7 @@
+                 for (var i=0; i<this.spinners.length; i++) {
+                     var spinner = this.spinners[i],
+                         isSpacing = spinner.el.id == 'paragraphadv-spin-spacing-before' || spinner.el.id == 'paragraphadv-spin-spacing-after',
+-                        metric = isSpacing ? Common.Utils.Metric.getSpacingMetric() : Common.Utils.Metric.getCurrentMetric();
++                        metric = (isSpacing || spinner === this.numLineHeight) ? Common.Utils.Metric.getSpacingMetric() : Common.Utils.Metric.getCurrentMetric();
+                     spinner.setDefaultUnit(Common.Utils.Metric.getMetricName(metric));
+                     if (spinner.el.id == 'paragraphadv-spin-spacing' || spinner.el.id == 'paragraphadv-spin-position' || isSpacing)
+                         spinner.setStep(metric==Common.Utils.Metric.c_MetricUnits.pt ? 1 : 0.01);
+@@ -1006,7 +1006,7 @@
+                 }
+             }
+-            this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getCurrentMetricName();
+-            this._arrLineRule[2].minValue =  this._arrLineRule[0].minValue = parseFloat(Common.Utils.Metric.fnRecalcFromMM(0.3).toFixed(2));
+-            this._arrLineRule[2].step =  this._arrLineRule[0].step = (Common.Utils.Metric.getCurrentMetric()==Common.Utils.Metric.c_MetricUnits.pt) ? 1 : 0.01;
++            this._arrLineRule[2].defaultUnit =  this._arrLineRule[0].defaultUnit = Common.Utils.Metric.getSpacingMetricName();
++            this._arrLineRule[2].minValue =  this._arrLineRule[0].minValue = parseFloat(Common.Utils.Metric.fnRecalcSpacingFromMM(0.3).toFixed(2));
++            this._arrLineRule[2].step =  this._arrLineRule[0].step = (Common.Utils.Metric.getSpacingMetric()==Common.Utils.Metric.c_MetricUnits.pt) ? 1 : 0.01;
+             if (this.CurLineRuleIdx !== null) {
+                 var rec = this._arrLineRule[this.CurLineRuleIdx !== -1 ? this.CurLineRuleIdx : 0];
+@@ -1435,7 +1435,7 @@
+                 if (this.Spacing.get_LineRule() === c_paragraphLinerule.LINERULE_AUTO) {
+                     this.numLineHeight.setValue(this._arrLineRule[record.value].defaultValue);
+                 } else if (this.CurLineRuleIdx === c_paragraphLinerule.LINERULE_AUTO) {
+-                    this.numLineHeight.setValue(Common.Utils.Metric.fnRecalcFromMM(this._arrLineRule[record.value].defaultValue));
++                    this.numLineHeight.setValue(Common.Utils.Metric.fnRecalcSpacingFromMM(this._arrLineRule[record.value].defaultValue));
+                 } else {
+                     this.numLineHeight.setValue(value);
+                 }
+@@ -1450,7 +1450,7 @@
+                 var properties = (this._originalProps) ? this._originalProps : new Asc.asc_CParagraphProperty();
+                 this.Spacing = properties.get_Spacing();
+             }
+-            this.Spacing.put_Line((this.cmbLineRule.getValue()==c_paragraphLinerule.LINERULE_AUTO) ? field.getNumberValue() : Common.Utils.Metric.fnRecalcToMM(field.getNumberValue()));
++            this.Spacing.put_Line((this.cmbLineRule.getValue()==c_paragraphLinerule.LINERULE_AUTO) ? field.getNumberValue() : Common.Utils.Metric.fnRecalcSpacingToMM(field.getNumberValue()));
+         },
+ 
+         onSpecialSelect: function(combo, record) {
+diff --git a/apps/documenteditor/main/locale/en.json b/apps/documenteditor/main/locale/en.json
+--- a/apps/documenteditor/main/locale/en.json
++++ b/apps/documenteditor/main/locale/en.json
+@@ -2826,7 +2826,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Enable all macros without a notification",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Turn on screen reader support",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Show track changes",
+-  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Show paragraph spacing before and after in points",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Show paragraph and line spacing in points",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Spell checking",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Disable All",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Disable all macros without a notification",
+diff --git a/apps/documenteditor/main/locale/es.json b/apps/documenteditor/main/locale/es.json
+--- a/apps/documenteditor/main/locale/es.json
++++ b/apps/documenteditor/main/locale/es.json
+@@ -2816,6 +2816,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Habilitar todas las macros sin notificación ",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Activar el soporte para lectores de pantalla",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Mostrar control de cambios",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Mostrar el espaciado de párrafo y el interlineado en puntos",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Сorrección ortográfica",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Deshabilitar todo",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Deshabilitar todas las macros sin notificación",
