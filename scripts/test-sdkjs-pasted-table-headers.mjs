@@ -1,0 +1,233 @@
+// Paste with just the first destination cell selected. The sheet can show
+// the new text even though the table still has the old names. Opening the
+// saved workbook and rendering a PDF both use those names for the headers.
+//
+// With the sdkjs patches applied:
+//   node scripts/test-sdkjs-pasted-table-headers.mjs [path/to/sdkjs]
+import { openCellEditor } from './sdkjs-cell-test-harness.mjs';
+import { installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { makeReport } from './sdkjs-word-test-harness.mjs';
+
+const sdkjsRoot = process.argv[2] || undefined;
+const { same, finish } = makeReport();
+
+const template = openCellEditor({ sdkjsRoot });
+const data = template(`
+  function row(index, values) {
+    values.forEach(function (value, col) {
+      ws().getCell3(index, col).setValue(value);
+    });
+  }
+  row(0, ['Label', 'Column1', 'Column2', 'Column3']);
+  row(1, ['Data', '1', '2', '3']);
+  // Formulas are pasted in a second pass. A header takes the calculated text.
+  row(4, ['New', 'City', 'Item', '="Cost"']);
+  row(5, ['New', 'City', 'Item', 'Cost']);
+  ws().autoFilters.addAutoFilter('TableStyleLight1', new Asc.Range(1, 0, 3, 1), true);
+  api.asc_nativeGetFile();
+`);
+
+const headers = `[
+  [0, 1, 2, 3].map(function (col) { return ws().getCell3(0, col).getValueWithFormat(); }),
+  ws().TableParts[0].TableColumns.map(function (column) { return column.Name; })
+]`;
+const before = [['Label', 'Column1', 'Column2', 'Column3'], ['Column1', 'Column2', 'Column3']];
+
+function openDesktop(data) {
+  const run = openCellEditor({ sdkjsRoot, data, desktop: true });
+  installDesktopApp(run, 'cell');
+  run(`
+    window.AscDesktopEditor.IsLocalFile = function () { return true; };
+    // The clipboard checks for a selection inside a shape. No drawing canvas in the vm.
+    var controller = new AscFormat.DrawingObjectsController(view().objectRender);
+    controller.updateOverlay = function () {};
+    controller.updateSelectionState = function () {};
+    view().objectRender.controller = controller;
+    serializeDocument = function () { return api.asc_nativeGetFile(); };
+    function select(ref) {
+      var range = ws().getRange2(ref).bbox;
+      ws().selectionRange.ranges = [range.clone()];
+      ws().selectionRange.setActiveCell(range.r1, range.c1);
+    }
+    function copyTo(ref, dest, mode, skip) {
+      select(ref);
+      var clip = AscCommonExcel.g_clipboardExcel.copyProcessor.getBinaryForCopy(ws(), view().objectRender);
+      select(dest);
+      if (!mode) {
+        api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Internal, clip);
+        return;
+      }
+      var props = new Asc.SpecialPasteProps();
+      props.asc_setProps(Asc.c_oSpecialPasteProps[mode]);
+      if (skip) props.asc_setSkipBlanks(true);
+      // Supply the internal clipboard payload that the special paste dialog would read.
+      var input = AscCommon.g_specialPasteHelper.specialPasteData;
+      input._format = AscCommon.c_oAscClipboardDataFormat.Internal;
+      input.data1 = clip;
+      input.activeRange = ws().selectionRange.clone(ws());
+      api.wb.specialPasteData(props, true);
+    }
+  `);
+  return run;
+}
+
+function checkPaste(label, paste, expected) {
+  const run = openDesktop(data);
+  same(label + ' before paste', run(headers), before);
+  paste(run);
+  same(label + ' cells and table names', run(headers), expected);
+  for (const action of ['saveAs', 'exportCopy']) {
+    run(action + '()');
+    same(label + ' ' + action + ' requests', run('takeSaveFaults()'), []);
+    const reopen = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
+    same(label + ' ' + action + ' reopened', reopen(headers), expected);
+  }
+  run('api.asc_Undo()');
+  same(label + ' undo', run(headers), before);
+  run('api.asc_Redo()');
+  same(label + ' redo', run(headers), expected);
+}
+
+checkPaste('Text starting in the table', function (run) {
+  run(`
+    select('B1');
+    api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Text, 'City\\tItem\\tCost');
+  `);
+}, [['Label', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
+
+// Copy the same row from outside the table with just A1 selected. Only the
+// formula needs recalculation before the table reads D1 and replaces it with text.
+function checkInternalCopy(label, row, isFormula) {
+  checkPaste(label, function (run) {
+    const source = run(`
+      var cell = ws().getRange2('D${row}');
+      [cell.isFormula(), cell.getValueWithFormat()]
+    `);
+    same(label + ' source', source, [isFormula, 'Cost']);
+    run(`
+      select('A${row}:D${row}');
+      var copy = AscCommonExcel.g_clipboardExcel.copyProcessor.getBinaryForCopy(ws(), view().objectRender);
+      select('A1');
+      api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Internal, copy);
+    `);
+  }, [['New', 'City', 'Item', 'Cost'], ['City', 'Item', 'Cost']]);
+}
+
+checkInternalCopy('Internal copy of literal Cost', 6, false);
+checkInternalCopy('Internal copy of formula ="Cost"', 5, true);
+
+const fixture = openCellEditor({ sdkjsRoot });
+const general = fixture(`
+  function row(index, values) {
+    values.forEach(function (value, col) { ws().getCell3(index, col).setValue(value); });
+  }
+  row(0, ['Old', 'Cost', 'Unit', 'Rate', '=A1&"!"']);
+  row(1, ['Data', '1', '2', '3', 'Dest']);
+  row(4, ['New', '=$E$1']);
+  row(5, ['Src', '=E7&"!"']);
+  ws().getRange2('E7').setValue('Source');
+  row(7, ['Other', 'Target', 'Final']);
+  row(8, ['Next', '', 'Total']);
+  ws().autoFilters.addAutoFilter('TableStyleLight1', new Asc.Range(1, 0, 3, 1), true);
+  ws().getRange2('B8').setNumFormat('0;-0;0;"USD "@');
+  ws().setColWidth(16, 0, 4);
+  ws().getRange2('H8').setValue('Wide');
+  ws().setColWidth(25, 7, 7);
+  var comment = new Asc.asc_CCommentData(null);
+  comment.asc_putText("Note");
+  comment.bDocument = false;
+  comment.asc_putCol(1);
+  comment.asc_putRow(7);
+  view().cellCommentator.addComment(comment, true);
+  api.asc_nativeGetFile();
+`);
+const formatted = fixture(`
+  ws().getRange2('B1').setNumFormat('0;-0;0;"USD "@');
+  api.asc_nativeGetFile();
+`);
+
+// Opening a file can repair the cells from the column names. Check the raw
+// text and its type before saving as well as in a fresh editor.
+const contents = `(function () {
+  var table = ws().TableParts[0];
+  return table.TableColumns.map(function (column, index) {
+    var cell = ws().getCell3(0, index + 1);
+    return [cell.getValueData().value.text, cell.isFormula(),
+      cell.getType() === AscCommon.CellValueType.String, column.Name];
+  });
+})()`;
+
+function checkHeaders(label, run, names, display) {
+  same(label, run(contents), names.map(name => [name, false, true, name]));
+  same(label + ' B1 display', run("ws().getRange2('B1').getValueWithFormat()"), display || names[0]);
+}
+
+function checkRoundTrip(label, run, names, display) {
+  checkHeaders(label, run, names, display);
+  run('saveAs()');
+  same(label + ' save', run('takeSaveFaults()'), []);
+  const reopened = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
+  checkHeaders(label + ' reopened', reopened, names, display);
+}
+
+function checkEdit(label, paste, names, options = {}) {
+  const run = openDesktop(options.formatted ? formatted : general);
+  if (options.source) {
+    const cell = "ws().getRange2('" + options.source + "')";
+    same(label + ' source formula', run('[' + cell + '.isFormula(), ' + cell + '.getValueWithoutFormat()]'),
+      [true, options.result]);
+  }
+  run(paste);
+  // Even an invisible rename of a skipped cell would leave a history item.
+  if (options.renames !== undefined) {
+    const count = run(`
+      var point = AscCommon.History.Points[AscCommon.History.Index];
+      point ? point.Items.filter(function (item) {
+        return item.Class === AscCommonExcel.g_oUndoRedoAutoFilters &&
+          item.Type === AscCH.historyitem_AutoFilter_ChangeColumnName;
+      }).length : 0
+    `);
+    same(label + ' renames', count, options.renames);
+  }
+  if (options.verify) options.verify(run);
+  checkRoundTrip(label, run, names, options.display);
+  run('api.asc_Undo()');
+  checkRoundTrip(label + ' undo', run, ['Cost', 'Unit', 'Rate'], options.formatted ? 'USD Cost' : 'Cost');
+  run('api.asc_Redo()');
+  checkRoundTrip(label + ' redo', run, names, options.display);
+}
+
+// E1 depends on A1, which changes in the same paste as B1's reference to E1.
+checkEdit('Changed precedent', "copyTo('A5:B5', 'A1')", ['New!', 'Unit', 'Rate'],
+  { source: 'B5', result: 'Old!' });
+// B6 references E7 and the pasted formula in B1 references E2.
+checkEdit('Relative reference', "copyTo('A6:B6', 'A1')", ['Dest!', 'Unit', 'Rate'],
+  { source: 'B6', result: 'Source!' });
+checkEdit('Values only', "copyTo('A6:B6', 'A1', 'pasteOnlyValues')", ['Source!', 'Unit', 'Rate']);
+checkEdit('Duplicate zeros', `
+  select('B1');
+  api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Text, '0\\t0');
+`, ['0', '02', 'Rate']);
+
+const unchanged = ['Cost', 'Unit', 'Rate'];
+const currency = { formatted: true, display: 'USD Cost' };
+checkEdit('Format only', "copyTo('A8:C8', 'A1', 'pasteOnlyFormating')", unchanged, { display: 'USD Cost', renames: 0 });
+checkEdit('Comments only', "copyTo('A8:C8', 'A1', 'comments')", unchanged, {
+  ...currency, renames: 0,
+  verify(run) {
+    same('Comment copied to B1', run('view().cellCommentator.getComment(1, 0).asc_getText()'), 'Note');
+  },
+});
+checkEdit('Width only', "copyTo('G8:I8', 'A1', 'columnWidth')", unchanged, {
+  ...currency, renames: 0,
+  verify(run) {
+    same('Width of H copied to B', run('ws().getColWidth(1)'), run('ws().getColWidth(7)'));
+  },
+});
+checkEdit('Skip blank B9', "copyTo('A9:C9', 'A1', 'paste', true)", ['Cost', 'Total', 'Rate'],
+  { ...currency, renames: 1 });
+checkEdit('Paste blank B9', "copyTo('A9:C9', 'A1', 'paste')", ['Column1', 'Total', 'Rate']);
+checkEdit('Values into formatted header', "copyTo('A8:C8', 'A1', 'pasteOnlyValues')",
+  ['Target', 'Final', 'Rate'], { formatted: true, display: 'USD Target' });
+
+finish();

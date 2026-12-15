@@ -1,0 +1,321 @@
+Origin: own
+
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -28182,6 +28182,25 @@
+ 
+ 
+ 
++	// A paste can skip individual cells or write only formatting. Keep just the
++	// coordinates on header rows, separately for values and deferred formulas.
++	function PastedHeaders(model) {
++		this.rows = new Map();
++		for (var i = 0; i < model.TableParts.length; ++i) {
++			var table = model.TableParts[i];
++			if (table.isHeaderRow()) {
++				this.rows.set(table.Ref.r1, new Set());
++			}
++		}
++	}
++
++	PastedHeaders.prototype.add = function (range) {
++		var columns = this.rows.get(range.r1);
++		if (columns) {
++			columns.add(range.c1);
++		}
++	};
++
+ 	function CCellPasteHelper(ws) {
+ 		this.ws = ws;
+ 	}
+@@ -28667,8 +28686,6 @@
+ 			}
+ 		}
+ 
+-		ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
+-
+ 		if (!pastedData) {
+ 			bIsUpdate = false;
+ 			ws.model.workbook.dependencyFormulas.unlockRecal();
+@@ -28678,7 +28695,13 @@
+ 			return;
+ 		}
+ 
++		// The selection expands only after _pasteData returns. Update all headers
++		// in the pasted range, including those outside the original selection.
++		var pastedRange = pastedData[0];
++		ws.model.checkChangeTablesContent(pastedRange, pastedData[2].rows);
++
+ 		var arrFormula = pastedData[1];
++		var formulaHeaders = arrFormula.length ? new PastedHeaders(ws.model) : null;
+ 		var adjustFormatArr = [];
+ 		for (i = 0; i < arrFormula.length; ++i) {
+ 			var rangeF = arrFormula[i].range;
+@@ -28719,6 +28742,8 @@
+ 				});
+ 			}
+ 
++			formulaHeaders.add(rangeF.bbox);
++
+ 			// todo it works correctly, external dependencies are loaded, but additional checks are needed
+ 			// let afterExternalReferences = ws.getExternalReferencesByCell(rangeF, true, true);
+ 			// if (afterExternalReferences /*&& !_compare(afterExternalReferences, beforeExternalReferences)*/) {
+@@ -28730,7 +28755,7 @@
+ 		ws.model.workbook.dependencyFormulas.unlockRecal();
+ 		//добавил для случая, когда вставка формулы проиходит в заголовок таблицы
+ 		if (arrFormula && arrFormula.length) {
+-			ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
++			ws.model.checkChangeTablesContent(pastedRange, formulaHeaders.rows);
+ 		}
+ 
+ 		//for special paste
+@@ -28798,6 +28823,7 @@
+ 			AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange : lastSelection;
+ 
+ 		var arrFormula = [];
++		var headers = new PastedHeaders(ws.model);
+ 		var numFor = 0;
+ 		var rMax = pasteContent.content.length + pasteContent.props.rowSpanSpCount + arn.r1;
+ 		var cMax = pasteContent.props.cellCount + arn.c1;
+@@ -28942,7 +28968,7 @@
+ 			pastedRangeProps.indent = currentObj.indent;
+ 
+ 			//apply props by cell
+-			t._setPastedDataByCurrentRange(range, pastedRangeProps, {arrFormula: arrFormula}, specialPasteProps);
++			t._setPastedDataByCurrentRange(range, pastedRangeProps, {arrFormula: arrFormula}, specialPasteProps, headers);
+ 		};
+ 
+ 		var oldDecimalSep, oldGroupSep;
+@@ -28994,7 +29020,7 @@
+ 		}
+ 
+ 		ws.isChanged = true;
+-		return [arn, arrFormula];
++		return [arn, arrFormula, headers];
+ 	};
+ 
+ 	CCellPasteHelper.prototype.pasteFromBinary = function (val, isCheckSelection, tablesMap, pasteToRange) {
+@@ -29091,6 +29117,7 @@
+ 		var trueActiveRange = pasteInRange ? pasteInRange.clone() : ws.model.selectionRange.getLast().clone();
+ 		var arn = pasteInRange ? pasteInRange.clone() : ws.model.selectionRange.getLast().clone();
+ 		var arrFormula = [];
++		var headers = new PastedHeaders(ws.model);
+ 
+ 		var specialPasteHelper = window['AscCommon'].g_specialPasteHelper;
+ 		var specialPasteProps = specialPasteHelper.specialPasteProps;
+@@ -29600,7 +29627,7 @@
+ 				fromBinary: true,
+ 				formulaArrayFirstCell: findFormulaArrayFirstCell(pastedFormulaArray, fromCell)
+ 			};
+-			t._setPastedDataByCurrentRange(range, pastedRangeProps, formulaProps, specialPasteProps);
++			t._setPastedDataByCurrentRange(range, pastedRangeProps, formulaProps, specialPasteProps, headers);
+ 		};
+ 
+ 		//случай, когда при копировании был выделен целый стобец/строка
+@@ -29694,10 +29721,10 @@
+ 		}
+ 
+ 		ws.isChanged = true;
+-		return [trueActiveRange, arrFormula];
+-	};
+-
+-	CCellPasteHelper.prototype._setPastedDataByCurrentRange = function (range, rangeStyle, formulaProps, specialPasteProps) {
++		return [trueActiveRange, arrFormula, headers];
++	};
++
++	CCellPasteHelper.prototype._setPastedDataByCurrentRange = function (range, rangeStyle, formulaProps, specialPasteProps, headers) {
+ 		var t = this;
+ 		var ws = this.ws;
+ 
+@@ -30132,18 +30159,21 @@
+ 			ws.model._getCell(rangeStyle.cellValueData2.row, rangeStyle.cellValueData2.col, function (cell) {
+ 				cell.setValueData(rangeStyle.cellValueData2.valueData);
+ 			});
++			headers.add(range.bbox);
+ 		} else if (rangeStyle.value2 && specialPasteProps.font && specialPasteProps.val) {
+ 			if (formulaProps && firstRange) {
+ 				firstRange.setValue2(rangeStyle.value2);
+ 			} else {
+ 				range.setValue2(rangeStyle.value2);
+ 			}
++			headers.add((firstRange || range).bbox);
+ 		} else if (rangeStyle.cellValueData && specialPasteProps.val) {
+ 			if (formulaProps && firstRange) {
+ 				firstRange.setValueData(rangeStyle.cellValueData);
+ 			} else {
+ 				range.setValueData(rangeStyle.cellValueData);
+ 			}
++			headers.add((firstRange || range).bbox);
+ 		} else if (null != rangeStyle.val && specialPasteProps.val) {
+ 			//TODO возможно стоит всегда вызывать setValueData и тип выставлять в зависимости от val
+ 			if (rangeStyle.val[0] === "'") {
+@@ -30153,6 +30183,7 @@
+ 			} else {
+ 				range.setValue(rangeStyle.val, null, null, undefined, pasteOnlyText);
+ 			}
++			headers.add(range.bbox);
+ 		}
+ 
+ 		let align = range.getAlign();
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -1599,6 +1599,31 @@
+ 			this.buildArrayFormula = [];
+ 			this.buildPivot = [];
+ 		},
++		_broadcastChanges: function(notifyData) {
++			this._broadcastCellsStart();
++			let repeatCount = 0;
++			while (this.changedCellRepeated || this.changedRangeRepeated || this.changedDefNameRepeated) {
++				if (++repeatCount > this.maxBroadcastRecursion) {
++					this.notifyAllFormulasInChangedWs();
++				}
++
++				this._broadcastDefNames(notifyData);
++				this._broadcastCells(notifyData);
++				this._broadcastRanges(notifyData);
++			}
++			this._broadcastCellsEnd();
++		},
++		// A pasted header becomes text before the transaction unlocks calculation.
++		// Propagate pending edits, then let the header read its dirty precedents
++		// on demand. Leave the normal calculation and cache cleanup to the transaction.
++		markPastedHeaderDependencies: function() {
++			this._broadcastChanges({type: c_oNotifyType.Dirty, areaData: undefined});
++			this._foreachChanged(function(cell) {
++				if (cell && cell.isFormula()) {
++					cell.setIsDirty(true);
++				}
++			});
++		},
+ 		calcTree: function(callback, forceRecal) {
+ 			if (this.lockCounter > 0) {
+ 				callback && callback();
+@@ -1614,18 +1639,7 @@
+ 			if (!g_cCalcRecursion.getIsSheetCreating()) {
+ 				this._broadscastVolatile(notifyData);
+ 			}
+-			this._broadcastCellsStart();
+-			let repeatCount = 0;
+-			while (this.changedCellRepeated || this.changedRangeRepeated || this.changedDefNameRepeated) {
+-				if (++repeatCount > this.maxBroadcastRecursion) {
+-					this.notifyAllFormulasInChangedWs();
+-				}
+-
+-				this._broadcastDefNames(notifyData);
+-				this._broadcastCells(notifyData);
+-				this._broadcastRanges(notifyData);
+-			}
+-			this._broadcastCellsEnd();
++			this._broadcastChanges(notifyData);
+ 			do {
+ 				this._calculateDirty();
+ 				if (g_cCalcRecursion.getIsEnabledRecursion()) {
+@@ -13141,8 +13155,8 @@
+ 		}
+ 	};
+ 
+-	Worksheet.prototype.checkChangeTablesContent = function (arn) {
+-		this.autoFilters.renameTableColumn(arn);
++	Worksheet.prototype.checkChangeTablesContent = function (arn, pastedHeaders) {
++		this.autoFilters.renameTableColumn(arn, false, null, pastedHeaders);
+ 		var tables = this.autoFilters.getTablesIntersectionRange(arn);
+ 		if (tables) {
+ 			for (var i = 0; i < tables.length; i++) {
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -3649,11 +3649,17 @@
+ 				return oHistoryObject;
+ 			},
+ 
+-			renameTableColumn: function (range, bUndo, props) {
++			renameTableColumn: function (range, bUndo, props, pastedHeaders) {
++				var markedDependencies = false;
+ 				var worksheet = this.worksheet;
+ 				var val;
+ 				var cell;
+ 				var generateName;
++
++				function writeHeader(range, text) {
++					var value = new AscCommonExcel.CCellValue({text: text, type: CellValueType.String});
++					range.setValueData(new AscCommonExcel.UndoRedoData_CellValueData(null, value));
++				}
+ 
+ 				var checkRepeateColumnName = function (val, tableColumns, exeptionCol) {
+ 					var res = false;
+@@ -3690,8 +3696,12 @@
+ 						var intersection = range.intersection(tableRange);
+ 						if (null !== intersection && 0 !== filter.HeaderRowCount) {
+ 							var toHistory = [];
++							var written = pastedHeaders && pastedHeaders.get(ref.r1);
+ 							//проходимся по всем заголовкам
+ 							for (var j = tableRange.c1; j <= tableRange.c2; j++) {
++								if (pastedHeaders && (!written || !written.has(j))) {
++									continue;
++								}
+ 								if (j < range.c1 || j > range.c2) {
+ 									continue;
+ 								}
+@@ -3703,7 +3713,17 @@
+ 								}
+ 
+ 								cell = worksheet.getCell3(ref.r1, j);
+-								val = props ? props.val : cell.getValueWithFormat();
++								if (pastedHeaders && !markedDependencies && cell.isFormula()) {
++									worksheet.workbook.dependencyFormulas.markPastedHeaderDependencies();
++									markedDependencies = true;
++								}
++								if (props) {
++									val = props.val;
++								} else if (pastedHeaders && cell.getType() === CellValueType.String) {
++									val = cell.getValueWithoutFormat();
++								} else {
++									val = cell.getValueWithFormat();
++								}
+ 								if (val.length >= AscCommon.c_oAscMaxTableColumnTextLength) {
+ 									val = val.substring(0, AscCommon.c_oAscMaxTableColumnTextLength - 1);
+ 									cell.setValue(val);
+@@ -3717,8 +3737,7 @@
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateNextColumnName(filter.TableColumns, val);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+@@ -3728,9 +3747,7 @@
+ 										//если пытаемся вбить формулу в заголовок - оставляем только результат
+ 										//ms в данном случае генерирует новое имя, начинающееся с 0
+ 										//считаю, что результат формулы добавлять более логично
+-										var valueData = new AscCommonExcel.UndoRedoData_CellValueData(null, new AscCommonExcel.CCellValue({text: cell.getValueWithFormat()}));
+-										cell.setValueData(valueData);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, val);
+ 									}
+ 									newVal = val;
+ 								} else if (val === "")//если пустая изменяем генерируем имя и добавляем его в TableColumns
+@@ -3738,8 +3755,7 @@
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateColumnName(filter.TableColumns);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+@@ -3750,6 +3766,9 @@
+ 										AscCH.historyitem_AutoFilter_ChangeColumnName,
+ 										{activeCells: range, nCol: cell.bbox.c1, nRow: cell.bbox.r1, val: newVal}]);
+ 								}
++							}
++							if (!toHistory.length) {
++								continue;
+ 							}
+ 							//write formulas history before filter history
+ 							worksheet.handlers.trigger("changeColumnTablePart", filter.DisplayName);
