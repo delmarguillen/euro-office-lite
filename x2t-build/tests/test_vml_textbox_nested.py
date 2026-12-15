@@ -27,8 +27,10 @@ fallback): the text of each paragraph in order, so their number and the last
 one too (the PAGE paragraph only has to start with "NestPage", as the result
 of the field may change); one table of two rows of two cells with their
 texts; the fields, exactly one PAGE (w:fldSimple or w:instrText); exactly one
-w:sdt, tagged NestTag, with its text; exactly one picture whose relationship
-is an image relationship to a PNG part of the package; and the revisions: none
+w:sdt, tagged NestTag, with its text; exactly one picture (x2t writes it as
+mc:AlternateContent, a:blip and v:imagedata, which count as one), each of its
+relationships an image relationship to a PNG part of the package; the text of
+the body without what is in the box; and the revisions: none
 in plain, and in ins the three above with their author and date.
 
 Usage: test_vml_textbox_nested.py X2T_DIR [WORK_DIR]
@@ -73,8 +75,17 @@ REVISED = {
 CELLS = [["Cell11", "Cell12"], ["Cell21", "Cell22"]]
 
 
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+BOX_TAGS = {"{%s}txbxContent" % W, "{%s}pict" % W, "{%s}drawing" % W, "{%s}AlternateContent" % MC}
+
+
 def text_of(element):
     return "".join(t.text or "" for t in element.iter("{%s}t" % W, "{%s}delText" % W))
+
+
+def own_text(run):
+    """The text of RUN itself, not of a box or picture inside it."""
+    return "".join(t.text or "" for t in run.findall("{%s}t" % W) + run.findall("{%s}delText" % W))
 
 
 def paragraphs_problem(content, case):
@@ -115,17 +126,41 @@ def control_problem(content, case):
 
 
 def picture_problem(content, package):
-    """The picture of CONTENT: exactly one, through an image relationship of the document to a PNG part."""
-    ids = [b.get("{%s}embed" % R) for b in content.iter("{%s}blip" % A)]
-    ids += [d.get("{%s}id" % R) for d in content.iter("{%s}imagedata" % VML)]
-    if len(ids) != 1:
-        return [f"{len(ids)} pictures"]
+    """The picture of CONTENT: exactly one, each of its branches through an image relationship of the
+    document to a PNG part."""
+    pictures = picture_ids(content)
+    if len(pictures) != 1:
+        return [f"{len(pictures)} pictures"]
     rels = etree.fromstring(package.read("word/_rels/document.xml.rels"))
-    rel = next((r for r in rels.iter("{%s}Relationship" % REL) if r.get("Id") == ids[0]), None)
+    wrong = []
+    for rid in next(iter(pictures.values())):
+        rel = next((r for r in rels.iter("{%s}Relationship" % REL) if r.get("Id") == rid), None)
+        wrong += image_problem(package, rid, rel)
+    return wrong
+
+
+def picture_ids(content):
+    """{picture: [r:id]} of CONTENT. x2t writes a picture as mc:AlternateContent, a:blip in mc:Choice
+    and v:imagedata in mc:Fallback: those are one picture with two ids."""
+    pictures = {}
+    for element in content.iter("{%s}blip" % A, "{%s}imagedata" % VML):
+        rid = element.get("{%s}embed" % R) if element.tag == "{%s}blip" % A else element.get("{%s}id" % R)
+        holder = element
+        for ancestor in element.iterancestors():
+            if ancestor is content:
+                break
+            if ancestor.tag == "{%s}AlternateContent" % MC:
+                holder = ancestor
+        pictures.setdefault(holder, []).append(rid)
+    return pictures
+
+
+def image_problem(package, rid, rel):
+    """What is wrong with the relationship REL of the picture RID, [] when it leads to a PNG part."""
     if rel is None:
-        return [f"picture {ids[0]} has no relationship"]
+        return [f"picture {rid} has no relationship"]
     if rel.get("Type") != IMAGE_REL or rel.get("TargetMode") == "External":
-        return [f"picture {ids[0]} is a {rel.get('Type')} relationship"]
+        return [f"picture {rid} is a {rel.get('Type')} relationship"]
     target = rel.get("Target")
     part = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("word", target))
     if part not in package.namelist():
@@ -156,8 +191,9 @@ def problem(docx, case):
     package = zipfile.ZipFile(docx)
     body = document_body(docx)
     wrong = []
-    body_text = "".join(text_of(r) for r in body.iter("{%s}r" % W)
-                        if not any(a.tag == "{%s}txbxContent" % W for a in r.iterancestors()))
+    # A run of the body only by its own text: the run that holds the box has the whole box below it.
+    body_text = "".join(own_text(r) for r in body.iter("{%s}r" % W)
+                        if not any(a.tag in BOX_TAGS for a in r.iterancestors()))
     if body_text != "NestBody":
         wrong.append(f"body {body_text!r}")
     boxes = logical_boxes(body)
