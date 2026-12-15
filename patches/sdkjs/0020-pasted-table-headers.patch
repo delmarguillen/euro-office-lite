@@ -1,0 +1,52 @@
+Origin: own
+
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -28667,8 +28667,6 @@
+ 			}
+ 		}
+ 
+-		ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
+-
+ 		if (!pastedData) {
+ 			bIsUpdate = false;
+ 			ws.model.workbook.dependencyFormulas.unlockRecal();
+@@ -28677,6 +28675,11 @@
+ 			}
+ 			return;
+ 		}
++
++		// The selection expands only after _pasteData returns. Update all headers
++		// in the pasted range, including those outside the original selection.
++		var pastedRange = pastedData[0];
++		ws.model.checkChangeTablesContent(pastedRange);
+ 
+ 		var arrFormula = pastedData[1];
+ 		var adjustFormatArr = [];
+@@ -28730,7 +28733,7 @@
+ 		ws.model.workbook.dependencyFormulas.unlockRecal();
+ 		//добавил для случая, когда вставка формулы проиходит в заголовок таблицы
+ 		if (arrFormula && arrFormula.length) {
+-			ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
++			ws.model.checkChangeTablesContent(pastedRange);
+ 		}
+ 
+ 		//for special paste
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -3703,6 +3703,13 @@
+ 								}
+ 
+ 								cell = worksheet.getCell3(ref.r1, j);
++								// A pasted formula has no result yet while recalculation is locked.
++								// Read its value before the table turns the header into plain text.
++								if (!props && AscCommon.g_specialPasteHelper && AscCommon.g_specialPasteHelper.pasteStart && cell.isFormula()) {
++									worksheet._getCell(ref.r1, j, function (header) {
++										header.setIsDirty(true);
++									});
++								}
+ 								val = props ? props.val : cell.getValueWithFormat();
+ 								if (val.length >= AscCommon.c_oAscMaxTableColumnTextLength) {
+ 									val = val.substring(0, AscCommon.c_oAscMaxTableColumnTextLength - 1);
