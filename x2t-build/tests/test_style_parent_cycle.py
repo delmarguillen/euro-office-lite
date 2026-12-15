@@ -7,19 +7,24 @@ where it resolves cell properties: opening such an ODS never ends. Paragraph
 and text styles with such a cycle were written to DOCX with a w:basedOn cycle.
 Patch 0020 (Euro-Office/core#463) drops the parent link that closes the cycle.
 
-The fixtures come from Euro-Office/core#463:
+The fixtures come from Euro-Office/core#463, the ODT with a chain added by
+make_fixtures.py:
   - style-parent-cycle-cell.ods: cell styles A <-> B (A bold) and C -> D -> E
-    -> C, an automatic style ce1 with the parent A, and the cells 1.5 (A), 2.5
-    (ce1) and 3.5 (C);
+    -> C, an automatic style ce1 (red) with the parent A, and the cells A1 1.5
+    (A), A2 2.5 (ce1) and A3 3.5 (C);
   - style-parent-cycle-paragraph.odt: paragraph styles P1 <-> P2, text styles
-    T1 <-> T2, and the paragraphs "Loop start" and "Loop end", with
-    "in a span" in T1.
+    T1 <-> T2, and the paragraphs "Loop start" and "Loop end", with "in a
+    span" in T1; and paragraph styles Chain1 -> Chain2 -> Chain3 without a
+    cycle (underline, italic, blue), used by the paragraph "Chain end".
 Each is opened the way of the app, through Editor.bin, and saved as XLSX or
 DOCX, with a time limit for each step: a conversion that does not end fails.
 The checks:
-  - XLSX: the three values are there and some cell format is bold;
-  - DOCX: the texts and the styles P1 and P2 are there, and no w:basedOn
-    chain comes back to a style it has passed.
+  - XLSX: the format of each cell, taken through its style index: A1 bold, A2
+    red and bold like A1, A3 bold, and only A2 red; which link of a cycle is
+    dropped is not fixed, so italic only has to be the same in A1 and A2;
+  - DOCX: the texts and the styles P1 and P2 are there, no w:basedOn chain
+    comes back to a style it has passed, and Chain1 is based on Chain2 and
+    Chain2 on Chain3, each keeps what it sets and "Chain end" shows all three.
 
 Usage: test_style_parent_cycle.py X2T_DIR [WORK_DIR]
 Needs lxml. Exit code 1 when a check fails.
@@ -73,21 +78,60 @@ def save_through_bin(x2t_dir, src, dst):
     return convert(x2t_dir, src, editor_bin) or convert(x2t_dir, editor_bin, dst)
 
 
-def xlsx_problem(xlsx):
-    """"" when the values are there and a cell format is bold, else what is wrong."""
-    package = zipfile.ZipFile(xlsx)
+# The colours of the legacy palette that indexed="N" names, as far as a test needs them.
+INDEXED = {0: "000000", 1: "FFFFFF", 2: "FF0000", 8: "000000", 9: "FFFFFF", 10: "FF0000"}
+RED = "FF0000"
+
+
+def cell_formats(package):
+    """{cell: (value, bold, italic, colour)} of the first sheet, the font taken through the style index."""
     sheet = etree.fromstring(package.read("xl/worksheets/sheet1.xml"))
-    values = sorted(v.text for v in sheet.iter("{%s}v" % S))
-    if values != ["1.5", "2.5", "3.5"]:
-        return f"values {values}"
     styles = etree.fromstring(package.read("xl/styles.xml"))
     fonts = styles.findall("{%s}fonts/{%s}font" % (S, S))
-    bold = {i for i, font in enumerate(fonts)
-            if font.find("{%s}b" % S) is not None and font.find("{%s}b" % S).get("val", "1") in ("1", "true")}
-    cell_formats = styles.findall("{%s}cellXfs/{%s}xf" % (S, S))
-    if not any(int(xf.get("fontId", "0")) in bold for xf in cell_formats):
-        return "no bold cell format"
-    return ""
+    cell_xfs = styles.findall("{%s}cellXfs/{%s}xf" % (S, S))
+
+    def on(font, tag):
+        element = font.find("{%s}%s" % (S, tag))
+        return element is not None and element.get("val", "1") in ("1", "true")
+
+    def colour(font):
+        element = font.find("{%s}color" % S)
+        if element is None:
+            return None
+        if element.get("rgb"):
+            return element.get("rgb")[-6:].upper()
+        return INDEXED.get(int(element.get("indexed", "-1")), element.get("indexed") or element.get("theme"))
+
+    found = {}
+    for cell in sheet.iter("{%s}c" % S):
+        value = cell.find("{%s}v" % S)
+        font = fonts[int(cell_xfs[int(cell.get("s", "0"))].get("fontId", "0"))]
+        found[cell.get("r")] = (value.text if value is not None else None, on(font, "b"), on(font, "i"), colour(font))
+    return found
+
+
+def xlsx_problem(xlsx):
+    """"" when A1, A2 and A3 have their values and formats, else what is wrong.
+
+    A1 has the cycle style A (bold), A2 the automatic style ce1 (red) whose parent is A, A3 the
+    cycle style C (bold). Which link of a cycle is dropped is not fixed, so italic, which comes
+    from the other styles of the cycles, is not checked, but A2 has to look like A1 in red."""
+    found = cell_formats(zipfile.ZipFile(xlsx))
+    a1, a2, a3 = (found.get(ref) for ref in ("A1", "A2", "A3"))
+    if None in (a1, a2, a3) or (a1[0], a2[0], a3[0]) != ("1.5", "2.5", "3.5"):
+        return f"cells {found}"
+    wrong = []
+    if not a1[1]:
+        wrong.append("A1 is not bold")
+    if not a2[1] or a2[3] != RED:
+        wrong.append(f"A2 is not bold and red: bold {a2[1]}, colour {a2[3]}")
+    if a2[2] != a1[2]:
+        wrong.append(f"A2 is {'' if a2[2] else 'not '}italic, A1 is {'' if a1[2] else 'not '}italic")
+    if not a3[1]:
+        wrong.append("A3 is not bold")
+    if RED in (a1[3], a3[3]):
+        wrong.append("A1 or A3 is red")
+    return "; ".join(wrong)
 
 
 def based_on_cycle(styles):
@@ -108,11 +152,68 @@ def based_on_cycle(styles):
     return []
 
 
+# The chain without a cycle: each style, the style it is based on and what it sets itself.
+CHAIN = [("Chain1", "Chain2", "u"), ("Chain2", "Chain3", "i"), ("Chain3", None, "color")]
+CHAIN_RUN = {"u": "single", "i": "on", "color": "0000FF"}
+
+
+def run_property(element, tag):
+    """The value of the run property TAG that ELEMENT (w:style) sets itself, or None."""
+    rpr = element.find("{%s}rPr" % W)
+    found = rpr.find("{%s}%s" % (W, tag)) if rpr is not None else None
+    if found is None:
+        return None
+    value = found.get("{%s}val" % W)
+    if tag == "i":
+        return "off" if value in ("0", "false") else "on"
+    return value.upper() if tag == "color" else value
+
+
+def chain_problem(styles, document):
+    """"" when the styles of CHAIN are based on each other as in the ODT and keep what they set,
+    and "Chain end" gets all of it through its style, else what is wrong."""
+    by_name = {s.find("{%s}name" % W).get("{%s}val" % W): s for s in styles.iter("{%s}style" % W)
+               if s.find("{%s}name" % W) is not None}
+    name_of = {s.get("{%s}styleId" % W): name for name, s in by_name.items()}
+    wrong = []
+    for name, parent, tag in CHAIN:
+        style = by_name.get(name)
+        if style is None:
+            wrong.append(f"no style {name}")
+            continue
+        based = style.find("{%s}basedOn" % W)
+        based = name_of.get(based.get("{%s}val" % W)) if based is not None else None
+        if parent and based != parent:
+            wrong.append(f"{name} is based on {based}, not {parent}")
+        if run_property(style, tag) != CHAIN_RUN[tag]:
+            wrong.append(f"{name} has {tag} {run_property(style, tag)}, not {CHAIN_RUN[tag]}")
+    paragraph = next((p for p in document.iter("{%s}p" % W) if "".join(p.itertext()) == "Chain end"), None)
+    style = paragraph.find("{%s}pPr/{%s}pStyle" % (W, W)) if paragraph is not None else None
+    if style is None or name_of.get(style.get("{%s}val" % W)) != "Chain1":
+        wrong.append("Chain end does not use Chain1")
+    else:
+        # What Chain end shows: each run property from the first style of its chain that sets it.
+        effective, style_id, seen = {}, style.get("{%s}val" % W), set()
+        while style_id in name_of and style_id not in seen:
+            seen.add(style_id)
+            element = by_name[name_of[style_id]]
+            for tag in CHAIN_RUN:
+                if effective.get(tag) is None:
+                    effective[tag] = run_property(element, tag)
+            based = element.find("{%s}basedOn" % W)
+            style_id = based.get("{%s}val" % W) if based is not None else None
+        if effective != CHAIN_RUN:
+            wrong.append(f"Chain end shows {effective}, not {CHAIN_RUN}")
+    return "; ".join(wrong)
+
+
 def docx_problem(docx):
-    """"" when the texts and styles are there and there is no w:basedOn cycle, else what is wrong."""
+    """"" when the texts and styles are there, there is no w:basedOn cycle and the chain is whole,
+    else what is wrong."""
     package = zipfile.ZipFile(docx)
-    text = "".join(etree.fromstring(package.read("word/document.xml")).itertext())
-    missing = [t for t in ("Loop start", "Loop end", "in a span") if t not in text]
+    document = etree.fromstring(package.read("word/document.xml"))
+    text = "".join(document.itertext())
+    missing = [t for t in ("Loop start", "Loop end", "in a span", "Chain end") if t not in text]
     if missing:
         return f"text {missing} lost"
     styles = etree.fromstring(package.read("word/styles.xml"))
@@ -122,7 +223,7 @@ def docx_problem(docx):
     cycle = based_on_cycle(styles)
     if cycle:
         return "w:basedOn cycle " + " -> ".join(cycle)
-    return ""
+    return chain_problem(styles, document)
 
 
 def main():

@@ -21,12 +21,12 @@ REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
-def write_zip(name, parts):
+def write_zip(name, parts, date=DATE):
     """Writes the fixture NAME with PARTS, a list of (part name, text), in that order."""
     with zipfile.ZipFile(os.path.join(FIXTURES, name), "w", zipfile.ZIP_DEFLATED) as package:
         for part, text in parts:
             # ODF wants its mimetype first and stored.
-            info = zipfile.ZipInfo(part, DATE)
+            info = zipfile.ZipInfo(part, date)
             info.compress_type = zipfile.ZIP_STORED if part == "mimetype" else zipfile.ZIP_DEFLATED
             info.external_attr = 0o600 << 16
             package.writestr(info, text.encode("utf-8"))
@@ -127,9 +127,65 @@ def notes_fixtures():
     recolour_themes("notes-python-pptx.pptx")
 
 
+# ODF style parents
+
+
+ODF_NS = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+          'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+          'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+          'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+          'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3"')
+
+
+def odt(name, body, styles, date):
+    mime = "application/vnd.oasis.opendocument.text"
+    head = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    write_zip(name, [
+        ("mimetype", mime),
+        ("META-INF/manifest.xml", head + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+         'manifest:version="1.3">\n'
+         f' <manifest:file-entry manifest:full-path="/" manifest:media-type="{mime}"/>\n'
+         ' <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>\n'
+         ' <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>\n'
+         "</manifest:manifest>\n"),
+        ("content.xml", head + f"<office:document-content {ODF_NS}>\n <office:body><office:text>\n{body}"
+         " </office:text></office:body>\n</office:document-content>\n"),
+        ("styles.xml", head + f"<office:document-styles {ODF_NS}>\n <office:styles>\n{styles} </office:styles>\n"
+         ' <office:master-styles><style:master-page style:name="Standard"/></office:master-styles>\n'
+         "</office:document-styles>\n"),
+    ], date)
+
+
+def odf_style(name, family, parent, properties):
+    parent = f' style:parent-style-name="{parent}"' if parent else ""
+    return (f'  <style:style style:name="{name}" style:family="{family}"{parent}>'
+            f"<style:text-properties {properties}/></style:style>\n")
+
+
+def cycle_fixtures():
+    # The cycles P1 <-> P2 and T1 <-> T2 come from Euro-Office/core#463. The chain Chain1 -> Chain2
+    # -> Chain3 has no cycle: breaking the cycles must leave it whole.
+    odt("style-parent-cycle-paragraph.odt",
+        '  <text:p text:style-name="P1">Loop start</text:p>\n'
+        '  <text:p text:style-name="P2">Loop end <text:span text:style-name="T1">in a span</text:span></text:p>\n'
+        '  <text:p text:style-name="Chain1">Chain end</text:p>\n',
+        odf_style("P1", "paragraph", "P2", 'fo:font-weight="bold"')
+        + odf_style("P2", "paragraph", "P1", 'fo:font-style="italic"')
+        # Before the text styles: x2t gives a span with a text style the text properties of the
+        # last style of office:styles as well, which is not what this fixture is about.
+        + odf_style("Chain1", "paragraph", "Chain2",
+                    'style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"')
+        + odf_style("Chain2", "paragraph", "Chain3", 'fo:font-style="italic"')
+        + odf_style("Chain3", "paragraph", None, 'fo:color="#0000ff"')
+        + odf_style("T1", "text", "T2", 'fo:font-weight="bold"')
+        + odf_style("T2", "text", "T1", 'fo:font-style="italic"'),
+        (2026, 1, 1, 0, 0, 0))
+
+
 GROUPS = {
     "keep": keep_fixtures,
     "notes": notes_fixtures,
+    "cycle": cycle_fixtures,
 }
 
 
