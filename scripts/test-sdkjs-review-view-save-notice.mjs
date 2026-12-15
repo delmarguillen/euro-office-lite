@@ -105,10 +105,17 @@ const MENU_KEYS = [
 ];
 const LANGUAGES = ['en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'uk', 'zh', 'ja'];
 
-function menuNames(lang) {
+function localeOf(lang) {
   const file = path.join(webAppsRoot, 'apps', 'documenteditor', 'main', 'locale', `${lang}.json`);
-  const locale = JSON.parse(readFileSync(file, 'utf8'));
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+function menuNames(lang) {
+  const locale = localeOf(lang);
   return MENU_KEYS.map((key) => locale[key]);
+}
+// Save as as web-apps names it, and Export as the bridge renames Save Copy as.
+function saveNames(lang) {
+  return [localeOf(lang)['DE.Views.FileMenu.btnSaveAsCaption'], bridge.run(`_UI_STRINGS.${lang}.export`)];
 }
 
 const shown = [];
@@ -124,6 +131,7 @@ for (const lang of hasNotice ? LANGUAGES : []) {
   const notice = shown.pop();
   const missing = menuNames(lang).filter((name) => !notice.text.includes(name));
   same(`${lang}: the notice names the menus of web-apps`, missing, []);
+  same(`${lang}: the notice names Save as and Export`, saveNames(lang).filter((name) => !notice.text.includes(name)), []);
   same(`${lang}: the notice is in its own language`, notice.text !== bridge.run("_UI_STRINGS.en.reviewViewSaveMsg") || lang === 'en', true);
   same(`${lang}: the notice has a title and is information`, [Boolean(notice.title), notice.kind], [true, 'info']);
 }
