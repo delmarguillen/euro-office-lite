@@ -4,6 +4,6 @@
   "windows": ["main"],
   "platforms": ["windows"],
   "permissions": [
-    "printer:allow-get-printers"
+    "allow-list-printers"
   ]
 }

@@ -25,6 +25,7 @@ const APP_COMMANDS: &[&str] = &[
     "new_document_in_new_window",
     "new_blank_in_new_window",
     "open_pdf_viewer",
+    "list_printers",
     "print_to_printer",
     "print_with_system_dialog",
     "convert_for_insert",

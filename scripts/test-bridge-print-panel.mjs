@@ -36,7 +36,7 @@ const hookBlock = between(
 async function patchedBridge(platform, printers) {
   const bridge = await loadBridge({
     platform,
-    invoke: { 'plugin:printer|get_printers': () => JSON.stringify(printers || []) },
+    invoke: { list_printers: () => JSON.stringify(printers || []) },
   });
   const intervals = new Set();
   bridge.sandbox.setInterval = (fn, ms) => {

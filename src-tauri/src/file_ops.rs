@@ -1324,7 +1324,60 @@ fn start_viewer(pdf: &Path) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| e.to_string())
 }
 
-// Printer names in the list the printer plugin reads from Windows: Get-Printer
+// The query the printer plugin ran to list the printers, so its JSON output,
+// which the print panel and print_to_printer read, stays the same.
+const PRINTER_LIST_QUERY: &str = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+Get-Printer | Select-Object Name, DriverName, JobCount, PrintProcessor, PortName, ShareName, \
+ComputerName, PrinterStatus, Shared, Type, Priority | ConvertTo-Json";
+
+// CREATE_NO_WINDOW: without it PowerShell flashes a console window.
+#[cfg(windows)]
+const PRINTER_LIST_CREATION_FLAGS: u32 = 0x0800_0000;
+
+// PowerShell printing the printer list as JSON, without a console window and
+// without the user's profile, which could print to the same output.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn printer_list_command() -> std::process::Command {
+    let mut command = std::process::Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", PRINTER_LIST_QUERY]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(PRINTER_LIST_CREATION_FLAGS);
+    }
+    command
+}
+
+// Runs the printer list query and returns its JSON text. Blocks while
+// PowerShell runs.
+#[cfg(target_os = "windows")]
+fn read_printer_list() -> Result<String, String> {
+    let output = printer_list_command().output().map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(format!("the printer list ended with {}", output.status));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+// The printers Windows lists, as Get-Printer JSON, for the print panel.
+#[tauri::command]
+pub async fn list_printers() -> Result<String, String> {
+    list_printers_here().await
+}
+
+#[cfg(target_os = "windows")]
+async fn list_printers_here() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(read_printer_list)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(target_os = "windows"))]
+async fn list_printers_here() -> Result<String, String> {
+    Err("Listing printers is only available on Windows".to_string())
+}
+
+// Printer names in the list list_printers reads from Windows: Get-Printer
 // as JSON, one object for a single printer and an array for several.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) fn printer_names(listed: &str) -> Vec<String> {
@@ -1354,13 +1407,12 @@ pub(crate) fn listed_printer(requested: &str, names: &[String]) -> Result<String
 // Prints the PDF the last print wrote on a printer Windows lists.
 #[tauri::command]
 pub async fn print_to_printer(
-    app: tauri::AppHandle,
     state: State<'_, AppState>,
     printer: String,
 ) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let result = match last_printed_pdf(last_print.as_deref(), &state.temp_dir) {
-        Ok(pdf) => send_to_printer(app, &printer, &pdf).await,
+        Ok(pdf) => send_to_printer(&printer, &pdf).await,
         Err(e) => Err(e),
     };
     match &result {
@@ -1379,13 +1431,8 @@ pub async fn print_to_printer(
 // Runs the SumatraPDF copy the printer plugin unpacks into the system temp
 // folder at startup. No shell sits between the arguments and the program.
 #[cfg(target_os = "windows")]
-async fn send_to_printer(app: tauri::AppHandle, printer: &str, pdf: &Path) -> Result<(), String> {
-    use tauri_plugin_printer_v2::PrinterExt;
-
-    let listed = tauri::async_runtime::spawn_blocking(move || app.printer().get_printers())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+async fn send_to_printer(printer: &str, pdf: &Path) -> Result<(), String> {
+    let listed = list_printers_here().await?;
     let names = printer_names(&listed);
     let printer = listed_printer(printer, &names)?;
 
@@ -1410,7 +1457,7 @@ async fn send_to_printer(app: tauri::AppHandle, printer: &str, pdf: &Path) -> Re
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn send_to_printer(_app: tauri::AppHandle, _printer: &str, _pdf: &Path) -> Result<(), String> {
+async fn send_to_printer(_printer: &str, _pdf: &Path) -> Result<(), String> {
     Err("Printing to a named printer is only available on Windows".to_string())
 }
 
@@ -2975,6 +3022,17 @@ mod tests {
         std::os::unix::fs::symlink(&target, &pdf).unwrap();
         assert!(last_printed_pdf(Some(&pdf), &dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn printer_list_runs_powershell_without_a_window() {
+        let command = printer_list_command();
+        assert_eq!(command.get_program(), "powershell");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["-NoProfile", "-NonInteractive", "-Command", PRINTER_LIST_QUERY]);
+        assert!(PRINTER_LIST_QUERY.ends_with("| ConvertTo-Json"));
+        #[cfg(windows)]
+        assert_eq!(PRINTER_LIST_CREATION_FLAGS, 0x0800_0000);
     }
 
     // What Get-Printer | ConvertTo-Json prints, trimmed to the fields read here.

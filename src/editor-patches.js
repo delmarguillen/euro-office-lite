@@ -1140,7 +1140,7 @@
                         if (tag === 'file:printpreview') {
                           var isWindows = navigator.platform && navigator.platform.indexOf('Win') !== -1;
                           if (isWindows) {
-                            window.__TAURI__.core.invoke('plugin:printer|get_printers').then(function(rawJson) {
+                            window.__TAURI__.core.invoke('list_printers').then(function(rawJson) {
                               try {
                                 var pluginPrinters = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
                                 if (!Array.isArray(pluginPrinters)) pluginPrinters = [pluginPrinters];
@@ -1163,10 +1163,10 @@
                                   win.on_native_message('printer:config', configJson);
                                 }
                               } catch(pe) {
-                                window._eoLog('[EO] Print: error parsing plugin printers: ' + pe);
+                                window._eoLog('[EO] Print: error parsing the printer list: ' + pe);
                               }
                             }).catch(function(err) {
-                              window._eoLog('[EO] Print: plugin get_printers error: ' + err);
+                              window._eoLog('[EO] Print: list_printers error: ' + err);
                             });
                           } else {
                             window._eoLog('[EO] Print: no printer list here; printing asks the system print dialog');
