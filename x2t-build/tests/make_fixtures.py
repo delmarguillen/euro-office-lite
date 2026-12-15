@@ -22,7 +22,7 @@ OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationship
 
 
 def write_zip(name, parts, date=DATE):
-    """Writes the fixture NAME with PARTS, a list of (part name, text), in that order."""
+    """Writes the fixture NAME (or an absolute path) with PARTS, a list of (part name, text), in that order."""
     with zipfile.ZipFile(os.path.join(FIXTURES, name), "w", zipfile.ZIP_DEFLATED) as package:
         for part, text in parts:
             # ODF wants its mimetype first and stored.
@@ -182,10 +182,94 @@ def cycle_fixtures():
         (2026, 1, 1, 0, 0, 0))
 
 
+# Keep with next in a table
+
+
+def keep_table_fixtures():
+    # One paragraph style that keeps with the next paragraph, used outside a table and in a cell,
+    # where one paragraph turns it off explicitly and one sets it without the style.
+    cell = (w_p("Cell styled", '<w:pStyle w:val="KeepNext"/>')
+            + w_p("Cell off", '<w:pStyle w:val="KeepNext"/>' + NEXT_OFF)
+            + w_p("Cell direct", NEXT) + w_p("Cell plain"))
+    table = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>'
+             f'<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{cell}</w:tc></w:tr>'
+             f'<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>{w_p("Row 2")}</w:tc></w:tr></w:tbl>')
+    docx("keep-in-table.docx",
+         w_p("Start") + w_p("Outside styled", '<w:pStyle w:val="KeepNext"/>')
+         + w_p("Outside off", '<w:pStyle w:val="KeepNext"/>' + NEXT_OFF) + table + w_p("End"),
+         '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+         + w_style("KeepNext", "Keep Next", NEXT))
+
+
+# Currency formats with brackets
+
+
+# (format code, what it is about), for repro_currency_brackets.py, which writes the files itself:
+# each in a file of its own, so that a format that stops x2t does not hide the others, and all
+# in one. A row has the value in A and the format code as text in B.
+CURRENCY_FORMATS = [
+    ("[$€-407]#,##0.00", "token alone"),
+    ("#,##0.00\\ [$€-407]", "token after the number"),
+    ('[$€-407]#,##0.00" ]0,100["', "quoted ] and [ after the token"),
+    ('[$€-407]#,##0.00" ["', "quoted [ after the token"),
+    ("[$€-407]#,##0.00\\[", "escaped [ after the token"),
+    ('[$€-407]#,##0.00"[x]"', "quoted [x] after the token"),
+    ('"[x]"[$€-407]#,##0.00', "quoted [x] before the token"),
+    ("\\[[$€-407]#,##0.00", "escaped [ before the token"),
+    ("[$€-407]#,##0.00\\]", "escaped ] after the token"),
+    ('#,##0.00" ["\\ [$€-407]', "quoted [ between the number and the token"),
+]
+
+
+def currency_value(row):
+    """The value of ROW (0-based): another one in each row, so that rows cannot pass for each other."""
+    return 1234.5 + 1000 * row
+
+
+def currency_xlsx(path, formats):
+    """An XLSX at PATH with a row for each of FORMATS, (format code, what it is about)."""
+    from xml.sax.saxutils import escape, quoteattr
+    s_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    num_fmts = "".join(f"<numFmt numFmtId=\"{164 + i}\" formatCode={quoteattr(code)}/>"
+                       for i, (code, _) in enumerate(formats))
+    xfs = '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' + "".join(
+        f'<xf numFmtId="{164 + i}" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+        for i in range(len(formats)))
+    rows = "".join(
+        f'<row r="{i + 1}"><c r="A{i + 1}" s="{i + 1}"><v>{currency_value(i)}</v></c>'
+        f'<c r="B{i + 1}" t="inlineStr"><is><t>{escape(code)}</t></is></c></row>'
+        for i, (code, _) in enumerate(formats))
+    write_zip(path, [
+        ("[Content_Types].xml", XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+         '<Default Extension="xml" ContentType="application/xml"/>'
+         '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+         '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+         '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+         "</Types>"),
+        ("_rels/.rels", XML + f'<Relationships xmlns="{REL_NS}"><Relationship Id="rId1" '
+         f'Type="{OFFICE_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+        ("xl/workbook.xml", XML + f'<workbook xmlns="{s_ns}" xmlns:r="{OFFICE_REL}"><sheets>'
+         '<sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+        ("xl/_rels/workbook.xml.rels", XML + f'<Relationships xmlns="{REL_NS}">'
+         f'<Relationship Id="rId1" Type="{OFFICE_REL}/worksheet" Target="worksheets/sheet1.xml"/>'
+         f'<Relationship Id="rId2" Type="{OFFICE_REL}/styles" Target="styles.xml"/></Relationships>'),
+        ("xl/styles.xml", XML + f'<styleSheet xmlns="{s_ns}"><numFmts count="{len(formats)}">{num_fmts}</numFmts>'
+         '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>'
+         '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>'
+         '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+         f'<cellXfs count="{len(formats) + 1}">{xfs}</cellXfs>'
+         '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'),
+        ("xl/worksheets/sheet1.xml", XML + f'<worksheet xmlns="{s_ns}"><sheetData>{rows}</sheetData></worksheet>'),
+    ])
+
+
 GROUPS = {
     "keep": keep_fixtures,
     "notes": notes_fixtures,
     "cycle": cycle_fixtures,
+    "keep-table": keep_table_fixtures,
 }
 
 
