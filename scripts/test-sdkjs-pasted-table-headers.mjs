@@ -282,4 +282,87 @@ for (const refs of [['B1', 'E1'], ['E1', 'B1']]) {
     `copyTo('B5', ${JSON.stringify(refs)})`, [false, '', 'Old'], [true, 'H1', 'New']);
 }
 
+// Both formulas must see the original result types, even when the numeric
+// header is the first destination converted to text.
+const dependent = openCellEditor({ sdkjsRoot, data })(`
+  ws().getRange2('F1').setValue('New');
+  ws().getRange2('B5').setValue('=IF(ISNUMBER(D5),"N",LEN(D5))');
+  ws().getRange2('B6').setValue('=LEN(F6)');
+  ws().getRange2('D6').setValue('=IF(ISNUMBER(B6),"N",LEN(B6))');
+  api.asc_nativeGetFile();
+`);
+const shared = openCellEditor({ sdkjsRoot, data })(`
+  ws().getRange2('E1').setValue('=RAND()');
+  ws().getRange2('B5').setValue('=B$2&"-"&$E$1');
+  ws().getRange2('B6').setValue('=$E$1');
+  api.asc_nativeGetFile();
+`);
+
+function checkHeaderPair(label, run, expected) {
+  same(label + ' visible', run("['B1','D1'].map(ref => ws().getRange2(ref).getValueWithFormat())"),
+    [expected[0], expected[2]]);
+  checkRoundTrip(label, run, expected);
+  run('api.asc_Undo()');
+  checkRoundTrip(label + ' undo', run, before[1]);
+  run('api.asc_Redo()');
+  checkRoundTrip(label + ' redo', run, expected);
+}
+
+// Only E1 calls RAND. Count its evaluations independently of unrelated
+// random numbers, and distinguish header reads from the closing calculation.
+function pasteWithRand(label, source, refs, hasHeaders) {
+  const run = openDesktop(shared);
+  run(`
+    var dep = ws().workbook.dependencyFormulas;
+    var count = 0, cycles = 0, samples = [];
+    AscCommonExcel.cFormulaFunction.RAND.prototype.Calculate = function () {
+      samples.push(cycles);
+      return new AscCommonExcel.cNumber(++count / 100);
+    };
+    var calculate = dep._calculateDirty;
+    dep._calculateDirty = function () {
+      cycles++;
+      return calculate.apply(this, arguments);
+    };
+    dep.calcTree(null, true);
+  `);
+  same(label + ' control', run('[cycles, samples.slice()]'), [1, [1]]);
+  run(`
+    select('${source}');
+    var clip = AscCommonExcel.g_clipboardExcel.copyProcessor.getBinaryForCopy(ws(), view().objectRender);
+    select(${JSON.stringify(refs)});
+    cycles = 0;
+    samples = [];
+    api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Internal, clip);
+  `);
+  same(label + ' calculation', run('[cycles, samples.slice()]'), [1, hasHeaders ? [0, 1] : [1]]);
+  same(label + ' closing value', run("ws().getRange2('E1').getValueWithoutFormat()"),
+    hasHeaders ? '0.03' : '0.02');
+  return run;
+}
+
+for (const refs of [['B1', 'D1'], ['D1', 'B1']]) {
+  const run = openDesktop(dependent);
+  run(`copyTo('B5', ${JSON.stringify(refs)})`);
+  checkHeaderPair('Dependent headers ' + refs, run, ['N', 'Column2', '3']);
+
+  const label = 'Shared RAND ' + refs;
+  const random = pasteWithRand(label, 'B5', refs, true);
+  checkHeaderPair(label, random, ['1-0.02', 'Column2', '3-0.02']);
+}
+
+const adjacent = openDesktop(dependent);
+adjacent("copyTo('B6:D6', 'B1')");
+checkHeaderPair('Dependent headers in one range', adjacent, ['3', 'Item', 'N']);
+
+for (const refs of [['B2', 'D2'], ['F1', 'H1']]) {
+  const label = 'Non-header formulas ' + refs;
+  const run = pasteWithRand(label, 'B6', refs, false);
+  same(label + ' results', run(`${JSON.stringify(refs)}.map(function (ref) {
+    var cell = ws().getRange2(ref);
+    return [cell.getFormula(), cell.getValueWithoutFormat()];
+  })`), [['$E$1', '0.02'], ['$E$1', '0.02']]);
+  checkHeaders(label, run, before[1]);
+}
+
 finish();
