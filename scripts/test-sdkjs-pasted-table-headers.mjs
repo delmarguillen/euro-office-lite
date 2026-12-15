@@ -45,8 +45,9 @@ function openDesktop(data) {
     view().objectRender.controller = controller;
     serializeDocument = function () { return api.asc_nativeGetFile(); };
     function select(ref) {
-      var range = ws().getRange2(ref).bbox;
-      ws().selectionRange.ranges = [range.clone()];
+      var refs = Array.isArray(ref) ? ref : [ref];
+      ws().selectionRange.ranges = refs.map(function (r) { return ws().getRange2(r).bbox.clone(); });
+      var range = ws().selectionRange.getLast();
       ws().selectionRange.setActiveCell(range.r1, range.c1);
     }
     function copyTo(ref, dest, mode, skip) {
@@ -162,12 +163,21 @@ function checkHeaders(label, run, names, display) {
   same(label + ' B1 display', run("ws().getRange2('B1').getValueWithFormat()"), display || names[0]);
 }
 
-function checkRoundTrip(label, run, names, display) {
+function checkRoundTrip(label, run, names, display, precedent) {
   checkHeaders(label, run, names, display);
+  if (precedent) checkPrecedent(label, run, precedent);
   run('saveAs()');
   same(label + ' save', run('takeSaveFaults()'), []);
   const reopened = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
   checkHeaders(label + ' reopened', reopened, names, display);
+  if (precedent) {
+    checkPrecedent(label + ' reopened', reopened, precedent);
+    run('exportCopy()');
+    same(label + ' export requests', run('takeSaveFaults()'), []);
+    const exported = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
+    checkHeaders(label + ' export', exported, names, display);
+    checkPrecedent(label + ' export', exported, precedent);
+  }
 }
 
 function checkEdit(label, paste, names, options = {}) {
@@ -229,5 +239,47 @@ checkEdit('Skip blank B9', "copyTo('A9:C9', 'A1', 'paste', true)", ['Cost', 'Tot
 checkEdit('Paste blank B9', "copyTo('A9:C9', 'A1', 'paste')", ['Column1', 'Total', 'Rate']);
 checkEdit('Values into formatted header', "copyTo('A8:C8', 'A1', 'pasteOnlyValues')",
   ['Target', 'Final', 'Rate'], { formatted: true, display: 'USD Target' });
+
+// A header freezes the result of its formula as text. E1 must stay a live
+// formula and reflect every edit in this paste, including later destinations.
+function checkPrecedent(label, run, expected) {
+  same(label + ' E1', run(`
+    var e1 = ws().getRange2('E1');
+    [e1.isFormula(), e1.getFormula(), e1.getValueWithoutFormat()]
+  `), expected);
+}
+
+function checkDependentPaste(label, book, paste, beforeE1, afterE1) {
+  const run = openDesktop(book);
+  checkPrecedent(label + ' before', run, beforeE1);
+  run(paste);
+  const names = ['New', 'Column2', 'Column3'];
+  checkRoundTrip(label, run, names, undefined, afterE1);
+  run('api.asc_Undo()');
+  checkRoundTrip(label + ' undo', run, before[1], undefined, beforeE1);
+  run('api.asc_Redo()');
+  checkRoundTrip(label + ' redo', run, names, undefined, afterE1);
+}
+
+const indirect = openCellEditor({ sdkjsRoot, data })(`
+  ws().getRange2('A1').setValue('Old');
+  ws().getRange2('E1').setValue('=INDIRECT("A1")');
+  ws().getRange2('B6').setValue('=$E$1');
+  api.asc_nativeGetFile();
+`);
+checkDependentPaste('Volatile precedent', indirect, "copyTo('A6:B6', 'A1')",
+  [true, 'INDIRECT("A1")', 'Old'], [true, 'INDIRECT("A1")', 'New']);
+
+const multiple = openCellEditor({ sdkjsRoot, data })(`
+  ws().getRange2('E1').setValue('Old');
+  ws().getRange2('H1').setValue('New');
+  ws().getRange2('B5').setValue('=E5');
+  api.asc_nativeGetFile();
+`);
+// B5 becomes =E1 in B1 and =H1 in E1, regardless of the selection order.
+for (const refs of [['B1', 'E1'], ['E1', 'B1']]) {
+  checkDependentPaste('Multiple destinations ' + refs, multiple,
+    `copyTo('B5', ${JSON.stringify(refs)})`, [false, '', 'Old'], [true, 'H1', 'New']);
+}
 
 finish();
