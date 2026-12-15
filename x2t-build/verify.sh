@@ -8,7 +8,7 @@
 #   - the tests of the patches pass (tests/test_page_field.py, tests/test_header_drawing.py,
 #     tests/test_body_placeholder.py, tests/test_page_break.py, tests/test_time_formats.py,
 #     tests/test_keep_with_next.py, tests/test_notes_master.py, tests/test_style_parent_cycle.py,
-#     tests/test_rtf_formfield.py, tests/test_currency_bracket.py),
+#     tests/test_rtf_formfield.py, tests/test_currency_bracket.py, tests/test_vml_textbox_revisions.py),
 #   - the ODF round trip of the 23 files of tests/roundtrip/src, compared feature by
 #     feature (check_fixes.py) between
 #       official  the official zip,
@@ -155,6 +155,7 @@ run_test "Notes master test" test_notes_master.py notes-master
 run_test "Style parent cycle test" test_style_parent_cycle.py style-parent-cycle
 run_test "RTF form field test" test_rtf_formfield.py rtf-formfield
 run_test "Currency bracket test" test_currency_bracket.py currency-bracket
+run_test "VML text box revisions test" test_vml_textbox_revisions.py vml-revisions
 
 # Round trip of the phase 1 files. They are kept in the repository, written once
 # on Linux (tests/roundtrip/make-fixtures.sh), so that every platform reads the

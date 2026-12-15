@@ -201,6 +201,62 @@ def keep_table_fixtures():
          + w_style("KeepNext", "Keep Next", NEXT))
 
 
+# Tracked changes in legacy VML text boxes
+
+
+REVISION = 'w:author="Test" w:date="2026-12-01T00:00:00Z"'
+
+
+def revision_runs(prefix, first_id, case):
+    """The runs PREFIX Left, Added, Removed and Right; Added inserted and Removed deleted as CASE says."""
+    def run(word):
+        return f"<w:r><w:t>{prefix}{word}</w:t></w:r>"
+    added = run("Added")
+    removed = run("Removed")
+    if case in ("ins", "both"):
+        added = f'<w:ins w:id="{first_id}" {REVISION}>{added}</w:ins>'
+    if case == "both":
+        removed = (f'<w:del w:id="{first_id + 1}" {REVISION}>'
+                   f"<w:r><w:delText>{prefix}Removed</w:delText></w:r></w:del>")
+    return run("Left") + added + removed + run("Right")
+
+
+def vml_box(shape_id, runs):
+    """A paragraph with a legacy VML text box (w:pict, no mc:AlternateContent) holding RUNS."""
+    return ('<w:p><w:r><w:pict>'
+            f'<v:shape id="{shape_id}" style="width:350pt;height:55pt" coordsize="21600,21600" '
+            'path="m,l,21600r21600,l21600,xe" stroked="t">\n'
+            f"        <v:textbox><w:txbxContent><w:p>{runs}</w:p></w:txbxContent></v:textbox>\n"
+            "        </v:shape></w:pict></w:r></w:p>")
+
+
+def vml_revision_fixtures():
+    # Track changes on; a body paragraph and two VML text boxes, each with no revision (plain), an
+    # insertion (ins) or an insertion and a deletion (both). The XML of the parts is the one the
+    # issue was reproduced with in the app, without XML declarations.
+    for case in ("plain", "ins", "both"):
+        document = ('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+                    'xmlns:v="urn:schemas-microsoft-com:vml"><w:body>'
+                    f'<w:p>{revision_runs("Body", 1, case)}</w:p>'
+                    + vml_box("_x0000_s1025", revision_runs("BoxA", 11, case))
+                    + vml_box("_x0000_s1026", revision_runs("BoxB", 21, case))
+                    + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>')
+        write_zip(f"vml-revisions-{case}.docx", [
+            ("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+             '<Default Extension="xml" ContentType="application/xml"/>'
+             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+             '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+             "</Types>"),
+            ("_rels/.rels", f'<Relationships xmlns="{REL_NS}"><Relationship Id="rId1" '
+             f'Type="{OFFICE_REL}/officeDocument" Target="word/document.xml"/></Relationships>'),
+            ("word/_rels/document.xml.rels", f'<Relationships xmlns="{REL_NS}"><Relationship Id="rId1" '
+             f'Type="{OFFICE_REL}/settings" Target="settings.xml"/></Relationships>'),
+            ("word/settings.xml", f'<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>'),
+            ("word/document.xml", document),
+        ])
+
+
 # Currency formats with brackets
 
 
@@ -270,6 +326,7 @@ GROUPS = {
     "notes": notes_fixtures,
     "cycle": cycle_fixtures,
     "keep-table": keep_table_fixtures,
+    "vml": vml_revision_fixtures,
 }
 
 
