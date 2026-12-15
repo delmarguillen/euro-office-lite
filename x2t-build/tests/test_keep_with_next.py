@@ -20,6 +20,15 @@ property that is set: always or auto in ODT, on or off in DOCX. An off has to
 be written, not only be missing, or the paragraph would keep what its style
 turns on.
 
+keep-in-table.docx has the style Keep Next on "Outside styled" and, turned off
+on the paragraph, on "Outside off"; then a table whose cell has "Cell styled"
+and "Cell off" the same way, "Cell direct" with keep with next and no style,
+and "Cell plain". In a table x2t writes no on (check bug 65069 in
+DocxConverter.cpp), but the off of "Cell off" has to be written: the style is
+converted outside any table, so the paragraph would otherwise get keep with
+next from it. The check: the keep with next each paragraph of TABLE_KEEP_WITH_NEXT
+gets in the end, on the fixture and on the three files.
+
 Usage: test_keep_with_next.py X2T_DIR [WORK_DIR]
 Needs lxml. Exit code 1 when a check fails.
 """
@@ -103,6 +112,15 @@ STYLES = [
     ("Keep Off", "Keep Both", OFF, OFF),
 ]
 CASE_START = {"keep-first.docx": [], "keep-after-start.docx": [("Start", None, None, None)]}
+TABLE_CASE = "keep-in-table.docx"
+# Keep with next found up the style chain of each paragraph of TABLE_CASE. "Cell direct" is left
+# out: its on is in a cell, where x2t does not write it.
+TABLE_KEEP_WITH_NEXT = [
+    ("Outside styled", ON),
+    ("Outside off", OFF),
+    ("Cell styled", ON),
+    ("Cell off", OFF),
+]
 DEFAULT_STYLES = {"Normal", "Standard", "Default Paragraph Style"}
 
 
@@ -213,6 +231,34 @@ def problem(found, start):
     return "; ".join(wrong)
 
 
+def table_problem(found):
+    """"" when the paragraphs of FOUND keep with next as TABLE_KEEP_WITH_NEXT says, else what differs."""
+    paragraphs, _ = found
+    keeps = {p[0]: p[2] for p in paragraphs}
+    wrong = []
+    for text, want in TABLE_KEEP_WITH_NEXT:
+        if text not in keeps:
+            wrong.append(f"no paragraph {text}")
+            continue
+        got = keeps[text]
+        # An off in the end is a written off or nothing set up the style chain.
+        if want == OFF and got in (OFF, None):
+            continue
+        if got != want:
+            wrong.append(f"{text}: keep with next {got} not {want}")
+    return "; ".join(wrong)
+
+
+def save_three(x2t_dir, name, work):
+    """The fixture NAME through Editor.bin to ODT, again to ODT and back to DOCX: the three paths."""
+    folder = os.path.join(work, name.rsplit(".", 1)[0])
+    first, second, final = (os.path.join(folder, f) for f in ("s1.odt", "s2.odt", "final.docx"))
+    save_through_bin(x2t_dir, os.path.join(FIXTURES, name), first, "open")
+    save_through_bin(x2t_dir, first, second, "reopen")
+    save_through_bin(x2t_dir, second, final, "final")
+    return first, second, final
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
@@ -222,11 +268,7 @@ def main():
     print("| case | fixture | first ODT | second ODT | DOCX from the second ODT |")
     print("|---|---|---|---|---|")
     for name in CASES:
-        folder = os.path.join(work, name.rsplit(".", 1)[0])
-        first, second, final = (os.path.join(folder, f) for f in ("s1.odt", "s2.odt", "final.docx"))
-        save_through_bin(x2t_dir, os.path.join(FIXTURES, name), first, "open")
-        save_through_bin(x2t_dir, first, second, "reopen")
-        save_through_bin(x2t_dir, second, final, "final")
+        first, second, final = save_three(x2t_dir, name, work)
         cells = []
         # The fixture too, so that the inventory and the fixture cannot drift apart.
         for found in (docx_keeps(os.path.join(FIXTURES, name)), odt_keeps(first), odt_keeps(second), docx_keeps(final)):
@@ -234,6 +276,14 @@ def main():
             failed += bool(wrong)
             cells.append("ok" if not wrong else f"FAIL {wrong}")
         print(f"| {name} | {' | '.join(cells)} |")
+    first, second, final = save_three(x2t_dir, TABLE_CASE, work)
+    cells = []
+    for found in (docx_keeps(os.path.join(FIXTURES, TABLE_CASE)), odt_keeps(first), odt_keeps(second),
+                  docx_keeps(final)):
+        wrong = table_problem(found)
+        failed += bool(wrong)
+        cells.append("ok" if not wrong else f"FAIL {wrong}")
+    print(f"| {TABLE_CASE} | {' | '.join(cells)} |")
     print(f"\n{failed} failed" if failed else "\nall passed")
     sys.exit(1 if failed else 0)
 

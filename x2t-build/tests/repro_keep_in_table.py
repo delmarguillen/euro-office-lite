@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """DOCX -> ODT -> DOCX: keep with next on paragraphs in a table, for each x2t given.
 
-Not a test: it shows what each x2t does, to compare them. x2t writes
-w:keepNext of a paragraph in a table as nothing at all, also an explicit off,
-while the paragraph style, converted before the body, is not in a table. So a
-paragraph in a cell that turns off what its style turns on may keep it in ODT.
+Not a test: it shows what each x2t does, to compare them. Up to -own4, x2t
+writes w:keepNext of a paragraph in a table as nothing at all, also an explicit
+off, while the paragraph style, converted before the body, is not in a table.
+So a paragraph in a cell that turns off what its style turns on keeps it in
+ODT. test_keep_with_next.py checks that case.
 
 The fixture keep-in-table.docx (make_fixtures.py) has the paragraph style
 Keep Next (w:keepNext), used by "Outside styled" and, with w:keepNext

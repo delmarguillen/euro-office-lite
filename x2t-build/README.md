@@ -161,7 +161,7 @@ can be left empty.
 | 0015 | own | PPTX → ODP: a body placeholder without type and index (`<p:ph/>`, as LibreOffice exports it) takes the position and size of the body of its layout |
 | 0016 | own | DOCX → ODT: a manual page break is `fo:break-before` of the next paragraph, not `text:soft-page-break`, also after text in its run; ODT → DOCX: a page break before a paragraph starts a section only when the page style changes |
 | 0017 | own | XLSX ↔ ODS: `hh:mm` and `mm:ss` are time styles; `[h]:mm:ss` is a time style with `number:truncate-on-overflow="false"`, its cells durations, and comes back as `[h]` |
-| 0018 | own | DOCX → ODT: `w:keepNext` and `w:keepLines` become `fo:keep-with-next` and `fo:keep-together` for every paragraph and paragraph style |
+| 0018 | own | DOCX → ODT: `w:keepNext` and `w:keepLines` become `fo:keep-with-next` and `fo:keep-together` for every paragraph and paragraph style; in a table only an off of `w:keepNext` is written, as upstream writes no on there |
 | 0019 | Euro-Office/core#472 `fa6aa3653` | PPTX/ODP: saving an Editor.bin with notes slides but no notes master no longer crashes; that notes master gets a default theme |
 | 0020 | Euro-Office/core#463 `13688abf5` | ODS → XLSX, ODT → DOCX: a style whose parents lead back to itself drops the link that closes the cycle, instead of a conversion that never ends |
 | 0021 | Euro-Office/core#471 `b628b67f8` | RTF: `\formfield` and `\ffdeftext` no longer make the import abort; `\fftypetxt` keeps the type of a text form field |
@@ -186,8 +186,9 @@ Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
 - `tests/test_time_formats.py` (patch 0017): seven time formats to ODS twice
   and back to XLSX. 3 of 7 cells fail with the official x2t, none with ours.
 - `tests/test_keep_with_next.py` (patch 0018): keep with next and keep lines
-  together, direct and by style, to ODT twice and back to DOCX. All 6 checks
-  fail with `-own3`.
+  together, direct and by style, to ODT twice and back to DOCX, and keep with
+  next turned off on a paragraph in a table under a style that turns it on.
+  All 9 checks fail with `-own3`; the 3 of the table fail with `-own4`.
 - `tests/test_notes_master.py` (patch 0019): two ODP of Euro-Office/core#472
   and a python-pptx deck, with notes, saved as PPTX and ODP. 4 of 6 saves end
   in SIGSEGV with `-own3`.
