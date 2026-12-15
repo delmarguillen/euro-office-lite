@@ -16,7 +16,8 @@ export function bridgePathFromArgs() {
   return arg ? path.resolve(arg) : path.join(projectRoot, 'src', 'bridge.js');
 }
 
-export async function loadBridge({ platform = 'Linux x86_64', invoke = {}, fetch = null } = {}) {
+// bridgePath is for a check whose own arguments are not a bridge.
+export async function loadBridge({ platform = 'Linux x86_64', invoke = {}, fetch = null, bridgePath = bridgePathFromArgs() } = {}) {
   const logs = [];
   const timers = new Set();
   // What the bridge listens for, so a check can send it a backend event.
@@ -89,7 +90,7 @@ export async function loadBridge({ platform = 'Linux x86_64', invoke = {}, fetch
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
-  const source = await readFile(bridgePathFromArgs(), 'utf8');
+  const source = await readFile(bridgePath, 'utf8');
   vm.runInContext(source, sandbox, { filename: 'bridge.js' });
   // Everything the bridge logs, from _eoLog and console.error alike.
   sandbox._eoLog = (...args) => logs.push(args.join(' '));

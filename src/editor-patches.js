@@ -977,10 +977,21 @@
                     return;
                   }
 
+                  // Save As and Export by hand are refused in a review view;
+                  // the user is told how to go on.
+                  if (!api.__eoEditingError && reviewViewDocument()) {
+                    tellSaveRefusedInReviewView();
+                    return;
+                  }
                   // After an editor error the bridge leaves a review view; a
                   // Save As it has not got to yet writes the document under it.
                   if (api.__eoEditingError) leaveReviewView();
                   api.asc_Save(false, true, undefined, options);
+                };
+
+                var tellSaveRefusedInReviewView = function() {
+                  if (typeof window._eoTellSaveRefusedInReviewView !== 'function') return;
+                  window._eoTellSaveRefusedInReviewView();
                 };
 
                 // The Final and Original views of a document show a point of

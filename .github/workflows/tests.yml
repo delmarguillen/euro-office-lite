@@ -448,6 +448,9 @@ jobs:
       - name: Recovery session while the editor cannot save tests
         run: node scripts/test-sdkjs-recovery-while-cannot-save.mjs
 
+      - name: Save as and Export notice in the review views tests
+        run: node scripts/test-sdkjs-review-view-save-notice.mjs
+
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
 

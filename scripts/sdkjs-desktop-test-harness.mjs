@@ -87,6 +87,9 @@ function desktopApp(docType) {
     },
     OnSave: function () {},
   };
+  // The notice of the bridge for a Save as or an Export refused in a review view.
+  var reviewViewNotices = 0;
+  window._eoTellSaveRefusedInReviewView = function () { reviewViewNotices += 1; };
   window._eoRequestExport = function (download) {
     app.exportRequested = true;
     try {
