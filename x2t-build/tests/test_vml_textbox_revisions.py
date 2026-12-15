@@ -14,12 +14,19 @@ BodyAdded BodyRemoved BodyRight" and two VML text boxes, "BoxA..." and
   - vml-revisions-plain.docx: no revision anywhere;
   - vml-revisions-ins.docx: "...Added" inserted by Test, "...Removed" plain;
   - vml-revisions-both.docx: "...Added" inserted and "...Removed" deleted.
-Each is opened the way of the app, through Editor.bin, and saved as DOCX. The
-check, on the fixture and on the saved DOCX, for the body and for every
-w:txbxContent of each box (the wps:txbx and the VML fallback, whichever x2t
-writes, and at least one): the text in order, each piece inserted, deleted or
-plain as in EXPECTED, deleted text as w:delText, and each revision by Test on
-2026-12-01T00:00:00. In the plain fixture no box and no body has a revision.
+Each is opened the way of the app, through Editor.bin, and saved as DOCX.
+
+The boxes are found by their place, not by their text: each w:pict, w:drawing
+or mc:AlternateContent of the body that is not inside a text box is one box,
+in the order of the document, and there have to be exactly two, BoxA and BoxB.
+The w:txbxContent of a box are grouped by branch: wps for mc:Choice or
+w:drawing, vml for mc:Fallback or w:pict. A box needs at least one, at most
+one of each kind, none of another kind and no branch without its
+w:txbxContent, and every one of them is checked. The check, on the fixture and
+on the saved DOCX, for the body and for every w:txbxContent of each box: the
+text in order, each piece inserted, deleted or plain as in EXPECTED, deleted
+text as w:delText, and each revision by Test on 2026-12-01T00:00:00. In the
+plain fixture no box has a revision.
 
 Usage: test_vml_textbox_revisions.py X2T_DIR [WORK_DIR]
 Needs lxml. Exit code 1 when a check fails.
@@ -34,11 +41,10 @@ from lxml import etree
 from test_keep_with_next import FIXTURES, W, save_through_bin
 
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-WPS = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
-VML = "urn:schemas-microsoft-com:vml"
 AUTHOR, DATE = "Test", "2026-12-01T00:00:00"
 PLAIN, INS, DEL = "plain", "ins", "del"
-PARTS = ["Body", "BoxA", "BoxB"]
+BOXES = ["BoxA", "BoxB"]
+REVISION_TAGS = {"{%s}%s" % (W, name) for name in ("ins", "del", "moveFrom", "moveTo")}
 
 
 def pieces(prefix, case):
@@ -52,7 +58,6 @@ def pieces(prefix, case):
 
 
 CASES = ["plain", "ins", "both"]
-EXPECTED = {case: {part: pieces(part, case) for part in PARTS} for case in CASES}
 
 
 def revision_of(run):
@@ -95,62 +100,100 @@ def in_box(element):
     return any(a.tag == "{%s}txbxContent" % W for a in element.iterancestors())
 
 
-def box_kind(content):
-    """wps or vml: where this w:txbxContent sits."""
-    for ancestor in content.iterancestors():
-        if ancestor.tag == "{%s}txbx" % WPS:
-            return "wps"
-        if ancestor.tag in ("{%s}textbox" % VML, "{%s}Fallback" % MC):
-            return "vml"
-    return "?"
-
-
-def found_parts(docx):
-    """{part: [(where, pieces, problems)]} of DOCX: the body once, each box once per w:txbxContent."""
-    body = etree.fromstring(zipfile.ZipFile(docx).read("word/document.xml")).find("{%s}body" % W)
-    found = {part: [] for part in PARTS}
-    body_runs = [r for r in body.iter("{%s}r" % W) if not in_box(r)]
-    found["Body"].append(("body",) + run_pieces(body_runs))
-    for content in body.iter("{%s}txbxContent" % W):
-        runs = list(content.iter("{%s}r" % W))
-        joined, problems = run_pieces(runs)
-        text = "".join(t for _, t in joined)
-        part = next((p for p in PARTS[1:] if text.startswith(p)), None)
-        if part is None:
-            continue
-        found[part].append((box_kind(content), joined, problems))
+def own_contents(branch):
+    """The w:txbxContent of BRANCH that are not inside another w:txbxContent of it."""
+    found = []
+    for content in branch.iter("{%s}txbxContent" % W):
+        between = []
+        for ancestor in content.iterancestors():
+            if ancestor is branch:
+                break
+            between.append(ancestor)
+        if not any(a.tag == "{%s}txbxContent" % W for a in between):
+            found.append(content)
     return found
 
 
-def problem(docx, case):
-    """"" when every part of DOCX is as EXPECTED for CASE, else what differs."""
-    wrong = []
-    found = found_parts(docx)
-    for part in PARTS:
-        if not found[part]:
-            wrong.append(f"{part} missing")
+def branches(box):
+    """[(kind, branch)] of BOX: the mc:Choice and mc:Fallback of an mc:AlternateContent, else BOX itself."""
+    if box.tag == "{%s}pict" % W:
+        return [("vml", box)]
+    if box.tag == "{%s}drawing" % W:
+        return [("wps", box)]
+    kinds = {"{%s}Choice" % MC: "wps", "{%s}Fallback" % MC: "vml"}
+    return [(kinds.get(child.tag, etree.QName(child).localname), child) for child in box]
+
+
+def logical_boxes(body):
+    """[[(kind, w:txbxContent or None)]] of BODY: one list per box, in order, one entry per branch."""
+    tags = ("{%s}pict" % W, "{%s}drawing" % W, "{%s}AlternateContent" % MC)
+    boxes = []
+    for element in body.iter(*tags):
+        if in_box(element):
             continue
-        for where, joined, problems in found[part]:
-            if joined != EXPECTED[case][part]:
-                wrong.append(f"{part} ({where}): {joined}")
-            wrong += [f"{part} ({where}): {p}" for p in problems]
-    if case == "plain" and box_revisions(docx):
-        wrong.append(f"revisions in a box: {box_revisions(docx)}")
+        if any(a.tag == "{%s}AlternateContent" % MC for a in element.iterancestors()):
+            continue
+        representations = []
+        for kind, branch in branches(element):
+            contents = own_contents(branch)
+            if len(contents) != 1:
+                representations.append((kind, None, f"{len(contents)} w:txbxContent"))
+                continue
+            representations.append((kind, contents[0], ""))
+        boxes.append(representations)
+    return boxes
+
+
+def representation_problems(name, representations):
+    """What is wrong with the branches of the box NAME, before their content is checked."""
+    kinds = [kind for kind, _, _ in representations]
+    wrong = [f"{name}: {kind} branch with {problem}" for kind, _, problem in representations if problem]
+    if not kinds:
+        wrong.append(f"{name}: no branch")
+    unknown = [kind for kind in kinds if kind not in ("wps", "vml")]
+    if unknown:
+        wrong.append(f"{name}: branches {unknown}")
+    duplicated = sorted({kind for kind in kinds if kinds.count(kind) > 1})
+    if duplicated:
+        wrong.append(f"{name}: more than one {duplicated} branch")
+    return wrong
+
+
+def document_body(docx):
+    return etree.fromstring(zipfile.ZipFile(docx).read("word/document.xml")).find("{%s}body" % W)
+
+
+def problem(docx, case):
+    """"" when the body and every branch of both boxes of DOCX are as pieces() says for CASE, else what differs."""
+    body = document_body(docx)
+    wrong = []
+    body_runs = [r for r in body.iter("{%s}r" % W) if not in_box(r)]
+    joined, problems = run_pieces(body_runs)
+    if joined != pieces("Body", case):
+        wrong.append(f"Body: {joined}")
+    wrong += [f"Body: {p}" for p in problems]
+    boxes = logical_boxes(body)
+    if len(boxes) != len(BOXES):
+        wrong.append(f"{len(boxes)} boxes, not {len(BOXES)}")
+    for name, representations in zip(BOXES, boxes):
+        wrong += representation_problems(name, representations)
+        for kind, content, _ in representations:
+            if content is None:
+                continue
+            joined, problems = run_pieces(list(content.iter("{%s}r" % W)))
+            if joined != pieces(name, case):
+                wrong.append(f"{name} ({kind}): {joined}")
+            wrong += [f"{name} ({kind}): {p}" for p in problems]
+            revisions = [etree.QName(e).localname for e in content.iter() if e.tag in REVISION_TAGS]
+            if case == "plain" and revisions:
+                wrong.append(f"{name} ({kind}): revisions {revisions}")
     return "; ".join(wrong)
 
 
-def box_revisions(docx):
-    """The revision elements inside the text boxes of DOCX, also those without text."""
-    body = etree.fromstring(zipfile.ZipFile(docx).read("word/document.xml")).find("{%s}body" % W)
-    tags = {"{%s}%s" % (W, name) for name in ("ins", "del", "moveFrom", "moveTo")}
-    return [etree.QName(e).localname for content in body.iter("{%s}txbxContent" % W)
-            for e in content.iter() if e.tag in tags]
-
-
 def kinds(docx):
-    """Where the boxes of DOCX sit, for the report: wps, vml or both."""
-    found = found_parts(docx)
-    return "+".join(sorted({where for part in PARTS[1:] for where, _, _ in found[part]})) or "none"
+    """The branches of each box of DOCX, for the report."""
+    boxes = logical_boxes(document_body(docx))
+    return ", ".join("+".join(sorted(kind for kind, _, _ in box)) for box in boxes) or "none"
 
 
 def main():
@@ -159,7 +202,7 @@ def main():
     x2t_dir = os.path.abspath(sys.argv[1])
     work = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="vml-revisions-")
     failed = 0
-    print("| case | fixture | saved DOCX | boxes in the saved DOCX |")
+    print("| case | fixture | saved DOCX | branches of the boxes in the saved DOCX |")
     print("|---|---|---|---|")
     for case in CASES:
         name = f"vml-revisions-{case}.docx"
@@ -167,7 +210,7 @@ def main():
         saved = os.path.join(work, case, "saved.docx")
         save_through_bin(x2t_dir, src, saved, "open")
         cells = []
-        # The fixture too, so that EXPECTED and the fixture cannot drift apart.
+        # The fixture too, so that the expected pieces and the fixture cannot drift apart.
         for docx in (src, saved):
             wrong = problem(docx, case)
             failed += bool(wrong)
