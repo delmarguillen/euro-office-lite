@@ -1,0 +1,50 @@
+Origin: own
+
+diff --git a/word/Editor/History.js b/word/Editor/History.js
+index 808abc7..b1b7aad 100644
+--- a/word/Editor/History.js
++++ b/word/Editor/History.js
+@@ -1344,6 +1344,9 @@ CHistory.prototype.SaveRedoPoints = function()
+ 	}
+ 	// The point made while they are aside drops the point of the user's save.
+ 	arrData.UserSavedIndex = this.userSaveSetAside();
++	// It also moves SavedIndex, what the recovery session has, down to it. The views send no batch,
++	// so SavedIndex is put back with them.
++	arrData.SavedIndex = this.SavedIndex;
+ };
+ CHistory.prototype.PopRedoPoints = function()
+ {
+@@ -1357,6 +1360,8 @@ CHistory.prototype.PopRedoPoints = function()
+ 		this.Points[this.Index + nIndex + 1] = arrPoints[nIndex];
+ 	}
+ 	this.putBackUserSave(arrPoints.UserSavedIndex);
++	if (undefined !== arrPoints.SavedIndex)
++		this.SavedIndex = arrPoints.SavedIndex;
+ 
+ 	this.StoredData.length = this.StoredData.length - 1;
+ };
+diff --git a/word/Local/api.js b/word/Local/api.js
+index f68b23e..b9355cf 100644
+--- a/word/Local/api.js
++++ b/word/Local/api.js
+@@ -374,3 +374,20 @@ window["on_editor_native_message"] = function(sCommand, sParam)
+ 	else if (sCommand == "print")
+ 		editor.asc_Print();
+ };
++
++(function()
++{
++	var beginViewModeInReview = AscWord.CDocument.prototype.BeginViewModeInReview;
++	// The Final and Original views show the document in a point of their own and refuse every save:
++	// the recovery session gets what it has not got yet before that point is made, as an autosave would.
++	AscWord.CDocument.prototype.BeginViewModeInReview = function(nMode)
++	{
++		if (this.IsViewModeInReview())
++			this.EndViewModeInReview();
++
++		if (AscCommon.History.Have_Changes(true))
++			this.Api.asc_Save(true);
++
++		return beginViewModeInReview.call(this, nMode);
++	};
++})();
