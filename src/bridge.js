@@ -2312,12 +2312,36 @@ function _recoveryMarkModified(name) {
 var _EO_PENDING_CHANGES_TRIES = 10;
 var _EO_PENDING_CHANGES_RETRY_MS = 500;
 
+// The logic document of the document editor while it shows the Final or
+// Original view of the review, or null. A view is a point of History of its
+// own, undone when the view is left.
+function _eoReviewViewDocument(api) {
+  var logicDocument = api && api.WordControl && api.WordControl.m_oLogicDocument;
+  if (!logicDocument || typeof logicDocument.IsViewModeInReview !== 'function') return null;
+  if (!logicDocument.IsViewModeInReview()) return null;
+  return logicDocument;
+}
+
+// Leaves the Final or Original view as its menu does, telling the interface.
+function _eoLeaveReviewView(api) {
+  var logicDocument = _eoReviewViewDocument(api);
+  if (!logicDocument) return;
+  try {
+    var modes = window.AscDesktopEditor._editorWindow.Asc['c_oAscDisplayModeInReview'];
+    logicDocument.SetDisplayModeInReview(modes['Edit'], true);
+  } catch(e) {
+    window._eoLog('[RECOVER] leaving the review view failed: ' + ((e && e.message) || e));
+  }
+}
+
 // Whether the editor has changes it has not handed to LocalFileSaveChanges
-// yet: the question its own autosave asks before it sends them.
-function _eoHasPendingChanges() {
+// yet: the question its own autosave asks before it sends them. The point of
+// a review view is never sent: what came before it was sent as it began.
+function _eoHasPendingChanges(api) {
   var editorWindow = window.AscDesktopEditor._editorWindow;
   var history = editorWindow && editorWindow.AscCommon && editorWindow.AscCommon.History;
   if (!history || typeof history.Have_Changes !== 'function') return false;
+  if (_eoReviewViewDocument(api)) return false;
   return history.Have_Changes(true) === true;
 }
 
@@ -2328,13 +2352,13 @@ function _eoSendPendingChanges(api, triesLeft) {
     _eoSendPendingChanges(api, triesLeft - 1);
   }
   if (window.AscDesktopEditor._currentDocType === 'pdf') return;
-  if (!_eoHasPendingChanges()) return;
+  if (!_eoHasPendingChanges(api)) return;
   try {
     api.asc_Save(true);
   } catch(e) {
     window._eoLog('[RECOVER] sending the pending changes failed: ' + ((e && e.message) || e));
   }
-  if (!_eoHasPendingChanges()) {
+  if (!_eoHasPendingChanges(api)) {
     window._eoLog('[RECOVER] pending changes sent after the editor error');
     return;
   }
@@ -2343,6 +2367,14 @@ function _eoSendPendingChanges(api, triesLeft) {
     return;
   }
   setTimeout(sendAgain, _EO_PENDING_CHANGES_RETRY_MS);
+}
+
+// After an editor error the document to keep is the one under a review view,
+// and the interface no longer lets the user leave the view: the bridge leaves
+// it before the pending changes are sent.
+function _eoKeepDocumentAfterEditingError(api) {
+  _eoLeaveReviewView(api);
+  _eoSendPendingChanges(api, _EO_PENDING_CHANGES_TRIES);
 }
 
 function _eoIsEditingError(id) {
@@ -2354,14 +2386,17 @@ function _eoIsEditingError(id) {
 // sdkjs answers an unhandled exception of the editor frame with EditingError
 // and view mode, and its autosave skips an editor in view mode. The changes
 // it had not sent by then are sent here, once the task of the error has ended.
+// The mark on the editor lets the Save as of editor-patches.js leave a review
+// view too.
 function _eoWatchEditingError(api) {
-  function sendPendingChanges() {
-    _eoSendPendingChanges(api, _EO_PENDING_CHANGES_TRIES);
+  function keepDocument() {
+    _eoKeepDocumentAfterEditingError(api);
   }
   function onEditorError(id) {
     if (!_eoIsEditingError(id)) return;
     window._eoLog('[RECOVER] editor error: sending the pending changes');
-    setTimeout(sendPendingChanges, 0);
+    api.__eoEditingError = true;
+    setTimeout(keepDocument, 0);
   }
   if (!api || api.__eoEditingErrorWatched) return;
   if (typeof api.asc_registerCallback !== 'function') return;

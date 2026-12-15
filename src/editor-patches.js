@@ -977,7 +977,25 @@
                     return;
                   }
 
+                  // After an editor error the bridge leaves a review view; a
+                  // Save As it has not got to yet writes the document under it.
+                  if (api.__eoEditingError) leaveReviewView();
                   api.asc_Save(false, true, undefined, options);
+                };
+
+                // The Final and Original views of a document show a point of
+                // their own, undone when the view is left, that no save takes.
+                var reviewViewDocument = function() {
+                  var logicDocument = api.WordControl && api.WordControl.m_oLogicDocument;
+                  if (!logicDocument || typeof logicDocument.IsViewModeInReview !== 'function') return null;
+                  if (!logicDocument.IsViewModeInReview()) return null;
+                  return logicDocument;
+                };
+
+                var leaveReviewView = function() {
+                  var logicDocument = reviewViewDocument();
+                  if (!logicDocument) return;
+                  logicDocument.SetDisplayModeInReview(win.Asc['c_oAscDisplayModeInReview']['Edit'], true);
                 };
 
                 // What asc_Save asks before it saves, and refuses a Ctrl+S by:
