@@ -117,6 +117,11 @@ function menuNames(lang) {
 function saveNames(lang) {
   return [localeOf(lang)['DE.Views.FileMenu.btnSaveAsCaption'], bridge.run(`_UI_STRINGS.${lang}.export`)];
 }
+// The views a Save as after an editor error could not leave.
+function viewNames(lang) {
+  const locale = localeOf(lang);
+  return [locale['Common.Views.ReviewChanges.txtFinalCap'], locale['Common.Views.ReviewChanges.txtOriginalCap']];
+}
 
 const shown = [];
 const bridge = await loadBridge({ bridgePath });
@@ -135,6 +140,19 @@ for (const lang of hasNotice ? LANGUAGES : []) {
   same(`${lang}: the notice is in its own language`, notice.text !== bridge.run("_UI_STRINGS.en.reviewViewSaveMsg") || lang === 'en', true);
   same(`${lang}: the notice has a title and is information`, [Boolean(notice.title), notice.kind], [true, 'info']);
 }
+// After an editor error, a Save as that cannot leave the view: an error that
+// names the view, in each language.
+const hasError = bridge.run("typeof window._eoTellReviewViewNotLeft === 'function'");
+same('the bridge has the error of a view not left', hasError, true);
+for (const lang of hasError ? LANGUAGES : []) {
+  bridge.run(`window._eoCurrentLang = '${lang}';`);
+  await bridge.run('window._eoTellReviewViewNotLeft()');
+  const error = shown.pop();
+  same(`${lang}: the error of a view not left names the views`, viewNames(lang).filter((name) => !error.text.includes(name)), []);
+  same(`${lang}: the error of a view not left is in its own language`, error.text !== bridge.run('_UI_STRINGS.en.reviewViewNotLeftMsg') || lang === 'en', true);
+  same(`${lang}: the error of a view not left is a save error`, [error.title, error.kind], [bridge.run(`_UI_STRINGS.${lang}.saveError`), 'error']);
+}
+same('the bridge logs the Save as refused', bridge.logs.some((line) => line.indexOf('[SAVE] Save as refused after the editor error') === 0), true);
 bridge.stopTimers();
 
 finish();

@@ -985,13 +985,22 @@
                   }
                   // After an editor error the bridge leaves a review view; a
                   // Save As it has not got to yet writes the document under it.
-                  if (api.__eoEditingError) leaveReviewView();
+                  // One that cannot leave it writes nothing: never the view.
+                  if (api.__eoEditingError && !leaveReviewView()) {
+                    tellReviewViewNotLeft();
+                    return;
+                  }
                   api.asc_Save(false, true, undefined, options);
                 };
 
                 var tellSaveRefusedInReviewView = function() {
                   if (typeof window._eoTellSaveRefusedInReviewView !== 'function') return;
                   window._eoTellSaveRefusedInReviewView();
+                };
+
+                var tellReviewViewNotLeft = function() {
+                  if (typeof window._eoTellReviewViewNotLeft !== 'function') return;
+                  window._eoTellReviewViewNotLeft();
                 };
 
                 // The Final and Original views of a document show a point of
@@ -1003,10 +1012,21 @@
                   return logicDocument;
                 };
 
+                // Answers whether the document is out of the view, as
+                // _eoLeaveReviewView of the bridge, with the same mark.
                 var leaveReviewView = function() {
                   var logicDocument = reviewViewDocument();
-                  if (!logicDocument) return;
-                  logicDocument.SetDisplayModeInReview(win.Asc['c_oAscDisplayModeInReview']['Edit'], true);
+                  if (!logicDocument) return !api.__eoReviewViewNotLeft;
+                  try {
+                    logicDocument.SetDisplayModeInReview(win.Asc['c_oAscDisplayModeInReview']['Edit'], true);
+                  } catch(e) {
+                    if (typeof window._eoLog === 'function') window._eoLog('[SAVE] leaving the review view failed: ' + ((e && e.message) || e));
+                    api.__eoReviewViewNotLeft = true;
+                    return false;
+                  }
+                  if (!reviewViewDocument()) return true;
+                  api.__eoReviewViewNotLeft = true;
+                  return false;
                 };
 
                 // What asc_Save asks before it saves, and refuses a Ctrl+S by:

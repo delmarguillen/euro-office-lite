@@ -132,6 +132,24 @@ function bridgeRetry() {
     while (bridgeWaits.length) bridgeWaits.shift()();
   }
   function inView() { return doc.IsViewModeInReview(); }
+
+  // The notice of the bridge for a Save as that cannot leave the view.
+  var notLeftNotices = 0;
+  window._eoTellReviewViewNotLeft = function () { notLeftNotices += 1; };
+  // Leaving the view fails from here on, the way fail does it.
+  function breakLeaving(fail) { doc.SetDisplayModeInReview = fail; }
+  // A Save as by hand, and whether it ended in an exception.
+  function saveAsByHand() {
+    try {
+      ask(askSaveAs);
+      return 'ended';
+    } catch (error) {
+      return 'threw ' + error.message;
+    }
+  }
+  function recoveryLines() {
+    return bridgeLogs.filter(function (line) { return line.indexOf('[RECOVER]') === 0; });
+  }
   `;
 }
 
@@ -238,6 +256,74 @@ for (const [view, isFinal] of [['original', false], ['final', true]]) {
   const state = run('recoveryState()');
   same(`${name}: after an editor error, the recovery session has what the user sees`, state.recovered, state.seen);
   same(`${name}: after an editor error, the bridge gives up on no changes`, run('bridgeLogs.filter(function (line) { return line.indexOf("not sent") !== -1; })'), []);
+}
+
+// Leaving the view fails after an editor error: it throws, or it returns with
+// the document still in the view. The view is no document: nothing of it may
+// reach the recovery session, which keeps what it had before the error (what
+// Recover opens), and Save as may neither write it nor pass for a save.
+const FAILED_LEAVES = [
+  ['throws', 'function () { throw new Error("leaving failed"); }'],
+  ['leaves the document in the view', 'function () {}'],
+  // The point of the view undone, then a throw before the points set aside are back.
+  ['throws halfway', 'function () { this.CollaborativeEditing.Set_GlobalLock(false); this.Document_Undo(); throw new Error("leaving failed"); }'],
+];
+for (const [view, isFinal] of [['original', false], ['final', true]]) {
+  for (const [how, fail] of FAILED_LEAVES) {
+    const name = `an edit, the ${view} view, an editor error, leaving it ${how}`;
+    openDocument();
+    run('savedTrackedDocument(); editX();');
+    run(`enterView(${isFinal}); breakLeaving(${fail});`);
+    const batches = run('recovery.slice()');
+    const underView = run('changesUnderView()');
+    run('editorError();');
+    same(`${name}: the document is still in the view`, run('inView()'), true);
+    same(`${name}: the recovery session gets no batch after the error`, run('recovery.slice()'), batches);
+    same(`${name}: the recovery session has the edit and nothing of the view`, run('inRecovery()'), underView);
+    same(`${name}: the log says the view was not left and nothing was sent`,
+      run('recoveryLines().filter(function (line) { return line.indexOf("review view") !== -1 && line.indexOf("not sent") !== -1; }).length'), 1);
+    const asked = run('savesAsked()');
+    const savedPoint = run('AscCommon.History.UserSavedIndex');
+    same(`${name}: Save as ends without an exception`, run('saveAsByHand()'), 'ended');
+    same(`${name}: Save as asks the app for no file`, run('savesAsked()') - asked, 0);
+    same(`${name}: Save as marks no point as saved`, run('AscCommon.History.UserSavedIndex'), savedPoint);
+    same(`${name}: Save as says the document was not saved`, run('notLeftNotices'), 1);
+    run('takeSaveFaults();');
+  }
+}
+
+// A view entered while the editor could not save kept the edit pending. If
+// the view cannot be left the edit is lost to the recovery session, which
+// still sends nothing of the view.
+{
+  const name = 'an edit, the original view entered while the editor cannot save, an editor error, leaving it throws';
+  openDocument();
+  run('savedTrackedDocument(); editX();');
+  run('whileCannotSave(function () { enterView(false); }); autosaves(3); breakLeaving(function () { throw new Error("leaving failed"); });');
+  const batches = run('recovery.slice()');
+  run('editorError();');
+  same(`${name}: the recovery session gets no batch after the error`, run('recovery.slice()'), batches);
+  same(`${name}: the log says the view was not left and nothing was sent`,
+    run('recoveryLines().filter(function (line) { return line.indexOf("review view") !== -1 && line.indexOf("not sent") !== -1; }).length'), 1);
+}
+
+// The same, with Save as asked for before the bridge has tried to leave the
+// view: Save as tries itself, and a failure leaves it as above.
+for (const [view, isFinal] of [['original', false], ['final', true]]) {
+  for (const [how, fail] of FAILED_LEAVES) {
+    const name = `an edit, the ${view} view, Save as right after an editor error, leaving it ${how}`;
+    openDocument();
+    run('savedTrackedDocument(); editX();');
+    run(`enterView(${isFinal}); breakLeaving(${fail}); api.isViewMode = true; api.__eoEditingError = true;`);
+    const asked = run('savesAsked()');
+    const savedPoint = run('AscCommon.History.UserSavedIndex');
+    same(`${name}: Save as ends without an exception`, run('saveAsByHand()'), 'ended');
+    same(`${name}: Save as asks the app for no file`, run('savesAsked()') - asked, 0);
+    same(`${name}: Save as marks no point as saved`, run('AscCommon.History.UserSavedIndex'), savedPoint);
+    same(`${name}: Save as says the document was not saved`, run('notLeftNotices'), 1);
+    same(`${name}: the document is still in the view`, run('inView()'), true);
+    run('takeSaveFaults();');
+  }
 }
 
 finish();
