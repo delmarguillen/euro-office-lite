@@ -9,8 +9,10 @@ result.
 Usage: make_fixtures.py [NAME ...]   (all of them without NAME)
 """
 import os
+import struct
 import sys
 import zipfile
+import zlib
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 DATE = (2020, 1, 1, 0, 0, 0)
@@ -22,14 +24,14 @@ OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationship
 
 
 def write_zip(name, parts, date=DATE):
-    """Writes the fixture NAME (or an absolute path) with PARTS, a list of (part name, text), in that order."""
+    """Writes the fixture NAME (or an absolute path) with PARTS, a list of (part name, text or bytes), in that order."""
     with zipfile.ZipFile(os.path.join(FIXTURES, name), "w", zipfile.ZIP_DEFLATED) as package:
         for part, text in parts:
             # ODF wants its mimetype first and stored.
             info = zipfile.ZipInfo(part, date)
             info.compress_type = zipfile.ZIP_STORED if part == "mimetype" else zipfile.ZIP_DEFLATED
             info.external_attr = 0o600 << 16
-            package.writestr(info, text.encode("utf-8"))
+            package.writestr(info, text if isinstance(text, bytes) else text.encode("utf-8"))
 
 
 # DOCX
@@ -257,6 +259,87 @@ def vml_revision_fixtures():
         ])
 
 
+def tiny_png():
+    """A 1x1 green PNG, written here so that the fixture has no binary of unknown origin."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    pixels = zlib.compress(b"\x00\x00\xff\x00", 9)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def nested_paragraph(text, revision=""):
+    """A paragraph with TEXT and, after it, the run REVISION (a w:ins or w:del), if any."""
+    return f"<w:p><w:r><w:t>{text}</w:t></w:r>{revision}</w:p>"
+
+
+def nested_cell(content):
+    return f'<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>{content}</w:tc>'
+
+
+def nested_box_content(case):
+    """What the VML text box of vml-nested-CASE.docx holds: two paragraphs, a 2x2 table, a PAGE field,
+    a block content control, a picture and a last paragraph; in "ins" with revisions inside them."""
+    added = f'<w:ins w:id="31" {REVISION}><w:r><w:t>NestAdded</w:t></w:r></w:ins>' if case == "ins" else ""
+    gone = (f'<w:del w:id="33" {REVISION}><w:r><w:delText>NestGone</w:delText></w:r></w:del>'
+            if case == "ins" else "")
+    cell12 = "<w:p><w:r><w:t>Cell12</w:t></w:r></w:p>"
+    if case == "ins":
+        cell12 = f'<w:p><w:ins w:id="32" {REVISION}><w:r><w:t>Cell12</w:t></w:r></w:ins></w:p>'
+    table = ('<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>'
+             '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+             f'<w:tr>{nested_cell(nested_paragraph("Cell11"))}{nested_cell(cell12)}</w:tr>'
+             f'<w:tr>{nested_cell(nested_paragraph("Cell21"))}{nested_cell(nested_paragraph("Cell22"))}</w:tr></w:tbl>')
+    field = ('<w:p><w:r><w:t xml:space="preserve">NestPage </w:t></w:r>'
+             '<w:fldSimple w:instr=" PAGE "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>')
+    control = ('<w:sdt><w:sdtPr><w:alias w:val="NestControl"/><w:tag w:val="NestTag"/><w:id w:val="101"/></w:sdtPr>'
+               f'<w:sdtContent>{nested_paragraph("NestControlText", gone)}</w:sdtContent></w:sdt>')
+    picture = ('<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">'
+               '<wp:extent cx="190500" cy="190500"/><wp:docPr id="1" name="NestPicture"/>'
+               '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+               '<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="nest.png"/><pic:cNvPicPr/></pic:nvPicPr>'
+               '<pic:blipFill><a:blip r:embed="rIdImg1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+               '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="190500" cy="190500"/></a:xfrm>'
+               '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+               "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>")
+    return (nested_paragraph("NestFirst") + nested_paragraph("NestSecond", added) + table + field + control
+            + picture + nested_paragraph("NestLastWords"))
+
+
+def vml_nested_fixtures():
+    # Track changes on; a body paragraph and one VML text box with nested content, without
+    # revisions (plain) and with an insertion in a paragraph and in a cell and a deletion in the
+    # content control (ins).
+    for case in ("plain", "ins"):
+        document = (f'<w:document {W_NS} xmlns:v="urn:schemas-microsoft-com:vml" '
+                    'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                    'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'
+                    + nested_paragraph("NestBody")
+                    + '<w:p><w:r><w:pict><v:shape id="_x0000_s1027" style="width:350pt;height:300pt" '
+                    'coordsize="21600,21600" path="m,l,21600r21600,l21600,xe" stroked="t">'
+                    f"<v:textbox><w:txbxContent>{nested_box_content(case)}</w:txbxContent></v:textbox>"
+                    "</v:shape></w:pict></w:r></w:p>"
+                    '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>')
+        write_zip(f"vml-nested-{case}.docx", [
+            ("[Content_Types].xml", XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+             '<Default Extension="xml" ContentType="application/xml"/>'
+             '<Default Extension="png" ContentType="image/png"/>'
+             '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+             '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+             "</Types>"),
+            ("_rels/.rels", XML + f'<Relationships xmlns="{REL_NS}"><Relationship Id="rId1" '
+             f'Type="{OFFICE_REL}/officeDocument" Target="word/document.xml"/></Relationships>'),
+            ("word/_rels/document.xml.rels", XML + f'<Relationships xmlns="{REL_NS}">'
+             f'<Relationship Id="rId1" Type="{OFFICE_REL}/settings" Target="settings.xml"/>'
+             f'<Relationship Id="rIdImg1" Type="{OFFICE_REL}/image" Target="media/nest.png"/></Relationships>'),
+            ("word/settings.xml", XML + f'<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>'),
+            ("word/document.xml", XML + document),
+            ("word/media/nest.png", tiny_png()),
+        ])
+
+
 # Currency formats with brackets
 
 
@@ -327,6 +410,7 @@ GROUPS = {
     "cycle": cycle_fixtures,
     "keep-table": keep_table_fixtures,
     "vml": vml_revision_fixtures,
+    "vml-nested": vml_nested_fixtures,
 }
 
 

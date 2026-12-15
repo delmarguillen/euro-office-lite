@@ -207,6 +207,11 @@ Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
   deletion, opened through Editor.bin and saved as DOCX. With `-own3` and
   without 0023 the boxes lose the inserted and the deleted text with their
   revisions: 2 of 6 checks fail.
+- `tests/test_vml_textbox_nested.py` (patch 0023): a legacy VML text box with
+  paragraphs, a table, a PAGE field, a content control and a picture, with and
+  without revisions, to DOCX through Editor.bin. Without revisions it has to
+  pass with `-own3` too: 0023 reads every VML text box with another reader, and
+  this shows that it keeps what the old one kept.
 
 The fixtures of the tests of patches 0012, 0015 and 0016 come from
 `tools/odf-fidelity/gen_odf_gaps.py`; those of patches 0019 to 0022 from the
