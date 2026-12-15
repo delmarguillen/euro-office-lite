@@ -24,7 +24,7 @@
 //      node scripts/test-sdkjs-sheet-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
 import { openCellEditor } from './sdkjs-cell-test-harness.mjs';
-import { CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { BEING_WRITTEN, CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -294,10 +294,10 @@ checkCase('gestures while the file is being written, a save that fails', [
   ['a in B1', `edit('B1', 'a')`, CHANGED],
   ['Ctrl+S', `save()`, UNCHANGED],
   ['b in D5', `edit('D5', 'b')`, CHANGED],
-  ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-  ['Ctrl+S again', `refusedSave()`, UNCHANGED],
-  ['Save as', `refusedSaveAs()`, UNCHANGED],
-  ['Export', `refusedExport()`, UNCHANGED],
+  ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+  ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
+  ['Save as', `refusedSaveAs()`, BEING_WRITTEN],
+  ['Export', `refusedExport()`, BEING_WRITTEN],
   ['the save fails', `failBegunSave()`, CHANGED],
   ['Ctrl+Z', `undo()`, UNCHANGED],
   ['Ctrl+Y', `redo()`, CHANGED],
@@ -309,8 +309,8 @@ same('gestures while the file is being written, a save that fails: the app was a
 // sends the undo after it asks the app for no save.
 checkCase('Ctrl+S while the file is being written', [
   ['a in B1', `edit('B1', 'a')`, CHANGED],
-  ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-  ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+  ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+  ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
   ['the file is written', `writeBegunSave()`, UNCHANGED],
   ['Ctrl+Z', `undo()`, CHANGED],
   ['Ctrl+Y', `redo()`, UNCHANGED],

@@ -25,7 +25,7 @@
 // Run: node scripts/apply-patches.mjs apply --only sdkjs
 //      node scripts/test-sdkjs-document-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
-import { CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { BEING_WRITTEN, CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport, openSlideEditor, openWordEditor } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -370,10 +370,10 @@ function checkEditor(open, editor) {
     ['first format', `format(0)`, CHANGED],
     ['Ctrl+S', `save()`, UNCHANGED],
     ['second format', `format(1)`, CHANGED],
-    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
-    ['Save as', `refusedSaveAs()`, UNCHANGED],
-    ['Export', `refusedExport()`, UNCHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+    ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
+    ['Save as', `refusedSaveAs()`, BEING_WRITTEN],
+    ['Export', `refusedExport()`, BEING_WRITTEN],
     ['the save fails', `failBegunSave()`, CHANGED],
     ['Ctrl+Z', `undo()`, UNCHANGED],
     ['Ctrl+Y', `redo()`, CHANGED],
@@ -385,8 +385,8 @@ function checkEditor(open, editor) {
   // sends the undo after it asks the app for no save.
   checkCase(open, `${editor}: Ctrl+S while the file is being written`, [
     ['first format', `format(0)`, CHANGED],
-    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+    ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
     ['the file is written', `writeBegunSave()`, UNCHANGED],
     ['Ctrl+Z', `undo()`, CHANGED],
     ['Ctrl+Y', `redo()`, UNCHANGED],

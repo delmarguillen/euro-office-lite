@@ -442,6 +442,12 @@ jobs:
       - name: Document and presentation changes after save and undo tests
         run: node scripts/test-sdkjs-document-undo-after-save.mjs
 
+      - name: Recovery session around the review views tests
+        run: node scripts/test-sdkjs-review-view-recovery.mjs
+
+      - name: Recovery session while the editor cannot save tests
+        run: node scripts/test-sdkjs-recovery-while-cannot-save.mjs
+
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
 
