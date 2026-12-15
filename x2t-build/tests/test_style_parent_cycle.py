@@ -167,7 +167,8 @@ def run_property(element, tag):
         return None
     value = found.get("{%s}val" % W)
     if tag == "i":
-        return "off" if value in ("0", "false") else "on"
+        # An on/off property: val="0", "false" or "off" turns it off; no val or any other value, on.
+        return "off" if (value or "").lower() in ("0", "false", "off") else "on"
     return value.upper() if tag == "color" else value
 
 
