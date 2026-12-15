@@ -1,0 +1,106 @@
+Origin: own (sort proofing menus by native display name, preserving language resolution by code)
+
+diff --git a/apps/common/main/lib/util/LanguageInfo.js b/apps/common/main/lib/util/LanguageInfo.js
+--- a/apps/common/main/lib/util/LanguageInfo.js
++++ b/apps/common/main/lib/util/LanguageInfo.js
+@@ -500,4 +500,12 @@
+         getLocalLanguageDisplayName: getLocalLanguageDisplayName,
+-
++
++        // Keep the original order for system language and dictionary fallbacks.
++        sortedProofingLanguages: function(langs) {
++            var collator = new Intl.Collator();
++            return langs.slice().sort(function(a, b) {
++                return collator.compare(a.displayValue, b.displayValue);
++            });
++        },
++
+         getDefaultLanguageCode: function(name) {
+             name = name.toLowerCase();
+diff --git a/apps/documenteditor/main/app/controller/Main.js b/apps/documenteditor/main/app/controller/Main.js
+--- a/apps/documenteditor/main/app/controller/Main.js
++++ b/apps/documenteditor/main/app/controller/Main.js
+@@ -2899,7 +2899,8 @@
+                 Common.localStorage.setItem(recentKey, arr.join(';'));
+                 if (this.languages && this.languages.length>0) {
+-                    this.getApplication().getController('DocumentHolder').getView().setLanguages(this.languages);
+-                    this.getApplication().getController('Statusbar').setLanguages(this.languages);
+-                    this.getApplication().getController('Common.Controllers.ReviewChanges').setLanguages(this.languages);
++                    var visibleLangs = Common.util.LanguageInfo.sortedProofingLanguages(this.languages);
++                    this.getApplication().getController('DocumentHolder').getView().setLanguages(visibleLangs);
++                    this.getApplication().getController('Statusbar').setLanguages(visibleLangs);
++                    this.getApplication().getController('Common.Controllers.ReviewChanges').setLanguages(visibleLangs);
+                 }
+             },
+diff --git a/apps/presentationeditor/main/app/controller/Main.js b/apps/presentationeditor/main/app/controller/Main.js
+--- a/apps/presentationeditor/main/app/controller/Main.js
++++ b/apps/presentationeditor/main/app/controller/Main.js
+@@ -2426,7 +2426,8 @@
+                 Common.localStorage.setItem(recentKey, arr.join(';'));
+                 if (this.languages && this.languages.length>0) {
+-                    this.getApplication().getController('DocumentHolder').getView().setLanguages(this.languages);
+-                    this.getApplication().getController('Statusbar').setLanguages(this.languages);
+-                    this.getApplication().getController('Common.Controllers.ReviewChanges').setLanguages(this.languages);
++                    var visibleLangs = Common.util.LanguageInfo.sortedProofingLanguages(this.languages);
++                    this.getApplication().getController('DocumentHolder').getView().setLanguages(visibleLangs);
++                    this.getApplication().getController('Statusbar').setLanguages(visibleLangs);
++                    this.getApplication().getController('Common.Controllers.ReviewChanges').setLanguages(visibleLangs);
+                 }
+             },
+diff --git a/apps/spreadsheeteditor/main/app/controller/Spellcheck.js b/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
+--- a/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
++++ b/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
+@@ -173,4 +173,17 @@
+         },
+-
++
++        // Recent entries precede the full list. Resolve other variants in the original shortName order.
++        findLanguageVariant: function(store, prefix) {
++            var recent = store.find(function(model) {
++                return model.get('isRecent') && model.get('shortName').indexOf(prefix) === 0;
++            });
++            if (recent) return recent;
++
++            var match = _.find(this.langs, function(lang) {
++                return lang.shortName.indexOf(prefix) === 0;
++            });
++            return match && store.findWhere({value: match.value});
++        },
++
+         updateLanguages: function() {
+             var sessionValue = Common.Utils.InternalSettings.get("sse-spellcheck-locale"),
+@@ -184,5 +197,5 @@
+             if (this.langs && this.langs.length>0) {
+                 if (combo.store.length === 0) {
+-                    combo.setData(this.langs);
++                    combo.setData(Common.util.LanguageInfo.sortedProofingLanguages(this.langs));
+                     isApply = true;
+                 }
+@@ -190,7 +203,5 @@
+                 if (!item && this.allLangs[value]) {
+                     value = this.allLangs[value][0].split(/[\-\_]/)[0];
+-                    item = combo.store.find(function(model){
+-                        return model.get('shortName').indexOf(value)==0;
+-                    });
++                    item = this.findLanguageVariant(combo.store, value);
+                 }
+                 combo.setValue(item ? item.get('value') : this.langs[0].value);
+diff --git a/apps/spreadsheeteditor/main/app/view/FileMenuPanels.js b/apps/spreadsheeteditor/main/app/view/FileMenuPanels.js
+--- a/apps/spreadsheeteditor/main/app/view/FileMenuPanels.js
++++ b/apps/spreadsheeteditor/main/app/view/FileMenuPanels.js
+@@ -1208,5 +1208,5 @@
+                 if (langs && langs.length > 0) {
+                     if (this.cmbDictionaryLanguage.store.length === 0 || change) {
+-                        this.cmbDictionaryLanguage.setData(langs);
++                        this.cmbDictionaryLanguage.setData(Common.util.LanguageInfo.sortedProofingLanguages(langs));
+                     }
+                     var item = this.cmbDictionaryLanguage.store.findWhere({value: value});
+@@ -1213,7 +1213,5 @@
+                     if (!item && allLangs[value]) {
+                         value = allLangs[value][0].split(/[\-\_]/)[0];
+-                        item = this.cmbDictionaryLanguage.store.find(function (model) {
+-                            return model.get('shortName').indexOf(value) == 0;
+-                        });
++                        item = SSE.getController('Spellcheck').findLanguageVariant(this.cmbDictionaryLanguage.store, value);
+                         if(!item)
+                             item = this.cmbDictionaryLanguage.store.findWhere({shortName: defaultShortName})
