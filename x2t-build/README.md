@@ -10,14 +10,15 @@ is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
 by ours**: `x2t-binaries-<linux|macos|windows>-<x64|arm64>-10.0.0.169-own4.zip`,
-and its `.sha256`. `-own4` is the build with patches 0001 to 0022: those of
+and its `.sha256`. `-own4` is the build with patches 0001 to 0023: those of
 `-own3` (0001 to 0017), keep with next and keep lines together in ODT (0018),
-and four fixes of `Euro-Office/core` (0019 to 0022): saving a presentation
+and five fixes of `Euro-Office/core` (0019 to 0023): saving a presentation
 whose notes have no notes master, ODF styles whose parents form a cycle, RTF
-form fields, and currency formats with a literal `[`. The `-own`, `-own2` and
+form fields, currency formats with a literal `[`, and tracked changes in legacy
+VML text boxes of DOCX. The `-own`, `-own2` and
 `-own3` zips, with 13, 14 and 17 patches, keep their name and their sha256. The
-patches touch `OdfFile/`, `OOXML/Binary/Presentation/` and `RtfFile/Format/`
-only, which are linked statically into the `x2t` executable, so the 17
+patches touch `OdfFile/`, `OOXML/Binary/Presentation/`, `OOXML/PPTXFormat/`
+and `RtfFile/Format/` only, which are linked statically into the `x2t` executable, so the 17
 libraries of the official zip stay as they are.
 
 Linux comes first in this file. macOS and Windows have their own sections,
@@ -166,6 +167,7 @@ can be left empty.
 | 0020 | Euro-Office/core#463 `13688abf5` | ODS → XLSX, ODT → DOCX: a style whose parents lead back to itself drops the link that closes the cycle, instead of a conversion that never ends |
 | 0021 | Euro-Office/core#471 `b628b67f8` | RTF: `\formfield` and `\ffdeftext` no longer make the import abort; `\fftypetxt` keeps the type of a text form field |
 | 0022 | Euro-Office/core#462 `4f92eea38` | XLSX → ODS: a currency format with a literal `[` after its token keeps its number part and the place of its symbol |
+| 0023 | Euro-Office/core#312 `b57a227a9` | DOCX: the tracked insertions and deletions of a legacy VML text box (`w:pict`, no `mc:AlternateContent`) are kept when the document is opened |
 
 The Euro-Office commits are taken without their tests and build files
 (`OdfFile/Test/`, `OOXML/test/`, `CMakeLists.txt`, `REUSE.toml`, `TESTING.md`),
@@ -200,6 +202,11 @@ Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
   lost; the other three pass, as the missing return happens to work there.
 - `tests/test_currency_bracket.py` (patch 0022): the XLSX of
   Euro-Office/core#462 to ODS. With `-own3` x2t aborts.
+- `tests/test_vml_textbox_revisions.py` (patch 0023): a body paragraph and two
+  legacy VML text boxes with no revision, an insertion, and an insertion and a
+  deletion, opened through Editor.bin and saved as DOCX. With `-own3` and
+  without 0023 the boxes lose the inserted and the deleted text with their
+  revisions: 2 of 6 checks fail.
 
 The fixtures of the tests of patches 0012, 0015 and 0016 come from
 `tools/odf-fidelity/gen_odf_gaps.py`; those of patches 0019 to 0022 from the

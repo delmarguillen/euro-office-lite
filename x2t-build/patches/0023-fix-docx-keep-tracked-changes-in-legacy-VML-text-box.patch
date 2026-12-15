@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthias Robitsch <robitsch.matthias@gmail.com>
+Date: Thu, 12 Nov 2026 17:56:08 +0000
+Subject: [PATCH 23/23] fix(docx): keep tracked changes in legacy VML text
+ boxes
+
+Text in a legacy VML text box (w:pict > v:shape > v:textbox >
+w:txbxContent, without mc:AlternateContent) is read with the node based
+reader, which skips w:ins, w:del, w:moveFrom and w:moveTo. Their text was
+lost when the document was opened, so after the next save both the
+inserted and the deleted text were gone for good. Documents converted
+from PDF typically contain such text boxes.
+
+Read the content with CXmlLiteReader instead, as for body text and
+wps:txbx, and fall back to the previous path if that fails. The result
+still goes into oTextBoxShape, so every consumer (Editor.bin, ODF, RTF)
+keeps working unchanged.
+
+Add a docx -> Editor.bin -> docx round trip to ooxml_test with a fixture
+that has tracked insertions and deletions in the body and in two legacy
+text boxes.
+
+Signed-off-by: Matthias Robitsch <robitsch.matthias@gmail.com>
+
+(cherry picked from Euro-Office/core#312)
+
+Origin: Euro-Office/core#312 b57a227a966ab78feff2827cab25e52131a0008b
+Backport-Note: applies cleanly on 0001-0022; tests, fixture, CMakeLists.txt, test.pro, REUSE.toml and TESTING.md of Euro-Office dropped
+---
+ .../ASCOfficeDrawingConverter.cpp                 | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/OOXML/PPTXFormat/DrawingConverter/ASCOfficeDrawingConverter.cpp b/OOXML/PPTXFormat/DrawingConverter/ASCOfficeDrawingConverter.cpp
+index b054fe7..b4b2cde 100644
+--- a/OOXML/PPTXFormat/DrawingConverter/ASCOfficeDrawingConverter.cpp
++++ b/OOXML/PPTXFormat/DrawingConverter/ASCOfficeDrawingConverter.cpp
+@@ -2179,7 +2179,20 @@ void CDrawingConverter::ConvertShape(PPTX::Logic::SpTreeElem *elem, XmlUtils::CX
+ 				XmlUtils::CXmlNode oNodeContent;
+ 				if (oNodeTextBox.GetNode(L"w:txbxContent", oNodeContent))
+ 				{
+-					pShape->oTextBoxShape = oNodeContent;
++					// Read the content with the full reader (CXmlLiteReader): the node based reader
++					// drops w:ins, w:del, w:moveFrom and w:moveTo together with their text.
++					XmlUtils::CXmlLiteReader oReaderContent;
++					if (oReaderContent.FromString(_start_xml_object + oNodeContent.GetXml() + _end_xml_object) &&
++						oReaderContent.ReadNextNode() && // main
++						oReaderContent.ReadNextNode() && // w:txbxContent
++						L"txbxContent" == XmlUtils::GetNameNoNS(oReaderContent.GetName()))
++					{
++						pShape->oTextBoxShape = oReaderContent;
++					}
++					else
++					{
++						pShape->oTextBoxShape = oNodeContent;
++					}
+ 				}
+ 				else if (oNodeTextBox.GetNode(L"div", oNodeContent))
+ 				{//The <div> tag was used to create an area in which the rotation would take place. 
+-- 
+2.43.0
+
