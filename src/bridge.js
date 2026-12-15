@@ -778,7 +778,7 @@ var _UI_STRINGS = {
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
     reviewViewSave: 'Final or Original view', reviewViewSaveMsg: 'To use Save As or Export, leave Final or Original view. Select Collaboration > Display Mode > Markup and balloons, then try again.',
-    reviewViewNotLeftMsg: 'The document could not be saved. After the editor error it could not leave Final or Original view, and that view is not saved in its place. Nothing has been written. Before closing, copy what you need into another document.',
+    reviewViewNotLeftMsg: 'The document could not be saved because the editor could not exit Final or Original view. The file has not been changed.',
     documents: 'Documents', all: 'All', plainText: 'Plain text', user: 'User', language: 'Language',
     recoveredDocuments: 'Recovered documents', recover: 'Recover', discard: 'Discard', discardAll: 'Discard all',
     recentFiles: 'Recent files', rememberRecent: 'Remember recent files', clearRecent: 'Clear',
@@ -849,8 +849,8 @@ var _UI_STRINGS = {
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
-    reviewViewSave: 'Vista Final u Original', reviewViewSaveMsg: 'Para usar «Guardar como» o «Exportar», sal de la vista Final u Original. Selecciona Colaboración > Modo de visualización > Revisiones y globos y vuelve a intentarlo.',
-    reviewViewNotLeftMsg: 'No se pudo guardar el documento. Tras el error del editor no se pudo salir de la vista Final u Original, y esa vista no se guarda en su lugar. No se ha escrito nada. Antes de cerrar, copia lo que necesites en otro documento.',
+    reviewViewSave: 'Vista Final u Original', reviewViewSaveMsg: 'Para usar «Guardar como» o «Exportar», salga de la vista Final u Original. Seleccione Colaboración > Modo de visualización > Revisiones y globos y vuelva a intentarlo.',
+    reviewViewNotLeftMsg: 'No se pudo guardar el documento porque el editor no pudo salir de la vista Final u Original. El archivo no se ha modificado.',
     documents: 'Documentos', all: 'Todos', plainText: 'Texto plano', user: 'Usuario', language: 'Idioma',
     recoveredDocuments: 'Documentos recuperados', recover: 'Recuperar', discard: 'Descartar', discardAll: 'Descartar todo',
     recentFiles: 'Archivos recientes', rememberRecent: 'Recordar archivos recientes', clearRecent: 'Limpiar',
@@ -921,7 +921,7 @@ var _UI_STRINGS = {
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
     printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
     reviewViewSave: 'Affichage Final ou Original', reviewViewSaveMsg: 'Pour utiliser « Enregistrer sous » ou « Exporter », quittez l\'affichage Final ou Original. Sélectionnez Collaboration > Mode d\'affichage > Balisage et bulles, puis réessayez.',
-    reviewViewNotLeftMsg: 'Le document n\'a pas pu être enregistré. Après l\'erreur de l\'éditeur, il n\'a pas pu quitter l\'affichage Final ou Original, et cet affichage n\'est pas enregistré à sa place. Rien n\'a été écrit. Avant de fermer, copiez ce dont vous avez besoin dans un autre document.',
+    reviewViewNotLeftMsg: 'Le document n\'a pas pu être enregistré, car l\'éditeur n\'a pas pu quitter l\'affichage Final ou Original. Le fichier n\'a pas été modifié.',
     documents: 'Documents', all: 'Tous', plainText: 'Texte brut', user: 'Utilisateur', language: 'Langue',
     recoveredDocuments: 'Documents récupérés', recover: 'Récupérer', discard: 'Abandonner', discardAll: 'Tout abandonner',
     recentFiles: 'Fichiers récents', rememberRecent: 'Mémoriser les fichiers récents', clearRecent: 'Effacer',
@@ -992,7 +992,7 @@ var _UI_STRINGS = {
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
     printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
     reviewViewSave: 'Ansicht Endgültig oder Original', reviewViewSaveMsg: 'Um „Speichern als“ oder „Exportieren“ zu verwenden, verlassen Sie die Ansicht Endgültig oder Original. Wählen Sie Zusammenarbeit > Anzeigemodus > Markup und Sprechblasen und versuchen Sie es erneut.',
-    reviewViewNotLeftMsg: 'Das Dokument konnte nicht gespeichert werden. Nach dem Fehler des Editors konnte die Ansicht Endgültig oder Original nicht verlassen werden, und diese Ansicht wird nicht an seiner Stelle gespeichert. Es wurde nichts geschrieben. Kopieren Sie vor dem Schließen, was Sie benötigen, in ein anderes Dokument.',
+    reviewViewNotLeftMsg: 'Das Dokument konnte nicht gespeichert werden, weil der Editor die Ansicht Endgültig oder Original nicht verlassen konnte. Die Datei wurde nicht geändert.',
     documents: 'Dokumente', all: 'Alle', plainText: 'Nur Text', user: 'Benutzer', language: 'Sprache',
     recoveredDocuments: 'Wiederhergestellte Dokumente', recover: 'Wiederherstellen', discard: 'Verwerfen', discardAll: 'Alle verwerfen',
     recentFiles: 'Zuletzt verwendete Dateien', rememberRecent: 'Zuletzt verwendete Dateien merken', clearRecent: 'Leeren',
@@ -1063,7 +1063,7 @@ var _UI_STRINGS = {
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
     printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
     reviewViewSave: 'Vista Finale o Originale', reviewViewSaveMsg: 'Per usare «Salva come» o «Esporta», esci dalla vista Finale o Originale. Seleziona Collaborazione > Modalità visiva > Marcature e fumetti e riprova.',
-    reviewViewNotLeftMsg: 'Impossibile salvare il documento. Dopo l\'errore dell\'editor non è stato possibile uscire dalla vista Finale o Originale, e quella vista non viene salvata al suo posto. Non è stato scritto nulla. Prima di chiudere, copia ciò che ti serve in un altro documento.',
+    reviewViewNotLeftMsg: 'Impossibile salvare il documento perché l\'editor non è riuscito a uscire dalla vista Finale o Originale. Il file non è stato modificato.',
     documents: 'Documenti', all: 'Tutti', plainText: 'Testo normale', user: 'Utente', language: 'Lingua',
     recoveredDocuments: 'Documenti recuperati', recover: 'Recupera', discard: 'Scarta', discardAll: 'Scarta tutto',
     recentFiles: 'File recenti', rememberRecent: 'Ricorda i file recenti', clearRecent: 'Cancella',
@@ -1134,7 +1134,7 @@ var _UI_STRINGS = {
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
     printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
     reviewViewSave: 'Visualização Final ou Original', reviewViewSaveMsg: 'Para usar “Salvar Como” ou “Exportar”, saia da visualização Final ou Original. Selecione Colaboração > Modo de exibição > Marcação e balões e tente novamente.',
-    reviewViewNotLeftMsg: 'Não foi possível salvar o documento. Após o erro do editor, não foi possível sair da visualização Final ou Original, e essa visualização não é salva no lugar dele. Nada foi gravado. Antes de fechar, copie o que precisar para outro documento.',
+    reviewViewNotLeftMsg: 'Não foi possível salvar o documento porque o editor não conseguiu sair da visualização Final ou Original. O arquivo não foi alterado.',
     documents: 'Documentos', all: 'Todos', plainText: 'Texto simples', user: 'Usuário', language: 'Idioma',
     recoveredDocuments: 'Documentos recuperados', recover: 'Recuperar', discard: 'Descartar', discardAll: 'Descartar tudo',
     recentFiles: 'Arquivos recentes', rememberRecent: 'Lembrar arquivos recentes', clearRecent: 'Limpar',
@@ -1205,7 +1205,7 @@ var _UI_STRINGS = {
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
     printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
     reviewViewSave: 'Режим «Измененный документ» или «Исходный документ»', reviewViewSaveMsg: 'Чтобы использовать «Сохранить как» или «Экспорт», выйдите из режима «Измененный документ» или «Исходный документ». Выберите Совместная работа > Отображение > Исправления и выноски и повторите попытку.',
-    reviewViewNotLeftMsg: 'Не удалось сохранить документ. После ошибки редактора не удалось выйти из режима «Измененный документ» или «Исходный документ», а этот режим не сохраняется вместо документа. Ничего не записано. Перед закрытием скопируйте нужное в другой документ.',
+    reviewViewNotLeftMsg: 'Не удалось сохранить документ, так как редактору не удалось выйти из режима «Измененный документ» или «Исходный документ». Файл не изменен.',
     documents: 'Документы', all: 'Все', plainText: 'Обычный текст', user: 'Пользователь', language: 'Язык',
     recoveredDocuments: 'Восстановленные документы', recover: 'Восстановить', discard: 'Отклонить', discardAll: 'Отклонить всё',
     recentFiles: 'Недавние файлы', rememberRecent: 'Запоминать недавние файлы', clearRecent: 'Очистить',
@@ -1276,7 +1276,7 @@ var _UI_STRINGS = {
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
     printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
     reviewViewSave: 'Режим «Остаточний» або «Початковий»', reviewViewSaveMsg: 'Щоб скористатися «Зберегти як» або «Експорт», вийдіть із режиму «Остаточний» або «Початковий». Виберіть Співпраця > Режим показу > Виправлення та виноски та спробуйте ще раз.',
-    reviewViewNotLeftMsg: 'Не вдалося зберегти документ. Після помилки редактора не вдалося вийти з режиму «Остаточний» або «Початковий», а цей режим не зберігається замість документа. Нічого не записано. Перед закриттям скопіюйте потрібне в інший документ.',
+    reviewViewNotLeftMsg: 'Не вдалося зберегти документ, оскільки редактору не вдалося вийти з режиму «Остаточний» або «Початковий». Файл не змінено.',
     documents: 'Документи', all: 'Усі', plainText: 'Звичайний текст', user: 'Користувач', language: 'Мова',
     recoveredDocuments: 'Відновлені документи', recover: 'Відновити', discard: 'Відхилити', discardAll: 'Відхилити все',
     recentFiles: 'Нещодавні файли', rememberRecent: 'Запам\'ятовувати нещодавні файли', clearRecent: 'Очистити',
@@ -1347,7 +1347,7 @@ var _UI_STRINGS = {
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
     printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
     reviewViewSave: '“最终状态”或“原始状态”视图', reviewViewSaveMsg: '要使用“另存为”或“导出”，请退出“最终状态”或“原始状态”视图。选择 协作 > 显示模式 > 标记和内容气球，然后重试。',
-    reviewViewNotLeftMsg: '无法保存文档。编辑器出错后，无法退出“最终状态”或“原始状态”视图，而该视图不会代替文档保存。未写入任何内容。关闭前，请将所需内容复制到另一个文档中。',
+    reviewViewNotLeftMsg: '无法保存文档，因为编辑器无法退出“最终状态”或“原始状态”视图。文件未被更改。',
     documents: '文档', all: '所有文件', plainText: '纯文本', user: '用户', language: '语言',
     recoveredDocuments: '已恢复的文档', recover: '恢复', discard: '丢弃', discardAll: '全部丢弃',
     recentFiles: '最近的文件', rememberRecent: '记住最近的文件', clearRecent: '清除',
@@ -1418,7 +1418,7 @@ var _UI_STRINGS = {
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
     printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
     reviewViewSave: '「最終版」または「初版」表示', reviewViewSaveMsg: '「名前を付けて保存」または「エクスポート」を使用するには、「最終版」または「初版」表示を終了してください。共同編集 > 表示モード > マークアップとバルーン を選択してから、もう一度お試しください。',
-    reviewViewNotLeftMsg: 'ドキュメントを保存できませんでした。エディターのエラーの後、「最終版」または「初版」表示を終了できず、その表示はドキュメントの代わりには保存されません。何も書き込まれていません。閉じる前に、必要な内容を別のドキュメントにコピーしてください。',
+    reviewViewNotLeftMsg: 'エディターが「最終版」または「初版」表示を終了できなかったため、ドキュメントを保存できませんでした。ファイルは変更されていません。',
     documents: 'ドキュメント', all: 'すべて', plainText: 'プレーンテキスト', user: 'ユーザー', language: '言語',
     recoveredDocuments: '復元されたドキュメント', recover: '復元', discard: '破棄', discardAll: 'すべて破棄',
     recentFiles: '最近使用したファイル', rememberRecent: '最近使用したファイルを記憶する', clearRecent: 'クリア',
@@ -2590,10 +2590,10 @@ async function _eoTellSaveRefusedInReviewView() {
 }
 window._eoTellSaveRefusedInReviewView = _eoTellSaveRefusedInReviewView;
 
-// After an editor error Save as writes the document under a review view; when
-// the view cannot be left it writes nothing, and says so.
+// After an editor error Save as and Export write the document under a review
+// view; when the view cannot be left they write nothing, and say so.
 async function _eoTellReviewViewNotLeft() {
-  window._eoLog('[SAVE] Save as refused after the editor error: the review view was not left');
+  window._eoLog('[SAVE] Save as or Export refused after the editor error: the review view was not left');
   try {
     await window.__TAURI__.dialog.message(_t('reviewViewNotLeftMsg'), { title: _t('saveError'), kind: 'error' });
   } catch(dialogErr) {

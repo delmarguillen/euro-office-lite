@@ -104,6 +104,14 @@ const MENU_KEYS = [
   'Common.Views.ReviewChanges.txtOriginalCap',
 ];
 const LANGUAGES = ['en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'uk', 'zh', 'ja'];
+// A word of each language for copying: the error of a view not left advises
+// nothing, as the file was not changed.
+const COPY_WORDS = { en: 'copy', es: 'copi', fr: 'copi', de: 'kopier', it: 'copi', pt: 'copi', ru: 'копир', uk: 'копію', zh: '复制', ja: 'コピー' };
+const DICTATED = [
+  ['es.reviewViewSaveMsg', 'Para usar «Guardar como» o «Exportar», salga de la vista Final u Original. Seleccione Colaboración > Modo de visualización > Revisiones y globos y vuelva a intentarlo.'],
+  ['en.reviewViewNotLeftMsg', 'The document could not be saved because the editor could not exit Final or Original view. The file has not been changed.'],
+  ['es.reviewViewNotLeftMsg', 'No se pudo guardar el documento porque el editor no pudo salir de la vista Final u Original. El archivo no se ha modificado.'],
+];
 
 function localeOf(lang) {
   const file = path.join(webAppsRoot, 'apps', 'documenteditor', 'main', 'locale', `${lang}.json`);
@@ -151,8 +159,15 @@ for (const lang of hasError ? LANGUAGES : []) {
   same(`${lang}: the error of a view not left names the views`, viewNames(lang).filter((name) => !error.text.includes(name)), []);
   same(`${lang}: the error of a view not left is in its own language`, error.text !== bridge.run('_UI_STRINGS.en.reviewViewNotLeftMsg') || lang === 'en', true);
   same(`${lang}: the error of a view not left is a save error`, [error.title, error.kind], [bridge.run(`_UI_STRINGS.${lang}.saveError`), 'error']);
+  same(`${lang}: the error of a view not left gives no advice to copy`, error.text.toLowerCase().includes(COPY_WORDS[lang]), false);
 }
-same('the bridge logs the Save as refused', bridge.logs.some((line) => line.indexOf('[SAVE] Save as refused after the editor error') === 0), true);
+same('the bridge logs the Save as or Export refused',
+  bridge.logs.some((line) => line.indexOf('[SAVE] Save as or Export refused after the editor error') === 0), true);
+// The texts written out by hand: Spanish addresses the user as usted, and the
+// error says what happened and that the file is as it was.
+for (const [key, text] of DICTATED) {
+  same(`${key} is the agreed text`, bridge.run(`_UI_STRINGS.${key}`), text);
+}
 bridge.stopTimers();
 
 finish();
