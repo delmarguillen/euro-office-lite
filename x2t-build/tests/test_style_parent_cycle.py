@@ -24,7 +24,9 @@ The checks:
     dropped is not fixed, so italic only has to be the same in A1 and A2;
   - DOCX: the texts and the styles P1 and P2 are there, no w:basedOn chain
     comes back to a style it has passed, and Chain1 is based on Chain2 and
-    Chain2 on Chain3, each keeps what it sets and "Chain end" shows all three.
+    Chain2 on Chain3, each keeps what it sets and every run of "Chain end"
+    shows all three, with its character style and its own run properties put
+    over what its paragraph style gives.
 
 Usage: test_style_parent_cycle.py X2T_DIR [WORK_DIR]
 Needs lxml. Exit code 1 when a check fails.
@@ -158,7 +160,7 @@ CHAIN_RUN = {"u": "single", "i": "on", "color": "0000FF"}
 
 
 def run_property(element, tag):
-    """The value of the run property TAG that ELEMENT (w:style) sets itself, or None."""
+    """The value of the run property TAG that ELEMENT (w:style or w:r) sets itself, or None."""
     rpr = element.find("{%s}rPr" % W)
     found = rpr.find("{%s}%s" % (W, tag)) if rpr is not None else None
     if found is None:
@@ -191,20 +193,43 @@ def chain_problem(styles, document):
     style = paragraph.find("{%s}pPr/{%s}pStyle" % (W, W)) if paragraph is not None else None
     if style is None or name_of.get(style.get("{%s}val" % W)) != "Chain1":
         wrong.append("Chain end does not use Chain1")
-    else:
-        # What Chain end shows: each run property from the first style of its chain that sets it.
-        effective, style_id, seen = {}, style.get("{%s}val" % W), set()
-        while style_id in name_of and style_id not in seen:
-            seen.add(style_id)
-            element = by_name[name_of[style_id]]
-            for tag in CHAIN_RUN:
-                if effective.get(tag) is None:
-                    effective[tag] = run_property(element, tag)
-            based = element.find("{%s}basedOn" % W)
-            style_id = based.get("{%s}val" % W) if based is not None else None
-        if effective != CHAIN_RUN:
-            wrong.append(f"Chain end shows {effective}, not {CHAIN_RUN}")
+        return "; ".join(wrong)
+    by_id = {s.get("{%s}styleId" % W): s for s in styles.iter("{%s}style" % W)}
+    inherited = chain_properties(style.get("{%s}val" % W), by_id)
+    runs = [r for r in paragraph.iter("{%s}r" % W) if "".join(r.itertext())]
+    if not runs:
+        wrong.append("Chain end has no run with text")
+    for run in runs:
+        shown = shown_properties(run, inherited, by_id)
+        if shown != CHAIN_RUN:
+            wrong.append(f"Chain end shows {shown} in the run {''.join(run.itertext())!r}, not {CHAIN_RUN}")
     return "; ".join(wrong)
+
+
+def chain_properties(style_id, by_id):
+    """Each run property of CHAIN_RUN from the first style of the w:basedOn chain from STYLE_ID that sets it."""
+    effective, seen = {tag: None for tag in CHAIN_RUN}, set()
+    while style_id in by_id and style_id not in seen:
+        seen.add(style_id)
+        element = by_id[style_id]
+        for tag in CHAIN_RUN:
+            if effective[tag] is None:
+                effective[tag] = run_property(element, tag)
+        based = element.find("{%s}basedOn" % W)
+        style_id = based.get("{%s}val" % W) if based is not None else None
+    return effective
+
+
+def shown_properties(run, inherited, by_id):
+    """What RUN shows: INHERITED from the paragraph style, then its character style, then what it
+    sets itself, each over the one before."""
+    shown = dict(inherited)
+    run_style = run.find("{%s}rPr/{%s}rStyle" % (W, W))
+    layers = [chain_properties(run_style.get("{%s}val" % W), by_id)] if run_style is not None else []
+    layers.append({tag: run_property(run, tag) for tag in CHAIN_RUN})
+    for layer in layers:
+        shown.update({tag: value for tag, value in layer.items() if value is not None})
+    return shown
 
 
 def docx_problem(docx):

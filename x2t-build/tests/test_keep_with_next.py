@@ -26,8 +26,11 @@ and "Cell off" the same way, "Cell direct" with keep with next and no style,
 and "Cell plain". In a table x2t writes no on (check bug 65069 in
 DocxConverter.cpp), but the off of "Cell off" has to be written: the style is
 converted outside any table, so the paragraph would otherwise get keep with
-next from it. The check: the keep with next each paragraph of TABLE_KEEP_WITH_NEXT
-gets in the end, on the fixture and on the three files.
+next from it. The check, on the fixture (TABLE_FIXTURE) and on the three files
+(TABLE_CONVERTED): for each paragraph, whether it is in a table cell, its
+paragraph style, the keep with next it sets itself and the one it gets in the
+end; that the style Keep Next keeps it on; and, after x2t, that no paragraph in
+a cell sets it on itself.
 
 Usage: test_keep_with_next.py X2T_DIR [WORK_DIR]
 Needs lxml. Exit code 1 when a check fails.
@@ -113,14 +116,20 @@ STYLES = [
 ]
 CASE_START = {"keep-first.docx": [], "keep-after-start.docx": [("Start", None, None, None)]}
 TABLE_CASE = "keep-in-table.docx"
-# Keep with next found up the style chain of each paragraph of TABLE_CASE. "Cell direct" is left
-# out: its on is in a cell, where x2t does not write it.
-TABLE_KEEP_WITH_NEXT = [
-    ("Outside styled", ON),
-    ("Outside off", OFF),
-    ("Cell styled", ON),
-    ("Cell off", OFF),
-]
+TABLE = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+# Keep with next of each paragraph of TABLE_CASE: in a table cell, paragraph style (None for the
+# default one), what the paragraph sets itself and what it gets in the end, the first value found
+# from the paragraph up its styles.
+TABLE_FIXTURE = {
+    "Outside styled": (False, "Keep Next", None, ON),
+    "Outside off": (False, "Keep Next", OFF, OFF),
+    "Cell styled": (True, "Keep Next", None, ON),
+    "Cell off": (True, "Keep Next", OFF, OFF),
+    "Cell direct": (True, None, ON, ON),
+    "Cell plain": (True, None, None, None),
+}
+# In a cell x2t writes no on (check bug 65069), so "Cell direct" loses its own.
+TABLE_CONVERTED = dict(TABLE_FIXTURE, **{"Cell direct": (True, None, None, None)})
 DEFAULT_STYLES = {"Normal", "Standard", "Default Paragraph Style"}
 
 
@@ -231,21 +240,95 @@ def problem(found, start):
     return "; ".join(wrong)
 
 
-def table_problem(found):
-    """"" when the paragraphs of FOUND keep with next as TABLE_KEEP_WITH_NEXT says, else what differs."""
-    paragraphs, _ = found
-    keeps = {p[0]: p[2] for p in paragraphs}
+def odt_table_rows(odt):
+    """({text: (in a cell, style, own, effective)}, {style: own}) of keep with next in ODT."""
+    package = zipfile.ZipFile(odt)
+    content = etree.fromstring(package.read("content.xml"))
+    styles, named = {}, set()
+    for root in (etree.fromstring(package.read("styles.xml")), content):
+        for style in root.iter("{%s}style" % STYLE):
+            if style.get("{%s}family" % STYLE) != "paragraph":
+                continue
+            styles[style.get("{%s}name" % STYLE)] = style
+            if style.getparent().tag == "{%s}styles" % OFFICE:
+                named.add(style.get("{%s}name" % STYLE))
+
+    def own(name):
+        properties = styles[name].find("{%s}paragraph-properties" % STYLE)
+        value = properties.get("{%s}keep-with-next" % FO) if properties is not None else None
+        return ODT_VALUE.get(value, value)
+
+    def display(name):
+        return plain(styles[name].get("{%s}display-name" % STYLE) or name)
+
+    def first(names):
+        return next((own(n) for n in names if own(n) is not None), None)
+
+    rows = {}
+    for p in content.find(".//{%s}text" % OFFICE).iter("{%s}p" % TEXT, "{%s}h" % TEXT):
+        chain, name = [], p.get("{%s}style-name" % TEXT)
+        while name in styles and name not in chain:
+            chain.append(name)
+            name = styles[name].get("{%s}parent-style-name" % STYLE)
+        # The automatic styles before the first named one are what the paragraph sets itself.
+        common = next((n for n in chain if n in named), None)
+        automatic = chain[:chain.index(common)] if common else chain
+        in_cell = any(a.tag == "{%s}table-cell" % TABLE for a in p.iterancestors())
+        rows["".join(p.itertext())] = (in_cell, display(common) if common else None, first(automatic), first(chain))
+    return rows, {display(n): own(n) for n in named}
+
+
+def docx_table_rows(docx):
+    """({text: (in a cell, style, own, effective)}, {style: own}) of keep with next in DOCX."""
+    package = zipfile.ZipFile(docx)
+    styles = {s.get("{%s}styleId" % W): s for s in etree.fromstring(package.read("word/styles.xml")).iter("{%s}style" % W)
+              if s.get("{%s}type" % W) == "paragraph"}
+
+    def own(ppr):
+        element = ppr.find("{%s}keepNext" % W) if ppr is not None else None
+        if element is None:
+            return None
+        return OFF if element.get("{%s}val" % W, "true") in ("0", "false", "off") else ON
+
+    def link(element, tag):
+        found = element.find("{%s}%s" % (W, tag)) if element is not None else None
+        return found.get("{%s}val" % W) if found is not None else None
+
+    def name(style_id):
+        return plain(styles[style_id].find("{%s}name" % W).get("{%s}val" % W)) if style_id in styles else None
+
+    rows = {}
+    for p in etree.fromstring(package.read("word/document.xml")).find("{%s}body" % W).iter("{%s}p" % W):
+        ppr = p.find("{%s}pPr" % W)
+        style_id = link(ppr, "pStyle")
+        effective, current, seen = own(ppr), style_id, set()
+        while effective is None and current in styles and current not in seen:
+            seen.add(current)
+            effective = own(styles[current].find("{%s}pPr" % W))
+            current = link(styles[current], "basedOn")
+        in_cell = any(a.tag == "{%s}tc" % W for a in p.iterancestors())
+        text = "".join(t.text or "" for t in p.iter("{%s}t" % W))
+        rows[text] = (in_cell, name(style_id), own(ppr), effective)
+    return rows, {name(i): own(s.find("{%s}pPr" % W)) for i, s in styles.items() if name(i)}
+
+
+def table_problem(found, converted):
+    """"" when FOUND, from odt_table_rows or docx_table_rows, is TABLE_FIXTURE, or TABLE_CONVERTED
+    after x2t, and Keep Next keeps it on, else what differs."""
+    rows, styles = found
+    want_rows = TABLE_CONVERTED if converted else TABLE_FIXTURE
     wrong = []
-    for text, want in TABLE_KEEP_WITH_NEXT:
-        if text not in keeps:
+    if styles.get("Keep Next") != ON:
+        wrong.append(f"style Keep Next has {styles.get('Keep Next')}, not {ON}")
+    for text, want in want_rows.items():
+        if text not in rows:
             wrong.append(f"no paragraph {text}")
-            continue
-        got = keeps[text]
-        # An off in the end is a written off or nothing set up the style chain.
-        if want == OFF and got in (OFF, None):
-            continue
-        if got != want:
-            wrong.append(f"{text}: keep with next {got} not {want}")
+        elif rows[text] != want:
+            wrong.append(f"{text}: {rows[text]} not {want}")
+    # Upstream writes no on in a table; neither may any paragraph of the cell after x2t.
+    on_in_cell = sorted(text for text, (in_cell, _, own, _) in rows.items() if in_cell and own == ON)
+    if converted and on_in_cell:
+        wrong.append(f"on set in a cell by {on_in_cell}")
     return "; ".join(wrong)
 
 
@@ -278,9 +361,10 @@ def main():
         print(f"| {name} | {' | '.join(cells)} |")
     first, second, final = save_three(x2t_dir, TABLE_CASE, work)
     cells = []
-    for found in (docx_keeps(os.path.join(FIXTURES, TABLE_CASE)), odt_keeps(first), odt_keeps(second),
-                  docx_keeps(final)):
-        wrong = table_problem(found)
+    table_files = (docx_table_rows(os.path.join(FIXTURES, TABLE_CASE)), odt_table_rows(first),
+                   odt_table_rows(second), docx_table_rows(final))
+    for index, found in enumerate(table_files):
+        wrong = table_problem(found, converted=index > 0)
         failed += bool(wrong)
         cells.append("ok" if not wrong else f"FAIL {wrong}")
     print(f"| {TABLE_CASE} | {' | '.join(cells)} |")

@@ -19,7 +19,9 @@ make_fixtures.py), so that the theme a master ends up with can be told apart.
 Each is opened the way of the app, through Editor.bin, and saved as PPTX and
 as ODP. The checks:
   - PPTX: the notes slide has the text and uses notesMaster1.xml, which
-    presentation.xml lists; each slide master and the notes master has one
+    presentation.xml lists; the r:id of each p:sldMasterId of presentation.xml
+    is a slideMaster relationship to a part of the package that is a
+    p:sldMaster; each slide master and the notes master has one
     theme, a part of the package, and the notes master shares none with a
     slide master; the slide master of notes-python-pptx.pptx keeps the name
     and colours of the theme of the file; where Editor.bin has no notes
@@ -154,9 +156,9 @@ def pptx_problem(pptx, case):
     if len(themes) != 1 or themes[0] not in names:
         return f"the theme of the notes master is {themes}"
     notes_theme = themes[0]
-    slide_masters = rel_targets(package, "ppt/presentation.xml", SLIDE_MASTER_REL)
-    if not slide_masters:
-        return "presentation.xml lists no slide master"
+    slide_masters, wrong = listed_slide_masters(package)
+    if wrong:
+        return wrong
     slide_themes = []
     for slide_master in slide_masters:
         themes = rel_targets(package, slide_master, THEME_REL)
@@ -185,6 +187,36 @@ def pptx_problem(pptx, case):
         if any(theme_properties(package, t)[1] == theme_properties(package, notes_theme)[1] for t in slide_themes):
             return f"the notes theme {notes_theme} has the colours of a slide theme"
     return content_type_problem(package)
+
+
+def listed_slide_masters(package):
+    """(slide masters, "") of the p:sldMasterId of presentation.xml, each r:id resolved against the
+    relationships of presentation.xml; ([], what is wrong) when one does not lead to a slide master."""
+    presentation = "ppt/presentation.xml"
+    rels_part = "ppt/_rels/presentation.xml.rels"
+    if rels_part not in package.namelist():
+        return [], "presentation.xml has no relationships"
+    relationships = {rel.get("Id"): rel for rel in etree.fromstring(package.read(rels_part)).iter("{%s}Relationship" % REL)}
+    ids = etree.fromstring(package.read(presentation)).findall("{%s}sldMasterIdLst/{%s}sldMasterId" % (P, P))
+    if not ids:
+        return [], "presentation.xml lists no slide master"
+    masters = []
+    for master_id in ids:
+        rid = master_id.get("{%s}id" % R)
+        rel = relationships.get(rid)
+        if rel is None:
+            return [], f"p:sldMasterId {rid} has no relationship"
+        if rel.get("Type") != SLIDE_MASTER_REL or rel.get("TargetMode") == "External":
+            return [], f"p:sldMasterId {rid} is a {rel.get('Type')} relationship"
+        target = rel.get("Target")
+        part = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("ppt", target))
+        if part not in package.namelist():
+            return [], f"p:sldMasterId {rid} names {part}, which is not in the package"
+        master = etree.fromstring(package.read(part))
+        if master.tag != "{%s}sldMaster" % P or master.find("{%s}cSld" % P) is None:
+            return [], f"{part} is not a slide master with p:cSld"
+        masters.append(part)
+    return masters, ""
 
 
 def theme_number(part):
