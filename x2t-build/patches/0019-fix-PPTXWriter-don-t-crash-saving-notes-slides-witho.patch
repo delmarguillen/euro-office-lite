@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Julius Knorr <jus@bitgrid.net>
+Date: Mon, 30 Nov 2026 19:13:39 +0100
+Subject: [PATCH 19/22] fix(PPTXWriter): don't crash saving notes slides
+ without a notes master (#472)
+
+* fix(PPTXWriter): don't crash saving notes slides without a notes master
+
+An ODP whose slides have speaker notes but whose master pages have no
+<presentation:notes> (Calligra/KOffice Stage writes these) opens fine,
+but saving it as PPTX or ODP crashed with SIGSEGV in
+NExtractTools::pptt_bin2pptx_dir.
+
+Its Editor.bin has notes slides but no notes master, so it has no
+NotesMastersRels either. CPPTXWriter still creates a notes master when
+there are notes slides, and it read the notes master's theme from
+m_arNotesMasters_Theme[0], an element of an empty vector.
+
+The notes master now uses the theme from NotesMastersRels only when
+there is one and it names an existing theme. Otherwise it gets a default
+notes theme in a new theme part after the binary's themes, registered in
+[Content_Types].xml. The default notes master always uses such a part.
+The old code passed the 0-based theme index to CreateDefaultNotesMasters,
+which treated it as a file number, so it could also overwrite a slide
+master's theme.
+
+The fix is in the writer, not the ODP reader, so that any Editor.bin
+without a notes master (from any input format, or written by the editor)
+is safe. The ODP reader could also emit a notes master, but the writer
+would still need the guard.
+
+odp_notes_master.cpp in ooxml_test converts self-made ODPs, with and
+without a notes master, to Editor.bin and saves them as PPTX and ODP.
+It checks the notes slide, the notes master, its theme part and the
+content types.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Julius Knorr <jus@bitgrid.net>
+Assisted-by: ClaudeCode:claude-opus-5-5
+
+* chore(reuse): add the notes master test files to REUSE.toml
+
+The two .odp fixtures are binary, so their license information goes into REUSE.toml like the other OOXML/test/ExampleFiles fixtures.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+---------
+
+Signed-off-by: Julius Knorr <jus@bitgrid.net>
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+Co-authored-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+
+(cherry picked from Euro-Office/core#472)
+
+Origin: Euro-Office/core#472 fa6aa36531a9987b19733af0cae80e7509c404ab
+Backport-Note: applies cleanly on 0001-0018; tests, fixtures, REUSE.toml and TESTING.md of Euro-Office dropped
+---
+ OOXML/Binary/Presentation/PPTXWriter.cpp | 34 +++++++++++++++++++-----
+ OOXML/Binary/Presentation/PPTXWriter.h   |  5 +++-
+ 2 files changed, 31 insertions(+), 8 deletions(-)
+
+diff --git a/OOXML/Binary/Presentation/PPTXWriter.cpp b/OOXML/Binary/Presentation/PPTXWriter.cpp
+index b8a5eafb..8dff0fa3 100644
+--- a/OOXML/Binary/Presentation/PPTXWriter.cpp
++++ b/OOXML/Binary/Presentation/PPTXWriter.cpp
+@@ -56,6 +56,7 @@ namespace NSBinPptxRW
+ 		{
+ 			m_oPresentation.m_bMacroEnabled = false;
+ 			m_bIsDefaultNoteMaster = true;
++			m_nDefaultNotesTheme = 0;
+ 			m_oDocument.main = &m_oPresentation;
+ 		}
+ 		CPPTXWriter::~CPPTXWriter()
+@@ -606,12 +607,18 @@ namespace NSBinPptxRW
+ 					PPTX::NotesMaster elm(&m_oDocument);
+ 					m_arNotesMasters.push_back(elm);
+ 
+-					m_oReader.m_pRels->Clear();
+-					m_oReader.m_pRels->StartThemeNotesMaster(m_arNotesMasters_Theme[0]);
+-
+ 					bNotesMasterPresent = true;
+ 					if (lCount > 0)
+ 					{
++						// The notes master's theme, an index into the themes. Without
++						// NotesMastersRels (or with a bad index) give it a default theme.
++						LONG nNotesTheme = m_arNotesMasters_Theme.empty() ? -1 : m_arNotesMasters_Theme[0];
++						if (nNotesTheme < 0 || nNotesTheme >= (LONG)m_arThemes.size())
++							nNotesTheme = CreateDefaultNotesTheme();
++
++						m_oReader.m_pRels->Clear();
++						m_oReader.m_pRels->StartThemeNotesMaster(nNotesTheme);
++
+ 						try
+ 						{
+ 							m_arNotesMasters.back().fromPPTY(&m_oReader);
+@@ -634,7 +641,9 @@ namespace NSBinPptxRW
+ 					}
+ 					else
+ 					{
+-						CreateDefaultNotesMasters(m_arNotesMasters_Theme[0]);
++						// Notes slides but no notes master, e.g. from an ODP whose master
++						// pages have no notes: there is no NotesMastersRels either
++						CreateDefaultNotesMasters();
+ 					}
+ 				}
+ 			}
+@@ -1068,6 +1077,10 @@ namespace NSBinPptxRW
+ 			{
+ 				pContentTypes->Registration(L"application/vnd.openxmlformats-officedocument.theme+xml", L"/ppt/theme", L"theme" + std::to_wstring((int)i + 1) + L".xml");
+ 			}
++			if (m_nDefaultNotesTheme > 0)
++			{
++				pContentTypes->Registration(L"application/vnd.openxmlformats-officedocument.theme+xml", L"/ppt/theme", L"theme" + std::to_wstring(m_nDefaultNotesTheme) + L".xml");
++			}
+ 	// notes master
+ 			if (!m_arNotesMasters.empty())
+ 			{
+@@ -1315,13 +1328,20 @@ namespace NSBinPptxRW
+ 		{
+ 			// nothing
+ 		}
+-		void CPPTXWriter::CreateDefaultNotesMasters(int nIndexTheme)
++		int CPPTXWriter::CreateDefaultNotesTheme()
+ 		{
+-			std::wstring strThemeNotes = L"theme" + std::to_wstring(nIndexTheme) + L".xml";
++			// The next free theme part: the themes of the binary are theme1.xml .. themeN.xml
++			m_nDefaultNotesTheme = (int)m_arThemes.size() + 1;
+ 
+-			OOX::CPath pathNotesTheme = m_oReader.m_strFolderThemes + FILE_SEPARATOR_STR + strThemeNotes;
++			OOX::CPath pathNotesTheme = m_oReader.m_strFolderThemes + FILE_SEPARATOR_STR + L"theme" + std::to_wstring(m_nDefaultNotesTheme) + L".xml";
+ 			Writers::DefaultNotesThemeWriter notesTheme;
+ 			notesTheme.Write(pathNotesTheme.GetPath());
++
++			return m_nDefaultNotesTheme - 1;
++		}
++		void CPPTXWriter::CreateDefaultNotesMasters()
++		{
++			int nIndexTheme = CreateDefaultNotesTheme() + 1;
+ 			/////////////////////
+ 			OOX::CPath pathNotesMasters = m_strDstFolder + FILE_SEPARATOR_STR + L"ppt" + FILE_SEPARATOR_STR + L"notesMasters";
+ 			NSDirectory::CreateDirectory(pathNotesMasters.GetPath());
+diff --git a/OOXML/Binary/Presentation/PPTXWriter.h b/OOXML/Binary/Presentation/PPTXWriter.h
+index 8de8604c..80ba281a 100644
+--- a/OOXML/Binary/Presentation/PPTXWriter.h
++++ b/OOXML/Binary/Presentation/PPTXWriter.h
+@@ -88,6 +88,8 @@ namespace NSBinPptxRW
+ 		PPTX::NotesSlide					m_oDefaultNote;
+ 
+         bool m_bIsDefaultNoteMaster;
++		// theme<N>.xml written for a notes master the binary has no theme for, 0 if none
++		int m_nDefaultNotesTheme;
+ 
+ 	public:
+ 		CPPTXWriter();
+@@ -107,7 +109,8 @@ namespace NSBinPptxRW
+ 		void CreateDefaultViewProps();
+ 		void CreateDefaultTableStyles();
+ 		void CreateDefaultPresProps();
+-		void CreateDefaultNotesMasters(int nIndexTheme);
++		int CreateDefaultNotesTheme();
++		void CreateDefaultNotesMasters();
+ 		void CreateDefaultHandoutMasters(int nIndexTheme);
+ 		void CreateDefaultNote();
+ 	};
+-- 
+2.43.0
+
