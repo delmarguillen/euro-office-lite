@@ -1610,6 +1610,45 @@ printed_by_portal() {
   OBSERVED=${OBSERVED/#exported-/printed-}
 }
 
+# Start from a template. Copy a row or a block inside the sheet and paste
+# at A1 alone. Compare the saved table with PDFs before and after reopen.
+paste_table_headers() {
+  local pid=$1 dir log_file=$3 kind keys result code
+  dir=$(dirname "$2")
+  kind=$(case_value block)
+  note "input sha256 $(sha256_of "$2")"
+  focus_document "$pid"
+  keys="ctrl+Home Down Down Down Down Down shift+Right shift+Right"
+  [ "$kind" = mixed ] && keys="$keys shift+Down"
+  send_keys "$keys ctrl+c"
+  sleep 1
+  send_keys "ctrl+Home ctrl+v"
+  sleep 3
+  send_keys Escape
+  screenshot "$dir/pasted.png"
+  save_as_named "$pid" "$dir/saved.xlsx" "$log_file" || return
+  save_as_named "$pid" "$dir/saved.pdf" "$log_file" || return
+  if [ "$(close_app "$pid" 20)" != closed ]; then
+    OBSERVED=close-failed
+    return
+  fi
+  log_file=$dir/reopened.log
+  OBSERVED=reopen-failed
+  RESTARTED_PID=$(launch_app "$dir/saved.xlsx" "$log_file") || return
+  [ "$(wait_open "$log_file" 120)" = ready ] || return
+  sleep 3
+  screenshot "$dir/reopened.png"
+  save_as_named "$RESTARTED_PID" "$dir/reopened.pdf" "$log_file" || return
+  code=0
+  result=$(python3 -I "$HERE/check_table_headers.py" "$dir" "$kind" 2>&1) || code=$?
+  note "$result"
+  case $code in
+    0) OBSERVED=headers-preserved ;;
+    2) OBSERVED=old-table-names ;;
+    *) OBSERVED=headers-check-failed ;;
+  esac
+}
+
 observe_open_document() {
   local pid=$1 doc=$2 source=$3 sha_before=$4 log_file=$5 action
   action=$(case_value action)
@@ -1622,6 +1661,10 @@ observe_open_document() {
   fi
   if [ "$action" = open-twice ]; then
     open_twice "$pid" "$doc" "$sha_before" "$log_file"
+    return
+  fi
+  if [ "$action" = paste-table-headers ]; then
+    paste_table_headers "$pid" "$doc" "$log_file"
     return
   fi
   if [ "$action" = open-export-pdf ]; then

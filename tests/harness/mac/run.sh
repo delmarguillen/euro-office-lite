@@ -101,6 +101,23 @@ mac_main() {
   FOLLOWERS_FILE=$OUT/.log-followers
   trap stop_log_followers EXIT
   check_machine_free
+  # Run the same cases on an official package without modifying the build.
+  if [ "$SELECTION" = table-headers-release ]; then
+    local pattern digest
+    case $(uname -m) in
+      arm64)
+        pattern='_aarch64\.dmg$'
+        digest=cae75da3343f5af3b6637210aa0330bc3f3c42aa67ec644fed28ffe37b393160 ;;
+      x86_64)
+        pattern='_x86_64\.dmg$'
+        digest=fd3568214304c74ad3d1379889c2b76d00f96e1b21b5ddf4d221ab7525aa9a3e ;;
+      *) die "unsupported architecture" ;;
+    esac
+    DMG=$(python3 -I "$HERE/fetch_release.py" v0.18.14-alpha "$pattern" "$OUT/official" --sha256 "$digest") ||
+      die "could not verify the official disk image"
+    SELECTION="table-headers-text table-headers-mixed table-headers-calculated"
+    CONTROL=true
+  fi
   [ -n "$DMG" ] && install_from_dmg "$DMG"
   check_app_installed
   log "app: $APP_DIR $(installed_version), binary sha256 $(installed_sha256)"

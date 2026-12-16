@@ -1,0 +1,10 @@
+description = "Paste a calculated block over table headers from one selected cell, save, export and reopen"
+generate = "mktableheaders.py calculated"
+input = "sheet.xltx"
+block = "calculated"
+action = "paste-table-headers"
+dialog_match = 'Save'
+platforms = "linux macos"
+expect = "headers-preserved"
+control_expect = "old-table-names"
+screenshot = "on-failure"
