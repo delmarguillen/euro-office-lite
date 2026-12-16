@@ -800,4 +800,96 @@ checkSavedState('Array outside table', outsideTable, (label, editor) => {
   `), [['{1,2}', '1'], ['{1,2}', '2'], ['', 'Literal']]);
 });
 
+// Match the floating menu after a normal paste on a sheet without a table.
+const plainColumns = openCellEditor({ sdkjsRoot })(`
+  ws().getRange2('A1').setValue('Keep');
+  ws().getRange2('A2').setValue('22');
+  ws().getRange2('G1').setValue('Other');
+  ws().getRange2('G2').setValue('=3+4');
+  ws().getRange2('G2').setNumFormat('0.00');
+  ws().setColWidth(28, 6, 6);
+  api.asc_nativeGetFile();
+`);
+for (const ref of ['G1:G2', 'G:G']) {
+  for (const mode of ['pasteOnlyFormating', 'valueAllFormating']) {
+    const run = openDesktop(plainColumns);
+    const label = ref + ' via menu ' + mode;
+    const read = `['A1', 'A2'].map(function (ref) {
+      var cell = ws().getRange2(ref);
+      return [cell.getValueWithFormat(), cell.getFormula()];
+    })`;
+    const values = mode === 'valueAllFormating';
+    const expected = values ? [['Other', ''], ['7.00', '']] : [['Keep', ''], ['22.00', '']];
+    run(`
+      copyTo('${ref}', 'A1');
+      var props = new Asc.SpecialPasteProps();
+      props.asc_setProps(Asc.c_oSpecialPasteProps.${mode});
+      api.asc_SpecialPasteData(props);
+    `);
+    same(label + ' visible width', run('view().getColumnWidth(0) === view().getColumnWidth(6)'), ref === 'G:G');
+    checkSavedState(label, run, (step, editor) => {
+      same(step, editor(read), expected);
+      same(step + ' width', editor('ws().getColWidth(0) === ws().getColWidth(6)'), ref === 'G:G');
+    });
+    run('api.asc_Undo()');
+    same(label + ' undo', run(read), [['Keep', ''], ['22', '']]);
+    run('api.asc_Redo()');
+    same(label + ' redo', run(read), expected);
+  }
+}
+
+// Whole-column paste must keep the chosen mode through validation and
+// writing. Width handling must not turn a format-only paste into a write.
+const columnBook = openCellEditor({ sdkjsRoot, data })(`
+  ws().getRange2('G1').setValue('Other');
+  ws().getRange2('G2').setValue('=3+4');
+  ws().getRange2('G2').setNumFormat('0.00');
+  api.asc_nativeGetFile();
+`);
+function checkColumnPaste(dest, mode) {
+  const label = mode + ' G:G to ' + dest;
+  const run = openDesktop(columnBook);
+  const values = mode === 'valueAllFormating';
+  const inside = dest === 'B1';
+  const original = inside ? '1' : 'Data';
+  const ref = inside ? 'B2' : 'A2';
+  const pasted = inside
+    ? [['Label', 'Other', 'Column2', 'Column3'], ['Other', 'Column2', 'Column3']]
+    : [['Other', ...before[1]], before[1]];
+  run(`copyTo('G:G', '${dest}', '${mode}')`);
+  for (const action of ['paste', 'undo', 'redo']) {
+    if (action === 'undo') run('api.asc_Undo()');
+    if (action === 'redo') run('api.asc_Redo()');
+    const changed = action !== 'undo';
+    const written = values && changed;
+    const display = written ? '7.00' : (changed && inside ? '1.00' : original);
+    checkSavedState(label + ' ' + action, run, (name, editor) => {
+      same(name + ' header', editor(headers), written ? pasted : before);
+      same(name + ' data', editor(`
+        var target = ws().getRange2('${ref}');
+        [target.getFormula(), target.getValueWithoutFormat(), target.getValueWithFormat()]
+      `), ['', written ? '7' : original, display]);
+    });
+  }
+}
+for (const dest of ['A1', 'B1']) {
+  checkColumnPaste(dest, 'pasteOnlyFormating');
+  checkColumnPaste(dest, 'valueAllFormating');
+}
+
+const columnArray = openCellEditor({ sdkjsRoot, data })(`
+  var target = ws().getRange2('G1:H1');
+  target.setValue('={1,2}', null, true, target.bbox);
+  api.asc_nativeGetFile();
+`);
+for (const mode of ['pasteOnlyFormating', 'valueAllFormating']) {
+  const run = openDesktop(columnArray);
+  run(`copyTo('G:H', 'B1', '${mode}')`);
+  const names = mode === 'pasteOnlyFormating' ? before[1] : ['1', '2', 'Column3'];
+  checkSavedState(mode + ' with array in full columns', run, (label, editor) => {
+    checkHeaders(label, editor, names);
+  });
+}
+
+
 finish();

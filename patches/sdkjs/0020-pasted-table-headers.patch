@@ -68,7 +68,15 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  	function CCellPasteHelper(ws) {
  		this.ws = ws;
  	}
-@@ -28204,6 +28262,7 @@
+@@ -28192,7 +28250,6 @@
+ 		let specialPasteHelper = window['AscCommon'].g_specialPasteHelper;
+ 		let specialPasteProps = specialPasteHelper.specialPasteProps;
+ 		let selectData;
+-		let specialPasteChangeColWidth = specialPasteProps && specialPasteProps.width;
+ 
+ 		let revertSelection = function () {
+ 			if (val && val.originalSelectBeforePaste) {
+@@ -28204,6 +28261,7 @@
  
  		let pasteContent = val.data;
  		let pastedInfo = [];
@@ -76,7 +84,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		let callback = function () {
  
  			let maxRow = Math.min(Math.max(ws.model.getRowsCount(), ws.visibleRange.r2) + 1, gc_nMaxRow);
-@@ -28219,6 +28278,12 @@
+@@ -28219,6 +28277,12 @@
  				}
  			}
  
@@ -89,7 +97,16 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  			let _selection;
  			if (fromBinaryExcel) {
  				for (let n = 0; n < pastedInfo.length; n++) {
-@@ -28311,7 +28376,7 @@
+@@ -28252,7 +28316,7 @@
+ 					ws.handlers.trigger("slowOperation", false);
+ 				}
+ 
+-				if (specialPasteChangeColWidth) {
++				if (specialPasteProps && specialPasteProps.width) {
+ 					ws.changeWorksheet("update");
+ 				} else {
+ 					//clean cache for all paste range
+@@ -28311,7 +28375,7 @@
  			//paste from excel binary
  			if (fromBinaryExcel) {
  				AscCommonExcel.executeInR1C1Mode(false, function () {
@@ -98,7 +115,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  				});
  			} else {
  				let imagesFromWord = pasteContent.props.addImagesFromWord;
-@@ -28376,7 +28441,7 @@
+@@ -28376,7 +28440,7 @@
  		callback();
  	};
  
@@ -107,7 +124,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var ws = this.ws;
  		var t = this;
  		var specialPasteHelper = window['AscCommon'].g_specialPasteHelper;
-@@ -28667,8 +28732,6 @@
+@@ -28667,8 +28731,6 @@
  			}
  		}
  
@@ -116,7 +133,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		if (!pastedData) {
  			bIsUpdate = false;
  			ws.model.workbook.dependencyFormulas.unlockRecal();
-@@ -28679,6 +28742,7 @@
+@@ -28679,6 +28741,7 @@
  		}
  
  		var arrFormula = pastedData[1];
@@ -124,7 +141,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var adjustFormatArr = [];
  		for (i = 0; i < arrFormula.length; ++i) {
  			var rangeF = arrFormula[i].range;
-@@ -28719,6 +28783,7 @@
+@@ -28719,6 +28782,7 @@
  				});
  			}
  
@@ -132,7 +149,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  			// todo it works correctly, external dependencies are loaded, but additional checks are needed
  			// let afterExternalReferences = ws.getExternalReferencesByCell(rangeF, true, true);
  			// if (afterExternalReferences /*&& !_compare(afterExternalReferences, beforeExternalReferences)*/) {
-@@ -28728,9 +28793,10 @@
+@@ -28728,9 +28792,10 @@
  		}
  
  		ws.model.workbook.dependencyFormulas.unlockRecal();
@@ -146,7 +163,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		}
  
  		//for special paste
-@@ -28798,6 +28864,7 @@
+@@ -28798,6 +28863,7 @@
  			AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange : lastSelection;
  
  		var arrFormula = [];
@@ -154,7 +171,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var numFor = 0;
  		var rMax = pasteContent.content.length + pasteContent.props.rowSpanSpCount + arn.r1;
  		var cMax = pasteContent.props.cellCount + arn.c1;
-@@ -28942,7 +29009,7 @@
+@@ -28942,7 +29008,7 @@
  			pastedRangeProps.indent = currentObj.indent;
  
  			//apply props by cell
@@ -163,7 +180,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		};
  
  		var oldDecimalSep, oldGroupSep;
-@@ -28994,9 +29061,67 @@
+@@ -28994,9 +29060,67 @@
  		}
  
  		ws.isChanged = true;
@@ -232,7 +249,31 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  	CCellPasteHelper.prototype.pasteFromBinary = function (val, isCheckSelection, tablesMap, pasteToRange) {
  		var pasteRange = AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange;
  		if (typeof pasteRange === "string") {
-@@ -29078,6 +29203,16 @@
+@@ -29041,18 +29165,18 @@
+ 			}
+ 		}
+ 
+-		let specialPasteProp = window['AscCommon'].g_specialPasteHelper && window['AscCommon'].g_specialPasteHelper.specialPasteProps &&
+-			window['AscCommon'].g_specialPasteHelper.specialPasteProps.property;
++		let props = AscCommon.g_specialPasteHelper.specialPasteProps;
++		let specialPasteProp = props && props.property;
+ 
+ 		let fromSelectionRange = val.selectionRange.getLast();
+ 		let fromSelectionRangeType = fromSelectionRange.getType();
+-		if (!isCheckSelection) {
++		if (!isCheckSelection && props) {
+ 			if (fromSelectionRangeType === window["Asc"].c_oAscSelectionType.RangeMax || fromSelectionRangeType === window["Asc"].c_oAscSelectionType.RangeCol) {
+ 				if (specialPasteProp == null || specialPasteProp === Asc.c_oSpecialPasteProps.formulaAllFormatting || specialPasteProp ===
+ 					Asc.c_oSpecialPasteProps.formulaWithoutBorders || specialPasteProp === Asc.c_oSpecialPasteProps.valueAllFormating || specialPasteProp ===
+ 					Asc.c_oSpecialPasteProps.pasteOnlyFormating) {
+-					window['AscCommon'].g_specialPasteHelper &&
+-					window['AscCommon'].g_specialPasteHelper.specialPasteProps.asc_setProps(Asc.c_oSpecialPasteProps.formulaColumnWidth);
++					// Copy the width without resetting the validated paste mode.
++					props.width = true;
+ 				}
+ 			}
+ 		}
+@@ -29078,6 +29202,16 @@
  				}
  				res.push(_selection);
  			}
@@ -249,7 +290,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		} else {
  			res = this._pasteFromBinary(val, isCheckSelection, tablesMap, pasteToRange);
  		}
-@@ -29253,6 +29388,7 @@
+@@ -29253,6 +29387,7 @@
  			return getLockRange();
  		}
  
@@ -257,7 +298,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var bboxUnMerge = getLockRange();
  		var rangeUnMerge = ws.model.getRange3(bboxUnMerge.r1, bboxUnMerge.c1, bboxUnMerge.r2, bboxUnMerge.c2);
  
-@@ -29600,7 +29736,7 @@
+@@ -29600,7 +29735,7 @@
  				fromBinary: true,
  				formulaArrayFirstCell: findFormulaArrayFirstCell(pastedFormulaArray, fromCell)
  			};
@@ -266,7 +307,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		};
  
  		//случай, когда при копировании был выделен целый стобец/строка
-@@ -29694,10 +29830,10 @@
+@@ -29694,10 +29829,10 @@
  		}
  
  		ws.isChanged = true;
@@ -279,7 +320,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var t = this;
  		var ws = this.ws;
  
-@@ -30132,18 +30268,21 @@
+@@ -30132,18 +30267,21 @@
  			ws.model._getCell(rangeStyle.cellValueData2.row, rangeStyle.cellValueData2.col, function (cell) {
  				cell.setValueData(rangeStyle.cellValueData2.valueData);
  			});
@@ -301,7 +342,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		} else if (null != rangeStyle.val && specialPasteProps.val) {
  			//TODO возможно стоит всегда вызывать setValueData и тип выставлять в зависимости от val
  			if (rangeStyle.val[0] === "'") {
-@@ -30153,6 +30292,7 @@
+@@ -30153,6 +30291,7 @@
  			} else {
  				range.setValue(rangeStyle.val, null, null, undefined, pasteOnlyText);
  			}
@@ -309,7 +350,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		}
  
  		let align = range.getAlign();
-@@ -30421,6 +30561,18 @@
+@@ -30421,6 +30560,18 @@
  
  		return false;
  	};
@@ -328,7 +369,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  	CCellPasteHelper.prototype.specialPaste = function (props, isPasteOptions) {
  		var api = window["Asc"]["editor"];
  		var t = this;
-@@ -30456,8 +30608,11 @@
+@@ -30456,8 +30607,11 @@
  				window['AscCommon'].g_specialPasteHelper.isAppliedOperation = false;
  			}
  
@@ -342,7 +383,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  				api.asc_Undo();
  			}
  			if (specialPasteHelper.selectionRange && !isPasteOptions) {
-@@ -30471,15 +30626,31 @@
+@@ -30471,15 +30625,31 @@
  				if (!isSuccess) {
  					return;
  				}
