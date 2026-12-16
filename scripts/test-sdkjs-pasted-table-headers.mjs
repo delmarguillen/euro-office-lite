@@ -768,6 +768,120 @@ same('Undo menu transpose', allowed(firstColumn), ['Label', 'Data']);
 allowed('api.asc_Redo()');
 same('Redo menu transpose', allowed(firstColumn), ['City', 'Item']);
 
+// The floating menu replaces a successful paste. A partial overlap with
+// an existing array must leave the first paste and the save path intact.
+function collisionBook(withTable) {
+  return openCellEditor({ sdkjsRoot })(`
+    ws().getRange2('A1').setValue('Keep');
+    ws().getRange2('A2').setValue('Data');
+    ws().getRange2('E8').setValue('Marker');
+    ws().getRange2('F8').setValue('Later');
+    var block = ws().getRange2('B1:B2');
+    block.setValue('={7;8}', null, true, block.bbox);
+    if (${withTable}) {
+      ws().getRange2('C1').setValue('Header');
+      ws().getRange2('D1').setValue('Header2');
+      ws().autoFilters.addAutoFilter('TableStyleLight1', new Asc.Range(2, 0, 3, 1), true);
+      var source = ws().getRange2('A8:A9');
+      source.setValue('={1;2}', null, true, source.bbox);
+    } else {
+      ws().getRange2('A8').setValue('One');
+      ws().getRange2('A9').setValue('Two');
+      ws().getRange2('B8').setValue('Two');
+    }
+    api.asc_nativeGetFile();
+  `);
+}
+
+const collisionCells = `['A1', 'A2', 'B1', 'B2', 'E7'].map(function (ref) {
+  var cell = ws().getRange2(ref);
+  return [cell.getValueWithFormat(), cell.getFormula()];
+})`;
+const collisionHistory = `(function () {
+  var h = AscCommon.History;
+  return [h.Index, h.Transaction, h.Can_Undo(), h.Can_Redo(),
+    ws().workbook.dependencyFormulas.lockCounter, !!AscCommon.g_specialPasteHelper.bIsEndTransaction];
+})()`;
+const untouched = [['Keep', ''], ['Data', '']];
+const neighborAndMarker = [['7', '{7;8}'], ['8', '{7;8}'], ['Marker', '']];
+function checkCollision(run, label, history, expected) {
+  same(label + ' refused', run('errors.includes(Asc.c_oAscError.ID.CannotChangeFormulaArray)'), true);
+  same(label + ' history and calculation', run(collisionHistory), history);
+  same(label + ' content', run(collisionCells), expected);
+  run('saveAs()');
+  const faults = run('takeSaveFaults()');
+  same(label + ' save', faults, []);
+  const reopen = faults.length ? null : openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
+  same(label + ' reopened', reopen && reopen(collisionCells), expected);
+}
+
+const plainArray = collisionBook(false);
+for (const withTable of [false, true]) {
+  const run = openDesktop(withTable ? collisionBook(true) : plainArray);
+  const label = withTable ? 'Transpose array beside table' : 'Transpose text without table';
+  run("copyTo('E8', 'E7'); copyTo('A8:A9', 'A1')");
+  const pasted = withTable ? [['1', '{1;2}'], ['2', '{1;2}']] : [['One', ''], ['Two', '']];
+  const expected = pasted.concat(neighborAndMarker);
+  same(label + ' before', run(collisionCells), expected);
+  const history = run(collisionHistory);
+  run(transposeMenu);
+  checkCollision(run, label, history, expected);
+  run('api.asc_Undo()');
+  same(label + ' undo', run(collisionCells), untouched.concat(neighborAndMarker));
+  run('api.asc_Redo()');
+  same(label + ' redo', run(collisionCells), expected);
+}
+
+// Direct special paste must not discard an existing redo entry either.
+for (const mode of ['pasteOnlyFormating', 'valueAllFormating', 'pasteOnlyValues',
+  'formulaAllFormatting', 'formulaNumberFormat']) {
+  const run = openDesktop(plainArray);
+  run("copyTo('E8', 'E7'); copyTo('F8', 'E7'); api.asc_Undo()");
+  const history = run(collisionHistory);
+  run(`
+    var errors = [];
+    api.wb.handlers.add('asc_onError', id => errors.push(id));
+    copyTo('A8:B8', 'A1', '${mode}');
+  `);
+  checkCollision(run, mode, history, untouched.concat(neighborAndMarker));
+  run('api.asc_Redo()');
+  same(mode + ' redo after rejection', run("ws().getRange2('E7').getValueWithoutFormat()"), 'Later');
+}
+
+// A first paste can hide the original array. Undoing it to inspect the
+// destination changes the array metadata, so check the original shape.
+const coveredBook = openCellEditor({ sdkjsRoot })(`
+  var original = ws().getRange2('A1:A2');
+  original.setValue('={7;8}', null, true, original.bbox);
+  ws().getRange2('A8').setValue('One');
+  ws().getRange2('A9').setValue('Two');
+  ws().getRange2('E8').setValue('Marker');
+  api.asc_nativeGetFile();
+`);
+const covered = openDesktop(coveredBook);
+covered("copyTo('E8', 'E7'); copyTo('A8:A9', 'A1')");
+const coveredHistory = covered(collisionHistory);
+const coveredState = [['One', ''], ['Two', ''], ['', ''], ['', ''], ['Marker', '']];
+same('First paste covers entire array', covered(collisionCells), coveredState);
+covered(transposeMenu);
+checkCollision(covered, 'Transpose onto covered array', coveredHistory, coveredState);
+covered('api.asc_Undo()');
+same('Undo uncovers array', covered(firstColumn), ['7', '8']);
+covered('api.asc_Redo()');
+same('Redo covers array again', covered(collisionCells), coveredState);
+
+// An array created by the first paste is being replaced, not split.
+const replaceable = openDesktop(verticalBook);
+replaceable("copyTo('A8:A9', 'F1')");
+replaceable(transposeMenu);
+same('Replace the newly pasted array', replaceable('errors'), []);
+const orientation = "['F1', 'F2', 'G1'].map(ref => ws().getRange2(ref).isFormula())";
+same('Transpose newly pasted array', replaceable(orientation), [true, false, true]);
+replaceable('api.asc_Undo()');
+same('Undo accepted transpose', replaceable(orientation), [false, false, false]);
+replaceable('api.asc_Redo()');
+same('Redo accepted transpose', replaceable(orientation), [true, false, true]);
+
 const partialArray = openDesktop(arrayBook);
 const beforeArray = partialArray('AscCommon.History.Index');
 partialArray(`
