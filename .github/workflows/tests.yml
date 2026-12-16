@@ -436,6 +436,9 @@ jobs:
       - name: Page break drag tests
         run: node scripts/test-sdkjs-page-break-drag.mjs
 
+      - name: Pasted table header tests
+        run: node scripts/test-sdkjs-pasted-table-headers.mjs
+
       - name: Sheet changes after save and undo tests
         run: node scripts/test-sdkjs-sheet-undo-after-save.mjs
 

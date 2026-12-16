@@ -1,0 +1,568 @@
+Origin: own
+
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -28182,6 +28182,64 @@
+ 
+ 
+ 
++	// Track actual writes. A paste may skip blanks or only change formatting.
++	function PastedHeaders(model) {
++		this.rows = new Map();
++		this.formulas = [];
++		this.index = new AscCommon.DataIntervalTree2D();
++		for (var i = 0; i < model.TableParts.length; ++i) {
++			var table = model.TableParts[i];
++			if (table.isHeaderRow()) {
++				var ref = table.Ref;
++				this.rows.set(ref.r1, new Map());
++				this.index.insert(new Asc.Range(ref.c1, ref.r1, ref.c2, ref.r1), true);
++			}
++		}
++	}
++
++	PastedHeaders.prototype.add = function (range) {
++		var columns = this.rows.get(range.r1);
++		if (columns) {
++			columns.set(range.c1, null);
++		}
++	};
++
++	PastedHeaders.prototype.addFormula = function (range) {
++		if (this.rows.has(range.r1) && this.index.searchAny(range)) {
++			this.add(range);
++			this.formulas.push(range);
++		}
++	};
++
++	// A header can depend on another header's numeric value. Read all results
++	// before converting any to text, then resolve names in physical column order.
++	function applyPastedHeaders(model, ranges) {
++		var rows = new Map();
++		var formulas = [];
++		ranges.forEach(function (entry) {
++			entry.headers.rows.forEach(function (columns, row) {
++				if (!rows.has(row)) {
++					rows.set(row, new Map());
++				}
++				columns.forEach(function (value, col) { rows.get(row).set(col, value); });
++			});
++			entry.headers.formulas.forEach(function (range) { formulas.push(range); });
++		});
++		if (formulas.length) {
++			model.workbook.dependencyFormulas.calculatePastedHeaders(function () {
++				formulas.forEach(function (range) {
++					var cell = model.getCell3(range.r1, range.c1);
++					var text = cell.getType() === CellValueType.String ?
++						cell.getValueWithoutFormat() : cell.getValueWithFormat();
++					rows.get(range.r1).set(range.c1, text);
++				});
++			});
++		}
++		ranges.forEach(function (entry) {
++			model.checkChangeTablesContent(entry.range, rows);
++		});
++	}
++
+ 	function CCellPasteHelper(ws) {
+ 		this.ws = ws;
+ 	}
+@@ -28204,6 +28262,7 @@
+ 
+ 		let pasteContent = val.data;
+ 		let pastedInfo = [];
++		let deferredHeaders = fromBinaryExcel && pasteToRange.length > 1 ? [] : null;
+ 		let callback = function () {
+ 
+ 			let maxRow = Math.min(Math.max(ws.model.getRowsCount(), ws.visibleRange.r2) + 1, gc_nMaxRow);
+@@ -28219,6 +28278,12 @@
+ 				}
+ 			}
+ 
++			if (deferredHeaders && deferredHeaders.length) {
++				AscCommonExcel.executeInR1C1Mode(false, function () {
++					applyPastedHeaders(ws.model, deferredHeaders);
++				});
++			}
++
+ 			let _selection;
+ 			if (fromBinaryExcel) {
+ 				for (let n = 0; n < pastedInfo.length; n++) {
+@@ -28311,7 +28376,7 @@
+ 			//paste from excel binary
+ 			if (fromBinaryExcel) {
+ 				AscCommonExcel.executeInR1C1Mode(false, function () {
+-					selectData = t._pasteData(isLargeRange, fromBinaryExcel, pasteContent, bIsUpdate, _pasteToRange, null, val);
++					selectData = t._pasteData(isLargeRange, fromBinaryExcel, pasteContent, bIsUpdate, _pasteToRange, null, val, deferredHeaders);
+ 				});
+ 			} else {
+ 				let imagesFromWord = pasteContent.props.addImagesFromWord;
+@@ -28376,7 +28441,7 @@
+ 		callback();
+ 	};
+ 
+-	CCellPasteHelper.prototype._pasteData = function (isLargeRange, fromBinary, val, bIsUpdate, pasteToRange, bText, pasteInfo) {
++	CCellPasteHelper.prototype._pasteData = function (isLargeRange, fromBinary, val, bIsUpdate, pasteToRange, bText, pasteInfo, deferredHeaders) {
+ 		var ws = this.ws;
+ 		var t = this;
+ 		var specialPasteHelper = window['AscCommon'].g_specialPasteHelper;
+@@ -28667,8 +28732,6 @@
+ 			}
+ 		}
+ 
+-		ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
+-
+ 		if (!pastedData) {
+ 			bIsUpdate = false;
+ 			ws.model.workbook.dependencyFormulas.unlockRecal();
+@@ -28679,6 +28742,7 @@
+ 		}
+ 
+ 		var arrFormula = pastedData[1];
++		var headers = pastedData[2];
+ 		var adjustFormatArr = [];
+ 		for (i = 0; i < arrFormula.length; ++i) {
+ 			var rangeF = arrFormula[i].range;
+@@ -28719,6 +28783,7 @@
+ 				});
+ 			}
+ 
++			headers.addFormula(rangeF.bbox);
+ 			// todo it works correctly, external dependencies are loaded, but additional checks are needed
+ 			// let afterExternalReferences = ws.getExternalReferencesByCell(rangeF, true, true);
+ 			// if (afterExternalReferences /*&& !_compare(afterExternalReferences, beforeExternalReferences)*/) {
+@@ -28728,9 +28793,10 @@
+ 		}
+ 
+ 		ws.model.workbook.dependencyFormulas.unlockRecal();
+-		//добавил для случая, когда вставка формулы проиходит в заголовок таблицы
+-		if (arrFormula && arrFormula.length) {
+-			ws.model.checkChangeTablesContent(ws.model.selectionRange.getLast());
++		if (deferredHeaders) {
++			deferredHeaders.push({range: pastedData[0], headers: headers});
++		} else {
++			applyPastedHeaders(ws.model, [{range: pastedData[0], headers: headers}]);
+ 		}
+ 
+ 		//for special paste
+@@ -28798,6 +28864,7 @@
+ 			AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange : lastSelection;
+ 
+ 		var arrFormula = [];
++		var headers = new PastedHeaders(ws.model);
+ 		var numFor = 0;
+ 		var rMax = pasteContent.content.length + pasteContent.props.rowSpanSpCount + arn.r1;
+ 		var cMax = pasteContent.props.cellCount + arn.c1;
+@@ -28942,7 +29009,7 @@
+ 			pastedRangeProps.indent = currentObj.indent;
+ 
+ 			//apply props by cell
+-			t._setPastedDataByCurrentRange(range, pastedRangeProps, {arrFormula: arrFormula}, specialPasteProps);
++			t._setPastedDataByCurrentRange(range, pastedRangeProps, {arrFormula: arrFormula}, specialPasteProps, headers);
+ 		};
+ 
+ 		var oldDecimalSep, oldGroupSep;
+@@ -28994,9 +29061,64 @@
+ 		}
+ 
+ 		ws.isChanged = true;
+-		return [arn, arrFormula];
++		return [arn, arrFormula, headers];
+ 	};
+ 
++	// Only the first copied cell carries the formula. The original array
++	// range survives even when the clipboard holds just a secondary cell.
++	function clipboardArrays(clipboard) {
++		var formulas = clipboard.workbook.workbookFormulas;
++		var arrays = new AscCommon.DataIntervalTree2D();
++		for (var i = 1; i <= formulas.getCount(); ++i) {
++			var parsed = formulas.get(i);
++			var ref = parsed && parsed.getArrayFormulaRef();
++			if (ref && !ref.isOneCell() && parsed.getWs() === clipboard) {
++				arrays.insert(ref, true);
++			}
++		}
++		return arrays;
++	}
++
++	// A header becomes text. Replacing only part of an array would split it,
++	// so reject the entire paste before writing any of its destinations.
++	function pastesArrayIntoHeader(model, clipboard, source, targets) {
++		var props = AscCommon.g_specialPasteHelper.specialPasteProps;
++		if (props && (!props.formula || props.property === Asc.c_oSpecialPasteProps.link ||
++			(props.operation != null && props.operation !== Asc.c_oSpecialPasteOperation.none))) {
++			return false;
++		}
++		if (!clipboard.workbook.workbookFormulas.getCount()) {
++			return false;
++		}
++		var transpose = props && props.transpose;
++		var height = source.r2 - source.r1 + 1;
++		var width = source.c2 - source.c1 + 1;
++		var arrays;
++		return targets.some(function (target) {
++			return model.TableParts.some(function (table) {
++				var ref = table.Ref;
++				if (!table.isHeaderRow() || ref.r1 < target.r1 || ref.r1 > target.r2) {
++					return false;
++				}
++				var dy = ref.r1 - target.r1;
++				var last = Math.min(ref.c2, target.c2);
++				for (var col = Math.max(ref.c1, target.c1); col <= last; ++col) {
++					// Map repeated and transposed blocks back to the source.
++					var dx = col - target.c1;
++					var rowFrom = source.r1 + (transpose ? dx : dy) % height;
++					var colFrom = source.c1 + (transpose ? dy : dx) % width;
++					if (!arrays) {
++						arrays = clipboardArrays(clipboard);
++					}
++					if (arrays.searchAny(new Asc.Range(colFrom, rowFrom, colFrom, rowFrom))) {
++						return true;
++					}
++				}
++				return false;
++			});
++		});
++	}
++
+ 	CCellPasteHelper.prototype.pasteFromBinary = function (val, isCheckSelection, tablesMap, pasteToRange) {
+ 		var pasteRange = AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange;
+ 		if (typeof pasteRange === "string") {
+@@ -29078,6 +29200,10 @@
+ 				}
+ 				res.push(_selection);
+ 			}
++			if (res && pastesArrayIntoHeader(ws.model, val, pasteRange, res)) {
++				ws.handlers.trigger("onErrorEvent", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
++				return false;
++			}
+ 		} else {
+ 			res = this._pasteFromBinary(val, isCheckSelection, tablesMap, pasteToRange);
+ 		}
+@@ -29253,6 +29379,7 @@
+ 			return getLockRange();
+ 		}
+ 
++		var headers = new PastedHeaders(ws.model);
+ 		var bboxUnMerge = getLockRange();
+ 		var rangeUnMerge = ws.model.getRange3(bboxUnMerge.r1, bboxUnMerge.c1, bboxUnMerge.r2, bboxUnMerge.c2);
+ 
+@@ -29600,7 +29727,7 @@
+ 				fromBinary: true,
+ 				formulaArrayFirstCell: findFormulaArrayFirstCell(pastedFormulaArray, fromCell)
+ 			};
+-			t._setPastedDataByCurrentRange(range, pastedRangeProps, formulaProps, specialPasteProps);
++			t._setPastedDataByCurrentRange(range, pastedRangeProps, formulaProps, specialPasteProps, headers);
+ 		};
+ 
+ 		//случай, когда при копировании был выделен целый стобец/строка
+@@ -29694,10 +29821,10 @@
+ 		}
+ 
+ 		ws.isChanged = true;
+-		return [trueActiveRange, arrFormula];
++		return [trueActiveRange, arrFormula, headers];
+ 	};
+ 
+-	CCellPasteHelper.prototype._setPastedDataByCurrentRange = function (range, rangeStyle, formulaProps, specialPasteProps) {
++	CCellPasteHelper.prototype._setPastedDataByCurrentRange = function (range, rangeStyle, formulaProps, specialPasteProps, headers) {
+ 		var t = this;
+ 		var ws = this.ws;
+ 
+@@ -30132,18 +30259,21 @@
+ 			ws.model._getCell(rangeStyle.cellValueData2.row, rangeStyle.cellValueData2.col, function (cell) {
+ 				cell.setValueData(rangeStyle.cellValueData2.valueData);
+ 			});
++			headers.add(range.bbox);
+ 		} else if (rangeStyle.value2 && specialPasteProps.font && specialPasteProps.val) {
+ 			if (formulaProps && firstRange) {
+ 				firstRange.setValue2(rangeStyle.value2);
+ 			} else {
+ 				range.setValue2(rangeStyle.value2);
+ 			}
++			headers.add((firstRange || range).bbox);
+ 		} else if (rangeStyle.cellValueData && specialPasteProps.val) {
+ 			if (formulaProps && firstRange) {
+ 				firstRange.setValueData(rangeStyle.cellValueData);
+ 			} else {
+ 				range.setValueData(rangeStyle.cellValueData);
+ 			}
++			headers.add((firstRange || range).bbox);
+ 		} else if (null != rangeStyle.val && specialPasteProps.val) {
+ 			//TODO возможно стоит всегда вызывать setValueData и тип выставлять в зависимости от val
+ 			if (rangeStyle.val[0] === "'") {
+@@ -30153,6 +30283,7 @@
+ 			} else {
+ 				range.setValue(rangeStyle.val, null, null, undefined, pasteOnlyText);
+ 			}
++			headers.add(range.bbox);
+ 		}
+ 
+ 		let align = range.getAlign();
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -1599,17 +1599,7 @@
+ 			this.buildArrayFormula = [];
+ 			this.buildPivot = [];
+ 		},
+-		calcTree: function(callback, forceRecal) {
+-			if (this.lockCounter > 0) {
+-				callback && callback();
+-				return;
+-			}
+-			this.buildDependency();
+-			this.addToChangedHiddenRows();
+-			if (!(this.changedCell || this.changedRange || this.changedDefName) && !forceRecal) {
+-				callback && callback();
+-				return;
+-			}
++		_broadcastChanges: function() {
+ 			var notifyData = {type: c_oNotifyType.Dirty, areaData: undefined};
+ 			if (!g_cCalcRecursion.getIsSheetCreating()) {
+ 				this._broadscastVolatile(notifyData);
+@@ -1626,6 +1616,38 @@
+ 				this._broadcastRanges(notifyData);
+ 			}
+ 			this._broadcastCellsEnd();
++		},
++		// Calculation is locked until the paste transaction closes. Resolve dirty
++		// precedents on demand and discard lookups on the temporary numeric headers.
++		calculatePastedHeaders: function(readHeaders) {
++			this.buildDependency();
++			this._broadcastChanges();
++			this._foreachChanged(function(cell) {
++				if (cell && cell.isFormula()) {
++					cell.setIsDirty(true);
++				}
++			});
++			this._cleanFormulaCaches();
++			this.readingPastedHeaders = true;
++			try {
++				readHeaders();
++			} finally {
++				this.readingPastedHeaders = false;
++				this._cleanFormulaCaches();
++			}
++		},
++		calcTree: function(callback, forceRecal) {
++			if (this.lockCounter > 0) {
++				callback && callback();
++				return;
++			}
++			this.buildDependency();
++			this.addToChangedHiddenRows();
++			if (!(this.changedCell || this.changedRange || this.changedDefName) && !forceRecal) {
++				callback && callback();
++				return;
++			}
++			this._broadcastChanges();
+ 			do {
+ 				this._calculateDirty();
+ 				if (g_cCalcRecursion.getIsEnabledRecursion()) {
+@@ -1663,6 +1685,9 @@
+ 			for (var i in tmpCellCache) {
+ 				this.wb.handlers && this.wb.handlers.trigger("cleanCellCache", i, [tmpCellCache[i]], true);
+ 			}
++			this._cleanFormulaCaches();
++		},
++		_cleanFormulaCaches: function() {
+ 			AscCommonExcel.g_oLOOKUPCache.clean();
+ 			AscCommonExcel.g_oVLOOKUPCache.clean();
+ 			AscCommonExcel.g_oHLOOKUPCache.clean();
+@@ -13017,12 +13042,14 @@
+ 		}
+ 	};
+ 
+-	Worksheet.prototype.changeTableColName = function (tableName, oldVal, newVal) {
++	Worksheet.prototype.changeTableColName = function (tableName, oldVal, newVal, slicers) {
+ 		if (this.workbook.bUndoChanges || this.workbook.bRedoChanges) {
+ 			return;
+ 		}
+ 
+-		var slicers = this.getSlicersByTableColName(tableName, oldVal);
++		if (slicers === undefined) {
++			slicers = this.getSlicersByTableColName(tableName, oldVal);
++		}
+ 		if (slicers) {
+ 			AscCommon.History.Create_NewPoint();
+ 			AscCommon.History.StartTransaction();
+@@ -13141,8 +13168,8 @@
+ 		}
+ 	};
+ 
+-	Worksheet.prototype.checkChangeTablesContent = function (arn) {
+-		this.autoFilters.renameTableColumn(arn);
++	Worksheet.prototype.checkChangeTablesContent = function (arn, pastedHeaders) {
++		this.autoFilters.renameTableColumn(arn, false, null, pastedHeaders);
+ 		var tables = this.autoFilters.getTablesIntersectionRange(arn);
+ 		if (tables) {
+ 			for (var i = 0; i < tables.length; i++) {
+@@ -17317,6 +17344,16 @@
+ 								parsed.calculate();
+ 								calculatedArrayFormulas[listenerId] = 1;
+ 							} else {
++								// A secondary array cell may be read before the anchor. Refresh
++								// the anchor once so all headers see the same volatile result.
++								if (t.ws.workbook.dependencyFormulas.readingPastedHeaders) {
++									const ref = parsed.getArrayFormulaRef();
++									t.ws._getCellNoEmpty(ref.r1, ref.c1, function(anchor) {
++										if (anchor && !anchor.getIsCalc()) {
++											anchor._checkDirty();
++										}
++									});
++								}
+ 								if(null === parsed.value && !calculatedArrayFormulas[listenerId]) {
+ 									parsed.calculate();
+ 									calculatedArrayFormulas[listenerId] = 1;
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -3649,12 +3649,32 @@
+ 				return oHistoryObject;
+ 			},
+ 
+-			renameTableColumn: function (range, bUndo, props) {
++			renameTableColumn: function (range, bUndo, props, pastedHeaders) {
+ 				var worksheet = this.worksheet;
+ 				var val;
+ 				var cell;
+ 				var generateName;
+ 
++				function writeHeader(range, text) {
++					var value = new AscCommonExcel.CCellValue({text: text, type: CellValueType.String});
++					range.setValueData(new AscCommonExcel.UndoRedoData_CellValueData(null, value));
++				}
++
++				function pastedName(text, used, defaultName) {
++					var limit = AscCommon.c_oAscMaxTableColumnTextLength - 1;
++					var stem = text || defaultName;
++					var index = text ? 2 : 1;
++					var suffix = text ? "" : String(index++);
++					var name;
++					do {
++						// Reserve space for the suffix without splitting a surrogate pair.
++						name = stem.slice(0, limit - suffix.length).replace(/[\uD800-\uDBFF]$/, "") + suffix;
++						suffix = String(index++);
++					} while (used.has(name.toLowerCase()));
++					used.add(name.toLowerCase());
++					return name;
++				}
++
+ 				var checkRepeateColumnName = function (val, tableColumns, exeptionCol) {
+ 					var res = false;
+ 
+@@ -3690,9 +3710,26 @@
+ 						var intersection = range.intersection(tableRange);
+ 						if (null !== intersection && 0 !== filter.HeaderRowCount) {
+ 							var toHistory = [];
++							var written = pastedHeaders && pastedHeaders.get(ref.r1);
++							var usedNames;
++							if (pastedHeaders) {
++								if (!written || !written.size) {
++									continue;
++								}
++								// Names vacated by this paste are available immediately. Keep
++								// the originals in the table until each history item is built.
++								usedNames = new Set();
++								for (var c = ref.c1; c <= ref.c2; ++c) {
++									if (!written.has(c)) {
++										usedNames.add(filter.TableColumns[c - ref.c1].getTableColumnName(true));
++									}
++								}
++								intersection = tableRange;
++							}
+ 							//проходимся по всем заголовкам
+ 							for (var j = tableRange.c1; j <= tableRange.c2; j++) {
+-								if (j < range.c1 || j > range.c2) {
++								var captured = written && written.get(j);
++								if (pastedHeaders ? !written.delete(j) : j < range.c1 || j > range.c2) {
+ 									continue;
+ 								}
+ 
+@@ -3703,8 +3740,18 @@
+ 								}
+ 
+ 								cell = worksheet.getCell3(ref.r1, j);
+-								val = props ? props.val : cell.getValueWithFormat();
+-								if (val.length >= AscCommon.c_oAscMaxTableColumnTextLength) {
++								if (props) {
++									val = props.val;
++								} else if (captured != null) {
++									val = captured;
++								} else if (pastedHeaders && cell.getType() === CellValueType.String) {
++									val = cell.getValueWithoutFormat();
++								} else {
++									val = cell.getValueWithFormat();
++								}
++								if (pastedHeaders) {
++									val = pastedName(val, usedNames, this._getColumnName());
++								} else if (val.length >= AscCommon.c_oAscMaxTableColumnTextLength) {
+ 									val = val.substring(0, AscCommon.c_oAscMaxTableColumnTextLength - 1);
+ 									cell.setValue(val);
+ 								}
+@@ -3713,12 +3760,13 @@
+ 								var oldVal = filter.TableColumns[j - tableRange.c1].getTableColumnName();
+ 								var newVal = null;
+ 								//проверка на повторение уже существующих заголовков
+-								if (val !== "" && checkRepeateColumnName(val, filter.TableColumns, j - tableRange.c1)) {
++								// Undo and redo replay resolved names. A swap may temporarily
++								// encounter the other column's name during replay.
++								if (!pastedHeaders && !props && val !== "" && checkRepeateColumnName(val, filter.TableColumns, j - tableRange.c1)) {
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateNextColumnName(filter.TableColumns, val);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+@@ -3728,9 +3776,7 @@
+ 										//если пытаемся вбить формулу в заголовок - оставляем только результат
+ 										//ms в данном случае генерирует новое имя, начинающееся с 0
+ 										//считаю, что результат формулы добавлять более логично
+-										var valueData = new AscCommonExcel.UndoRedoData_CellValueData(null, new AscCommonExcel.CCellValue({text: cell.getValueWithFormat()}));
+-										cell.setValueData(valueData);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, val);
+ 									}
+ 									newVal = val;
+ 								} else if (val === "")//если пустая изменяем генерируем имя и добавляем его в TableColumns
+@@ -3738,24 +3784,31 @@
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateColumnName(filter.TableColumns);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										writeHeader(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+ 								}
+ 
+-								if (null !== newVal) {
++								if (null !== newVal && (!pastedHeaders || oldVal !== newVal)) {
+ 									toHistory.push([{nCol: cell.bbox.c1, nRow: cell.bbox.r1, val: oldVal},
+ 										AscCH.historyitem_AutoFilter_ChangeColumnName,
+ 										{activeCells: range, nCol: cell.bbox.c1, nRow: cell.bbox.r1, val: newVal}]);
+ 								}
+ 							}
++							if (!toHistory.length) {
++								continue;
++							}
+ 							//write formulas history before filter history
+ 							worksheet.handlers.trigger("changeColumnTablePart", filter.DisplayName);
++							// A swap can reuse a name. Resolve all slicers before renaming any.
++							var slicers = pastedHeaders && toHistory.map(function (change) {
++								return worksheet.getSlicersByTableColName(filter.DisplayName, change[0].val);
++							});
+ 							for (var k = 0; k < toHistory.length; ++k) {
+ 								this._addHistoryObj.apply(this, toHistory[k]);
+-								worksheet.changeTableColName(filter.DisplayName, toHistory[k][0].val, toHistory[k][2].val);
++								worksheet.changeTableColName(filter.DisplayName, toHistory[k][0].val, toHistory[k][2].val,
++									slicers ? slicers[k] : undefined);
+ 							}
+ 						} else {
+ 							this._changeTotalsRowData(filter, range, props);
