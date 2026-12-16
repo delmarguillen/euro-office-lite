@@ -72,16 +72,34 @@ function openDesktop(data) {
   return run;
 }
 
+// Opening a file can repair the cells from the column names. Check the raw
+// text and its type before saving as well as in a fresh editor.
+const contents = `(function () {
+  var table = ws().TableParts[0];
+  return table.TableColumns.map(function (column, index) {
+    var cell = ws().getCell3(0, index + 1);
+    return [cell.getValueData().value.text, cell.isFormula(),
+      cell.getType() === AscCommon.CellValueType.String, column.Name];
+  });
+})()`;
+
+function checkHeaders(label, run, names, display) {
+  same(label, run(contents), names.map(name => [name, false, true, name]));
+  same(label + ' B1 display', run("ws().getRange2('B1').getValueWithFormat()"), display || names[0]);
+}
+
 function checkPaste(label, paste, expected) {
   const run = openDesktop(data);
   same(label + ' before paste', run(headers), before);
   paste(run);
+  checkHeaders(label, run, expected[1]);
   same(label + ' cells and table names', run(headers), expected);
   for (const action of ['saveAs', 'exportCopy']) {
     run(action + '()');
     same(label + ' ' + action + ' requests', run('takeSaveFaults()'), []);
     const reopen = openCellEditor({ sdkjsRoot, data: run('lastWritten()') });
     same(label + ' ' + action + ' reopened', reopen(headers), expected);
+    checkHeaders(label + ' ' + action + ' reopened', reopen, expected[1]);
   }
   run('api.asc_Undo()');
   same(label + ' undo', run(headers), before);
@@ -146,22 +164,6 @@ const formatted = fixture(`
   ws().getRange2('B1').setNumFormat('0;-0;0;"USD "@');
   api.asc_nativeGetFile();
 `);
-
-// Opening a file can repair the cells from the column names. Check the raw
-// text and its type before saving as well as in a fresh editor.
-const contents = `(function () {
-  var table = ws().TableParts[0];
-  return table.TableColumns.map(function (column, index) {
-    var cell = ws().getCell3(0, index + 1);
-    return [cell.getValueData().value.text, cell.isFormula(),
-      cell.getType() === AscCommon.CellValueType.String, column.Name];
-  });
-})()`;
-
-function checkHeaders(label, run, names, display) {
-  same(label, run(contents), names.map(name => [name, false, true, name]));
-  same(label + ' B1 display', run("ws().getRange2('B1').getValueWithFormat()"), display || names[0]);
-}
 
 function checkRoundTrip(label, run, names, display, precedent) {
   checkHeaders(label, run, names, display);
@@ -681,6 +683,90 @@ for (const dest of ['A1', 'A1:C1', ['A1', 'F1'], ['F1', 'A1']]) {
     `), ['', '', '']);
   });
 }
+
+// The special paste dialog starts its own undo transaction. Rejecting an
+// array must preserve the undo and redo entries on either side of it.
+const verticalBook = openCellEditor({ sdkjsRoot, data })(`
+  var target = ws().getRange2('A8:A9');
+  target.setValue('={1;2}', null, true, target.bbox);
+  api.asc_nativeGetFile();
+`);
+for (const [book, source, mode] of [
+  [verticalBook, 'A8:A9', 'transpose'],
+  [arrayBook, 'A8:B8', 'formulaNumberFormat']
+]) {
+  const run = openDesktop(book);
+  run("copyTo('B6', 'A1'); copyTo('C6', 'A1'); api.asc_Undo()");
+  const state = `(function () {
+    var history = AscCommon.History;
+    return [history.Index, history.Transaction, history.Can_Undo(), history.Can_Redo(),
+      !!AscCommon.g_specialPasteHelper.bIsEndTransaction];
+  })()`;
+  const initial = run(state);
+  const read = "ws().getRange2('A1').getValueWithoutFormat()";
+  same(mode + ' before rejection', run(read), 'City');
+  run(`
+    var errors = [];
+    api.wb.handlers.add('asc_onError', id => errors.push(id));
+    copyTo('${source}', 'B1', '${mode}');
+  `);
+  same(mode + ' refused', run('errors.includes(Asc.c_oAscError.ID.CannotChangeFormulaArray)'), true);
+  same(mode + ' history', run(state), initial);
+  checkHeaders(mode + ' unchanged', run, before[1]);
+  run('api.asc_Redo()');
+  same(mode + ' prior redo', run(read), 'Item');
+  run('api.asc_Undo(); api.asc_Undo()');
+  same(mode + ' prior undo', run(read), 'Label');
+}
+
+for (const [label, paste, name] of [
+  ['Paste link', "copyTo('B6', 'B1', 'link')", 'City'],
+  ['Formula from text', `select('B1'); api.asc_PasteData(AscCommon.c_oAscClipboardDataFormat.Text, '="Cost"')`, 'Cost']
+]) {
+  const run = openDesktop(data);
+  run(paste);
+  checkSavedState(label, run, (step, editor) => {
+    checkHeaders(step, editor, [name, 'Column2', 'Column3']);
+  });
+}
+
+// Transpose from the floating menu normally replaces the previous paste.
+// If the new shape overlaps a header, keep the original vertical array.
+const floating = openDesktop(verticalBook);
+const currentArray = `['A1', 'A2', 'B1'].map(function (ref) {
+  var cell = ws().getRange2(ref);
+  return [cell.getValueWithFormat(), cell.getFormula()];
+})`;
+const vertical = [['1', '{1;2}'], ['2', '{1;2}'], ['Column1', '']];
+floating("copyTo('A8:A9', 'A1')");
+same('Vertical paste before transpose', floating(currentArray), vertical);
+const transposeMenu = `
+  var errors = [];
+  api.wb.handlers.add('asc_onError', id => errors.push(id));
+  var props = new Asc.SpecialPasteProps();
+  props.asc_setProps(Asc.c_oSpecialPasteProps.transpose);
+  api.asc_SpecialPasteData(props);
+`;
+floating(transposeMenu);
+same('Transpose from menu refused', floating('errors.includes(Asc.c_oAscError.ID.CannotChangeFormulaArray)'), true);
+same('Menu rejection ends transaction', floating('AscCommon.History.Transaction'), 0);
+same('Menu rejection keeps paste', floating(currentArray), vertical);
+floating('api.asc_Undo()');
+same('Undo original paste', floating(currentArray), [['Label', ''], ['Data', ''], ['Column1', '']]);
+floating('api.asc_Redo()');
+checkSavedState('Redo original paste', floating, (label, editor) => {
+  same(label, editor(currentArray), vertical);
+});
+
+const allowed = openDesktop(data);
+allowed("copyTo('B6:C6', 'A1')");
+allowed(transposeMenu);
+const firstColumn = "['A1', 'A2'].map(ref => ws().getRange2(ref).getValueWithFormat())";
+same('Menu transpose allowed', allowed(firstColumn), ['City', 'Item']);
+allowed('api.asc_Undo()');
+same('Undo menu transpose', allowed(firstColumn), ['Label', 'Data']);
+allowed('api.asc_Redo()');
+same('Redo menu transpose', allowed(firstColumn), ['City', 'Item']);
 
 const partialArray = openDesktop(arrayBook);
 const beforeArray = partialArray('AscCommon.History.Index');

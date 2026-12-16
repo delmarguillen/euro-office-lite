@@ -163,7 +163,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		};
  
  		var oldDecimalSep, oldGroupSep;
-@@ -28994,9 +29061,64 @@
+@@ -28994,9 +29061,67 @@
  		}
  
  		ws.isChanged = true;
@@ -186,15 +186,18 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
 +		return arrays;
 +	}
 +
++	function canPasteArray(props) {
++		var types = Asc.c_oSpecialPasteProps;
++		return !props || (props.formula && props.property !== types.link &&
++			props.property !== types.picture && props.property !== types.linkedPicture &&
++			(props.operation == null || props.operation === Asc.c_oSpecialPasteOperation.none));
++	}
++
 +	// A header becomes text. Replacing only part of an array would split it,
 +	// so reject the entire paste before writing any of its destinations.
 +	function pastesArrayIntoHeader(model, clipboard, source, targets) {
 +		var props = AscCommon.g_specialPasteHelper.specialPasteProps;
-+		if (props && (!props.formula || props.property === Asc.c_oSpecialPasteProps.link ||
-+			(props.operation != null && props.operation !== Asc.c_oSpecialPasteOperation.none))) {
-+			return false;
-+		}
-+		if (!clipboard.workbook.workbookFormulas.getCount()) {
++		if (!canPasteArray(props) || !clipboard.workbook.workbookFormulas.getCount()) {
 +			return false;
 +		}
 +		var transpose = props && props.transpose;
@@ -229,18 +232,24 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  	CCellPasteHelper.prototype.pasteFromBinary = function (val, isCheckSelection, tablesMap, pasteToRange) {
  		var pasteRange = AscCommonExcel.g_clipboardExcel.pasteProcessor.activeRange;
  		if (typeof pasteRange === "string") {
-@@ -29078,6 +29200,10 @@
+@@ -29078,6 +29203,16 @@
  				}
  				res.push(_selection);
  			}
 +			if (res && pastesArrayIntoHeader(ws.model, val, pasteRange, res)) {
++				if (this.beginSpecialPasteHistory) {
++					AscCommon.g_specialPasteHelper.Paste_Process_End();
++				}
 +				ws.handlers.trigger("onErrorEvent", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
 +				return false;
++			}
++			if (res && this.beginSpecialPasteHistory) {
++				this.beginSpecialPasteHistory();
 +			}
  		} else {
  			res = this._pasteFromBinary(val, isCheckSelection, tablesMap, pasteToRange);
  		}
-@@ -29253,6 +29379,7 @@
+@@ -29253,6 +29388,7 @@
  			return getLockRange();
  		}
  
@@ -248,7 +257,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var bboxUnMerge = getLockRange();
  		var rangeUnMerge = ws.model.getRange3(bboxUnMerge.r1, bboxUnMerge.c1, bboxUnMerge.r2, bboxUnMerge.c2);
  
-@@ -29600,7 +29727,7 @@
+@@ -29600,7 +29736,7 @@
  				fromBinary: true,
  				formulaArrayFirstCell: findFormulaArrayFirstCell(pastedFormulaArray, fromCell)
  			};
@@ -257,7 +266,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		};
  
  		//случай, когда при копировании был выделен целый стобец/строка
-@@ -29694,10 +29821,10 @@
+@@ -29694,10 +29830,10 @@
  		}
  
  		ws.isChanged = true;
@@ -270,7 +279,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		var t = this;
  		var ws = this.ws;
  
-@@ -30132,18 +30259,21 @@
+@@ -30132,18 +30268,21 @@
  			ws.model._getCell(rangeStyle.cellValueData2.row, rangeStyle.cellValueData2.col, function (cell) {
  				cell.setValueData(rangeStyle.cellValueData2.valueData);
  			});
@@ -292,7 +301,7 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		} else if (null != rangeStyle.val && specialPasteProps.val) {
  			//TODO возможно стоит всегда вызывать setValueData и тип выставлять в зависимости от val
  			if (rangeStyle.val[0] === "'") {
-@@ -30153,6 +30283,7 @@
+@@ -30153,6 +30292,7 @@
  			} else {
  				range.setValue(rangeStyle.val, null, null, undefined, pasteOnlyText);
  			}
@@ -300,6 +309,78 @@ diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
  		}
  
  		let align = range.getAlign();
+@@ -30421,6 +30561,18 @@
+ 
+ 		return false;
+ 	};
++
++	function isSpreadsheetClipboard(data) {
++		var formats = AscCommon.c_oAscClipboardDataFormat;
++		if (data._format === formats.Internal) {
++			return typeof data.data1 === "string" && data.data1.indexOf("xslData;") >= 0;
++		}
++		if (data._format === formats.HtmlElement && data.data1) {
++			return !!AscCommonExcel.g_clipboardExcel.pasteProcessor._getClassBinaryFromHtml(data.data1).base64;
++		}
++		return false;
++	}
++
+ 	CCellPasteHelper.prototype.specialPaste = function (props, isPasteOptions) {
+ 		var api = window["Asc"]["editor"];
+ 		var t = this;
+@@ -30456,8 +30608,11 @@
+ 				window['AscCommon'].g_specialPasteHelper.isAppliedOperation = false;
+ 			}
+ 
+-			//тут нужно откатить селект
+-			if (doUndo) {
++			// Replacing a paste normally undoes it first. For spreadsheet formulas,
++			// wait until all destinations pass the array check before changing history.
++			var deferHistory = !isIntoShape && ws.model.TableParts.length &&
++				canPasteArray(props) && isSpreadsheetClipboard(specialPasteData);
++			if (doUndo && !deferHistory) {
+ 				api.asc_Undo();
+ 			}
+ 			if (specialPasteHelper.selectionRange && !isPasteOptions) {
+@@ -30471,15 +30626,31 @@
+ 				if (!isSuccess) {
+ 					return;
+ 				}
+-				//транзакция закроется в end_paste
+-				History.Create_NewPoint();
+-				History.StartTransaction();
++				function startTransaction() {
++					if (deferHistory && doUndo) {
++						var selection = ws.model.selectionRange.clone();
++						api.asc_Undo();
++						ws.model.selectionRange = selection;
++					}
++					History.Create_NewPoint();
++					History.StartTransaction();
++					specialPasteHelper.bIsEndTransaction = true;
++				}
+ 
+-				//далее специальная вставка
+ 				specialPasteHelper.specialPasteProps = props;
+-				//TODO пока для закрытия транзации выставляю флаг. пересмотреть!
+-				window['AscCommon'].g_specialPasteHelper.bIsEndTransaction = true;
+-				AscCommonExcel.g_clipboardExcel.pasteData(ws, _format != null ? _format : specialPasteData._format, pastingData1, pastingData2, specialPasteData.text_data, true);
++				if (deferHistory) {
++					// Binary selection checks run synchronously, before font loading.
++					t.beginSpecialPasteHistory = startTransaction;
++				} else {
++					startTransaction();
++				}
++				try {
++					AscCommonExcel.g_clipboardExcel.pasteData(ws, _format != null ? _format : specialPasteData._format, pastingData1, pastingData2, specialPasteData.text_data, true);
++				} finally {
++					if (deferHistory) {
++						t.beginSpecialPasteHistory = null;
++					}
++				}
+ 
+ 				if (cPasteProps.none !== pasteProp && cPasteProps.link !== pasteProp && cPasteProps.picture !== pasteProp && cPasteProps.linkedPicture !== pasteProp) {
+ 					ws.traceDependentsManager && ws.traceDependentsManager.clearAll(true);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
