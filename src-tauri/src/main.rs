@@ -713,6 +713,7 @@ fn main() {
             new_window::new_document_in_new_window,
             new_window::new_blank_in_new_window,
             file_ops::open_pdf_viewer,
+            file_ops::list_printers,
             file_ops::print_to_printer,
             file_ops::print_with_system_dialog,
             file_ops::convert_for_insert,
