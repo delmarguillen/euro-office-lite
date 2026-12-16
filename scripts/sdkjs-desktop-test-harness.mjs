@@ -45,11 +45,26 @@ function desktopApp(docType) {
   // What the bridge keeps of the document: a close asks when isModified is set
   // (its _isModified), and unsavedChanges is its _eoUnsavedChanges.
   var app = { isModified: false, unsavedChanges: false, exportRequested: false };
+  // As _eoBeginSave and _eoEndSave of the bridge: the saves of unsaved changes
+  // still being written, which a close asks for too. One entry per request,
+  // in order, says whether it counted.
+  var savesPending = 0;
+  var savesCounted = [];
+  function beginPendingSave() {
+    var counts = app.unsavedChanges;
+    savesCounted.push(counts);
+    if (counts) savesPending += 1;
+  }
+  function endPendingSave() {
+    var counted = savesCounted.shift();
+    if (counted) savesPending -= 1;
+  }
 
   window.AscDesktopEditor = {
     _currentDocType: '${docType}',
     LocalFileSaveChanges: function (changes, deleteIndex, count) { recovery.push(deleteIndex + '/' + count); },
     LocalFileSave: function (param) {
+      beginPendingSave();
       saves.push({
         saveAs: param.indexOf('saveas=true') !== -1,
         asCopy: app.exportRequested,
@@ -72,6 +87,9 @@ function desktopApp(docType) {
     },
     OnSave: function () {},
   };
+  // The notice of the bridge for a Save as or an Export refused in a review view.
+  var reviewViewNotices = 0;
+  window._eoTellSaveRefusedInReviewView = function () { reviewViewNotices += 1; };
   window._eoRequestExport = function (download) {
     app.exportRequested = true;
     try {
@@ -87,7 +105,7 @@ function desktopApp(docType) {
   // asked is the question the editor answers with onDocumentModifiedChanged,
   // closeAsks the answer the app has kept.
   function modified() {
-    return { asked: AscCommon.History.Have_Changes(undefined, true), closeAsks: app.isModified };
+    return { asked: AscCommon.History.Have_Changes(undefined, true), closeAsks: app.isModified || savesPending > 0 };
   }
 
   // The two ways LocalFileSave of the bridge ends a save. The document stays
@@ -96,11 +114,15 @@ function desktopApp(docType) {
   function endSaveWritten() {
     app.unsavedChanges = false;
     window.DesktopOfflineAppDocumentEndSave(0);
+    endPendingSave();
   }
   function endSaveKeepingModified() {
     var wasModified = saves[saves.length - 1].wasModified;
     window.DesktopOfflineAppDocumentEndSave(1);
-    if (!wasModified) return;
+    if (wasModified) restoreModified();
+    endPendingSave();
+  }
+  function restoreModified() {
     app.unsavedChanges = true;
     app.isModified = true;
   }
@@ -187,6 +209,9 @@ export function installDesktopApp(run, docType) {
 
 export const CHANGED = { asked: true, closeAsks: true };
 export const UNCHANGED = { asked: false, closeAsks: false };
+// A save of unsaved changes being written: the editor counts its point as
+// saved, and a close still asks until the file is written.
+export const BEING_WRITTEN = { asked: false, closeAsks: true };
 
 // The three ways to ask for a save, each with the step that expects the
 // editor to refuse it.

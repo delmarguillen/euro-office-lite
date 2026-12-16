@@ -48,7 +48,10 @@ const EDITOR = `
   t._autoSaveInner = function() {
     if (AscCommon.History.Have_Changes(true)) this.asc_Save(true);
   };
-  t.asc_Save = function() {
+  // Only the call of the autosave sends the changes: any other is a save of
+  // the user, which would write the file.
+  t.asc_Save = function(isNoUserSave) {
+    if (isNoUserSave !== true) return;
     saveCalls += 1;
     if (!this.canSave) return;
     var changes = pending.splice(0);

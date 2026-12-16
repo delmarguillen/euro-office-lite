@@ -25,7 +25,7 @@
 // Run: node scripts/apply-patches.mjs apply --only sdkjs
 //      node scripts/test-sdkjs-document-undo-after-save.mjs [path/to/sdkjs]
 //      node scripts/apply-patches.mjs revert --only sdkjs
-import { CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { BEING_WRITTEN, CHANGED, REFUSED_GESTURES, UNCHANGED, installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
 import { makeReport, openSlideEditor, openWordEditor } from './sdkjs-word-test-harness.mjs';
 
 const sdkjsRoot = process.argv[2] || undefined;
@@ -370,10 +370,10 @@ function checkEditor(open, editor) {
     ['first format', `format(0)`, CHANGED],
     ['Ctrl+S', `save()`, UNCHANGED],
     ['second format', `format(1)`, CHANGED],
-    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
-    ['Save as', `refusedSaveAs()`, UNCHANGED],
-    ['Export', `refusedExport()`, UNCHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+    ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
+    ['Save as', `refusedSaveAs()`, BEING_WRITTEN],
+    ['Export', `refusedExport()`, BEING_WRITTEN],
     ['the save fails', `failBegunSave()`, CHANGED],
     ['Ctrl+Z', `undo()`, UNCHANGED],
     ['Ctrl+Y', `redo()`, CHANGED],
@@ -385,8 +385,8 @@ function checkEditor(open, editor) {
   // sends the undo after it asks the app for no save.
   checkCase(open, `${editor}: Ctrl+S while the file is being written`, [
     ['first format', `format(0)`, CHANGED],
-    ['Ctrl+S, the file not written yet', `beginSave()`, UNCHANGED],
-    ['Ctrl+S again', `refusedSave()`, UNCHANGED],
+    ['Ctrl+S, the file not written yet', `beginSave()`, BEING_WRITTEN],
+    ['Ctrl+S again', `refusedSave()`, BEING_WRITTEN],
     ['the file is written', `writeBegunSave()`, UNCHANGED],
     ['Ctrl+Z', `undo()`, CHANGED],
     ['Ctrl+Y', `redo()`, UNCHANGED],
@@ -495,18 +495,19 @@ checkCase(openDocumentWithViews, 'document: the final view under the saved point
 ]);
 same('document: the final view under the saved point: the text', run('text()'), 'one two threex');
 
-// Entered before the autosave has seen the undo, the view moves the saved
-// point of History down and leaves it asking for a save, as an edit there
-// does: the document has changes until the next Ctrl+S.
+// Entered before the autosave has seen the undo, the view first sends it to
+// the recovery session, as that autosave would have: its own point no longer
+// moves the saved point of History down, and Ctrl+Y leads back to the saved
+// file as in the case before. Ctrl+S there has nothing to write.
 checkCase(openDocumentWithViews, 'document: the final view under the saved point, before the autosave', [
   ['x typed', `type('x')`, CHANGED],
   ['Ctrl+S', `save()`, UNCHANGED],
   ['Ctrl+Z', `undo()`, CHANGED, null],
   ['final view, left', `enterFinalView(); leaveFinalView();`, CHANGED],
-  ['Ctrl+Y', `redo()`, CHANGED],
+  ['Ctrl+Y', `redo()`, UNCHANGED],
   ['y typed', `type('y')`, CHANGED],
-  ['Ctrl+Z after it', `undo()`, CHANGED],
-  ['Ctrl+S after it', `save()`, UNCHANGED],
+  ['Ctrl+Z after it', `undo()`, UNCHANGED],
+  ['Ctrl+S after it', `refusedSave()`, UNCHANGED],
 ]);
 same('document: the final view under the saved point, before the autosave: the text', run('text()'), 'one two threex');
 
@@ -549,7 +550,8 @@ same(`${savedInView}: recovery batches`, run('recovery').map(batchKind), ['first
 checkSaves(`${savedInView}, then Ctrl+S`);
 
 // A word the review tracks is in the final view and not in the original one.
-// The x typed after the Ctrl+S waits for the views to be left.
+// The x typed after the Ctrl+S reaches the recovery session as the final view
+// begins, before its point is made, and nothing of the views follows it.
 const refusedInViews = 'document: save in the final and original views';
 checkCase(openDocumentWithViews, refusedInViews, [
   ['a word typed, tracked', `typeTracked(' four')`, CHANGED],
@@ -560,7 +562,7 @@ checkCase(openDocumentWithViews, refusedInViews, [
   ['final view left, original view', `leaveFinalView(); enterOriginalView();`, CHANGED],
 ]);
 same(`${refusedInViews}: the text of the original view`, run('text()'), 'one two threex');
-same(`${refusedInViews}: recovery batches inside the views`, run('recovery').map(batchKind), ['first', 'empty']);
+same(`${refusedInViews}: recovery batches inside the views`, run('recovery').map(batchKind), ['first', 'empty', 'changes']);
 checkSteps(refusedInViews, [
   ...REFUSED_GESTURES.map(([gesture, refused]) => [`${gesture} in the original view`, `${refused}()`, CHANGED]),
   ['original view left', `leaveOriginalView()`, CHANGED],
