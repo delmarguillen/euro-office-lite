@@ -22,9 +22,13 @@ def read_book(path):
             raw = cell.findtext('{*}v')
             return texts[int(raw)] if cell.get('t') == 's' else raw
 
-        first = [value(ref) for ref in ('A1', 'B1', 'C1')]
+        refs = ('A1', 'B1', 'C1')
+        first = [value(ref) for ref in refs]
+        # A live formula can have the expected cached string and PDF output.
+        frozen = all(cells[ref].find('{*}f') is None and cells[ref].get('t') == 's'
+                     for ref in refs)
         formula = cells['C2'].findtext('{*}f')
-        return columns, first, formula, value('C2')
+        return columns, first, frozen, formula, value('C2')
 
 
 def pdf_header(path):
@@ -33,10 +37,10 @@ def pdf_header(path):
 
 
 def check(folder, case):
-    columns, first, formula, result = read_book(folder / 'saved.xlsx')
+    columns, first, frozen, formula, result = read_book(folder / 'saved.xlsx')
     pdf = pdf_header(folder / 'saved.pdf')
     reopened = pdf_header(folder / 'reopened.pdf')
-    print(f'cells={first}, names={columns}, C2={formula}/{result}, PDF={pdf}, reopened PDF={reopened}')
+    print(f'cells={first}, names={columns}, frozen={frozen}, C2={formula}/{result}, PDF={pdf}, reopened PDF={reopened}')
     expected = ['City', 'Item', 'Cost']
     if first != expected:
         return 1
@@ -45,7 +49,7 @@ def check(folder, case):
     if case != 'mixed' and (formula or result != '7'):
         return 1
     if columns == pdf == reopened == expected:
-        return 0
+        return 0 if frozen else 1
     if columns == pdf == reopened == ['City', 'OldB', 'OldC']:
         return 2
     return 1
