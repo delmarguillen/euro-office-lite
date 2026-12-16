@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Mon, 7 Dec 2026 12:27:30 +0100
+Subject: [PATCH 20/22] fix(OdfFile): stop at a repeated style when resolving
+ ODF style parents (#463)
+
+An ODF style whose style:parent-style-name chain leads back to itself
+(A has the parent B, B has the parent A) made the conversion never end:
+every walk up the parent chain (text, paragraph, cell and graphic
+properties, cell data styles, page breaks and percentage font sizes in
+DOCX) went round the cycle for ever. This affected ODS -> XLSX and
+ODT -> DOCX alike. Before, only a style that names itself as its parent
+was dropped.
+
+style_instance::parent() now keeps no parent when the parent's chain
+leads back to the style. Like LibreOffice
+(SfxStyleSheetBase::SetParent), it drops the link that would close the
+loop, here the link resolved last; which link that is can differ from
+LibreOffice, which links parents in document order. A refused parent is
+remembered, so it is not looked up again. The style keeps its own
+properties. Styles without such a cycle resolve their parents as before.
+
+Tested with two new test_odf cases: an ODS with two cycles of cell
+styles and an automatic style that has one of them as its parent, and
+an ODT with a cycle of paragraph styles and one of text styles. Each
+converts its file in a child process with a time limit, as the DOCX ->
+ODT parent cycle tests do; both fail without the fix (the time limit
+stops the child) and pass with it. The ODS case also checks that the
+bold font of a cycle style is kept, the ODT case that word/styles.xml
+has no w:basedOn cycle.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+(cherry picked from Euro-Office/core#463)
+
+Origin: Euro-Office/core#463 13688abf5887bd778dbe8179c61dad97ff9235eb
+Backport-Note: applies on 0001-0018 with reduced context (line drift in odfcontext.h); tests, fixtures and REUSE.toml of Euro-Office dropped
+---
+ OdfFile/Reader/Format/odfcontext.cpp | 24 +++++++++++++++++++++---
+ OdfFile/Reader/Format/odfcontext.h   |  1 +
+ 2 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/OdfFile/Reader/Format/odfcontext.cpp b/OdfFile/Reader/Format/odfcontext.cpp
+index 8397cbb2..d01e21c1 100644
+--- a/OdfFile/Reader/Format/odfcontext.cpp
++++ b/OdfFile/Reader/Format/odfcontext.cpp
+@@ -101,6 +101,7 @@ namespace cpdoccore {
+ 				parent_name_ = L"Standard";
+ 			}
+ 			parent_ = Container->style_by_name(parent_name_, style_type_, false);
++			parent_refused_ = false;
+ 		}
+ 
+ 		style_instance* styles_container::hyperlink_style()
+@@ -184,11 +185,28 @@ namespace cpdoccore {
+ 
+ 		style_instance* style_instance::parent() const
+ 		{
+-			if (parent_)
++			if (parent_ || parent_refused_)
+ 				return parent_;
+ 			else if (container_)
+-				parent_ = container_->style_by_name(parent_name_, type(), false);
+-
++			{
++				style_instance* parent = container_->style_by_name(parent_name_, type(), false);
++
++				// A parent whose chain leads back to this style (A -> B -> A) would make every walk up the
++				// chain endless; keep no parent then and remember that, so it is not looked up again
++				// (LibreOffice's SfxStyleSheetBase::SetParent also refuses such a link). Only links resolved
++				// before are followed, and they form no cycle: the constructor links only to a style added
++				// earlier, which cannot point to the new one yet, and every later link is checked here.
++				for (const style_instance* ancestor = parent; ancestor; ancestor = ancestor->parent_)
++				{
++					if (ancestor == this)
++					{
++						parent = NULL;
++						parent_refused_ = true;
++						break;
++					}
++				}
++				parent_ = parent;
++			}
+ 			return parent_;
+ 		}
+ 
+diff --git a/OdfFile/Reader/Format/odfcontext.h b/OdfFile/Reader/Format/odfcontext.h
+index 6ef6ab52..a3a22844 100644
+--- a/OdfFile/Reader/Format/odfcontext.h
++++ b/OdfFile/Reader/Format/odfcontext.h
+@@ -119,6 +119,7 @@ private:
+     std::wstring					next_name_;
+     std::wstring					link_name_;
+     mutable style_instance			* parent_;
++    mutable bool					parent_refused_;
+     mutable style_instance			* next_;   
+     mutable style_instance          * link_;
+     std::wstring					data_style_name_;
+-- 
+2.43.0
+

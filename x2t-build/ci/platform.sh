@@ -36,7 +36,13 @@ esac
     echo "ARCH=$ARCH"
     echo "OFFICIAL_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169.zip"
     echo "OFFICIAL_ZIP_SHA256=$SHA256"
-    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own3.zip"
+    echo "OWN_ZIP=x2t-binaries-$OS-$ARCH-10.0.0.169-own4.zip"
     echo "DESKTOP_ZIP_URL=${DESKTOP_ZIP_URL:-}"
     echo "DESKTOP_ZIP_SHA256=${DESKTOP_ZIP_SHA256:-}"
 } >> "$GITHUB_ENV"
+
+# Since December 2026 Git Bash on the Windows runners has no unzip: the next steps
+# find windows/bin/unzip first in PATH, which does what the build needs with Python.
+if [ "$OS" = "windows" ] && ! command -v unzip > /dev/null; then
+    cygpath -w "$(cd "$(dirname "$0")/../windows/bin" && pwd)" >> "$GITHUB_PATH"
+fi

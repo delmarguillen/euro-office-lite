@@ -1,20 +1,25 @@
 # Own x2t build (Linux, macOS and Windows, x64 and arm64)
 
 Builds x2t from `ONLYOFFICE/core` at tag `v10.0.0.169` (the x2t the app ships),
-with a small patch series on top: ODF fixes ported from `Euro-Office/core` and a
-fix of our own for fields. The official binaries are not rebuilt by anyone else
+with a small patch series on top: ODF, PPTX and RTF fixes ported from
+`Euro-Office/core` and fixes of our own. The official binaries are not rebuilt by anyone else
 with these fixes, so we compile them ourselves.
 
 This folder is everything the build needs besides the upstream sources. The app
 is not touched: nothing here is used by `npm` or by Tauri.
 
 What comes out, per platform, is **the official zip with only its `x2t` replaced
-by ours**: `x2t-binaries-<linux|macos|windows>-<x64|arm64>-10.0.0.169-own3.zip`,
-and its `.sha256`. `-own3` is the build with patches 0015 to 0017; the `-own`
-zips, with 13 patches, and the `-own2` zips, with 14, keep their name and their
-sha256. The patches
-touch `OdfFile/` only, which is linked statically into the `x2t` executable, so
-the 17 libraries of the official zip stay as they are.
+by ours**: `x2t-binaries-<linux|macos|windows>-<x64|arm64>-10.0.0.169-own4.zip`,
+and its `.sha256`. `-own4` is the build with patches 0001 to 0023: those of
+`-own3` (0001 to 0017), keep with next and keep lines together in ODT (0018),
+and five fixes of `Euro-Office/core` (0019 to 0023): saving a presentation
+whose notes have no notes master, ODF styles whose parents form a cycle, RTF
+form fields, currency formats with a literal `[`, and tracked changes in legacy
+VML text boxes of DOCX. The `-own`, `-own2` and
+`-own3` zips, with 13, 14 and 17 patches, keep their name and their sha256. The
+patches touch `OdfFile/`, `OOXML/Binary/Presentation/`, `OOXML/PPTXFormat/`
+and `RtfFile/Format/` only, which are linked statically into the `x2t` executable, so the 17
+libraries of the official zip stay as they are.
 
 Linux comes first in this file. macOS and Windows have their own sections,
 "macOS" and "Windows", with their own steps; the patches, the tests and the
@@ -45,7 +50,9 @@ Follow the steps in order. Nothing here publishes anything.
      or changing a patch: see "Add or change a patch".
    - `verify`: `version line` is `Version: 10.0.0.169` in both columns; the
      sections `PAGE field test: own`, `Header drawing test: own`, `Body
-     placeholder test: own`, `Page break test: own` and `Time format test: own`
+     placeholder test: own`, `Page break test: own`, `Time format test: own`,
+     `Keep with next test: own`, `Notes master test: own`, `Style parent cycle
+     test: own`, `RTF form field test: own` and `Currency bracket test: own`
      end in `all passed`; then `Round trip: the same as
      tests/roundtrip/expected.md` and `Format swap: OK: the swap of two
      currency formats changes the round trip table`.
@@ -96,9 +103,9 @@ x2t-build/identity.sh WORK official $PLATFORM   # must end in IDENTICAL
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own3.zip
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own4.zip
 
-mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own4.zip -d own
 x2t-build/verify.sh own official REPORT_DIR     # on a host of the platform
 ```
 
@@ -155,11 +162,17 @@ can be left empty.
 | 0015 | own | PPTX → ODP: a body placeholder without type and index (`<p:ph/>`, as LibreOffice exports it) takes the position and size of the body of its layout |
 | 0016 | own | DOCX → ODT: a manual page break is `fo:break-before` of the next paragraph, not `text:soft-page-break`, also after text in its run; ODT → DOCX: a page break before a paragraph starts a section only when the page style changes |
 | 0017 | own | XLSX ↔ ODS: `hh:mm` and `mm:ss` are time styles; `[h]:mm:ss` is a time style with `number:truncate-on-overflow="false"`, its cells durations, and comes back as `[h]` |
+| 0018 | own | DOCX → ODT: `w:keepNext` and `w:keepLines` become `fo:keep-with-next` and `fo:keep-together` for every paragraph and paragraph style; in a table only an off of `w:keepNext` is written, as upstream writes no on there |
+| 0019 | Euro-Office/core#472 `fa6aa3653` | PPTX/ODP: saving an Editor.bin with notes slides but no notes master no longer crashes; that notes master gets a default theme |
+| 0020 | Euro-Office/core#463 `13688abf5` | ODS → XLSX, ODT → DOCX: a style whose parents lead back to itself drops the link that closes the cycle, instead of a conversion that never ends |
+| 0021 | Euro-Office/core#471 `b628b67f8` | RTF: `\formfield` and `\ffdeftext` no longer make the import abort; `\fftypetxt` keeps the type of a text form field |
+| 0022 | Euro-Office/core#462 `4f92eea38` | XLSX → ODS: a currency format with a literal `[` after its token keeps its number part and the place of its symbol |
+| 0023 | Euro-Office/core#312 `b57a227a9` | DOCX: the tracked insertions and deletions of a legacy VML text box (`w:pict`, no `mc:AlternateContent`) are kept when the document is opened |
 
 The Euro-Office commits are taken without their tests and build files
-(`OdfFile/Test/`, `CMakeLists.txt`, `REUSE.toml`), which only exist there. Three
-of them needed a hand: `Backport-Note:` in the patch says what was done. All of
-them touch `OdfFile/` only.
+(`OdfFile/Test/`, `OOXML/test/`, `CMakeLists.txt`, `REUSE.toml`, `TESTING.md`),
+which only exist there. Three of them needed a hand, and two applied with less
+context: `Backport-Note:` in the patch says what was done.
 
 Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
 - `tests/test_page_field.py` (patch 0012): 8 of 18 cases fail with the official
@@ -174,8 +187,35 @@ Tests, all `SCRIPT X2T_DIR`, all run by `verify.sh`:
   official x2t, none with ours.
 - `tests/test_time_formats.py` (patch 0017): seven time formats to ODS twice
   and back to XLSX. 3 of 7 cells fail with the official x2t, none with ours.
+- `tests/test_keep_with_next.py` (patch 0018): keep with next and keep lines
+  together, direct and by style, to ODT twice and back to DOCX, and keep with
+  next turned off on a paragraph in a table under a style that turns it on.
+  All 9 checks fail with `-own3`; the 3 of the table fail with `-own4`.
+- `tests/test_notes_master.py` (patch 0019): two ODP of Euro-Office/core#472
+  and a python-pptx deck, with notes, saved as PPTX and ODP. 4 of 6 saves end
+  in SIGSEGV with `-own3`.
+- `tests/test_style_parent_cycle.py` (patch 0020): the ODS and ODT of
+  Euro-Office/core#463, with a time limit. With `-own3` the ODS never opens
+  and the DOCX has a `w:basedOn` cycle.
+- `tests/test_rtf_formfield.py` (patch 0021): the four RTF of the tests of
+  Euro-Office/core#471. With `-own3` the number type of a text form field is
+  lost; the other three pass, as the missing return happens to work there.
+- `tests/test_currency_bracket.py` (patch 0022): the XLSX of
+  Euro-Office/core#462 to ODS. With `-own3` x2t aborts.
+- `tests/test_vml_textbox_revisions.py` (patch 0023): a body paragraph and two
+  legacy VML text boxes with no revision, an insertion, and an insertion and a
+  deletion, opened through Editor.bin and saved as DOCX. With `-own3` and
+  without 0023 the boxes lose the inserted and the deleted text with their
+  revisions: 2 of 6 checks fail.
+- `tests/test_vml_textbox_nested.py` (patch 0023): a legacy VML text box with
+  paragraphs, a table, a PAGE field, a content control and a picture, with and
+  without revisions, to DOCX through Editor.bin. Without revisions it has to
+  pass with `-own3` too: 0023 reads every VML text box with another reader, and
+  this shows that it keeps what the old one kept.
 
-The fixtures of the three come from `tools/odf-fidelity/gen_odf_gaps.py`.
+The fixtures of the tests of patches 0012, 0015 and 0016 come from
+`tools/odf-fidelity/gen_odf_gaps.py`; those of patches 0019 to 0022 from the
+pull requests their tests name.
 
 The round trip, also run by `verify.sh`: the 23 files of `tests/roundtrip/src`
 go through `tools/odf-fidelity/roundtrip.py` with the official x2t and with
@@ -323,10 +363,10 @@ python3 x2t-build/macos/compare_official.py WORK/core/build/bin/$PLATFORM/x2t of
 x2t-build/apply-patches.sh WORK
 python3 x2t-build/build_x2t.py WORK x2t     # x2t with the patches
 x2t-build/check-known.sh WORK $PLATFORM         # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own3.zip
-x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own3.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP WORK/core/build/bin/$PLATFORM/x2t out/${ZIP%.zip}-own4.zip
+x2t-build/macos/check-zip.sh out/${ZIP%.zip}-own4.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own4.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 
@@ -393,7 +433,7 @@ The same short route, on Windows x64 and arm64. The arm64 build is described in
      swap: OK…`.
    - `compare`: `two runners gave the same zip`.
 4. **Take the result.** The artifact `x2t-own-windows-x64` holds
-   `x2t-binaries-windows-x64-10.0.0.169-own3.zip` and its `.sha256`.
+   `x2t-binaries-windows-x64-10.0.0.169-own4.zip` and its `.sha256`.
    `sha256sum -c *.sha256` must say `OK`.
 
 ### When a Windows job fails
@@ -437,10 +477,10 @@ python x2t-build/windows/compare_official.py $WORK/core/build/bin/$PLATFORM/x2t.
 x2t-build/apply-patches.sh $WORK
 python x2t-build/build_x2t.py $WORK x2t                   # x2t.exe with the patches
 x2t-build/check-known.sh $WORK $PLATFORM                  # must end in KNOWN
-x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own3.zip
-x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own3.zip $ZIP   # must end in OK
+x2t-build/package-x2t.sh $ZIP $WORK/core/build/bin/$PLATFORM/x2t.exe out/${ZIP%.zip}-own4.zip
+x2t-build/windows/check-zip.sh out/${ZIP%.zip}-own4.zip $ZIP   # must end in OK
 
-mkdir own && unzip -q out/${ZIP%.zip}-own3.zip -d own
+mkdir own && unzip -q out/${ZIP%.zip}-own4.zip -d own
 x2t-build/verify.sh own official REPORT_DIR
 ```
 

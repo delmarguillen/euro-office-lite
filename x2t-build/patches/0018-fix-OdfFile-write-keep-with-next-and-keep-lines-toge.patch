@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Tue, 15 Dec 2026 15:47:10 +0000
+Subject: [PATCH 18/18] fix(OdfFile): write keep with next and keep lines together
+ for every paragraph
+
+DOCX to ODT. w:keepNext became fo:keep-with-next only while the section
+properties were still pending, that is for the first paragraph of a
+section, and never for a paragraph style, which is converted before the
+body. w:keepLines was not converted at all. So keep with next was lost on
+every paragraph but the first one of a section and on every style, and
+keep lines together was always lost, also on the way ODT -> ODT.
+
+Write fo:keep-with-next for every paragraph and paragraph style, and
+fo:keep-together from w:keepLines. An explicit off is written as auto, so
+that a paragraph can turn off what its style turns on.
+
+In a table the on is still not written, as before (bug 65069), but the off
+is. A style is converted before the body, outside any table, so a cell
+paragraph with w:keepNext w:val="0" under a style with w:keepNext would
+otherwise get keep with next from its style, the opposite of the DOCX.
+
+Origin: own
+---
+ OdfFile/Writer/Converter/DocxConverter.cpp | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/OdfFile/Writer/Converter/DocxConverter.cpp b/OdfFile/Writer/Converter/DocxConverter.cpp
+index 7cd7ae5..68a03ca 100644
+--- a/OdfFile/Writer/Converter/DocxConverter.cpp
++++ b/OdfFile/Writer/Converter/DocxConverter.cpp
+@@ -1976,12 +1976,20 @@ void DocxConverter::convert(OOX::Logic::CParagraphProperty	*oox_paragraph_pr,
+ 		odt_context->text_context()->set_type_break(1, 0); //page, clear_all
+ 	}
+ 
+-	bool flag = oox_paragraph_pr->m_oKeepNext.IsInit() && odt_context->table_context()->empty() && current_section_properties && oox_paragraph_pr->m_oKeepNext->m_oVal.ToBool();
+-
+-	if (flag) // check bug 65069
++	// Every paragraph and paragraph style, not only the first paragraph of a section; an explicit off
++	// is written too, so that a paragraph can turn off what its style turns on. In a table only the
++	// off is written (check bug 65069): a paragraph in a cell still turns off what its style turns on.
++	if (oox_paragraph_pr->m_oKeepNext.IsInit())
++	{
++		if (!oox_paragraph_pr->m_oKeepNext->m_oVal.ToBool())
++			paragraph_properties->fo_keep_with_next_ = odf_types::keep_together::Auto;
++		else if (odt_context->table_context()->empty())
++			paragraph_properties->fo_keep_with_next_ = odf_types::keep_together::Always;
++	}
++	if (oox_paragraph_pr->m_oKeepLines.IsInit())
+ 	{
+-		//odt_context->text_context()->set_KeepNextParagraph(true);
+-		paragraph_properties->fo_keep_with_next_ = odf_types::keep_together::type::Always;
++		paragraph_properties->fo_keep_together_ = oox_paragraph_pr->m_oKeepLines->m_oVal.ToBool()
++			? odf_types::keep_together::Always : odf_types::keep_together::Auto;
+ 	}
+ 
+ 	if (current_section_properties) 
+-- 
+2.43.0
+

@@ -25,10 +25,10 @@ expected_sha256() {
         x2t-binaries-linux-arm64-10.0.0.169.zip) echo "c4c32397d9b17bb4c5266fd093649d884fcaa361e1f22294c2d8158aac3550c8" ;;
         x2t-binaries-macos-arm64-10.0.0.169.zip) echo "bd82aa08dec628e5f1b4aad8ff2be3d6938930355023056ad7a920420866e9e8" ;;
         x2t-binaries-macos-x64-10.0.0.169.zip) echo "d8eef7f83d2a8744d565ffd0c9fe4079749b68c2e1b09563fcd651f2e642bb15" ;;
-        x2t-binaries-linux-x64-10.0.0.169-own3.zip) echo "a6f354ba40ca6d73035a6591200db41ab8e8978700a4f330874a7006cf368292" ;;
-        x2t-binaries-linux-arm64-10.0.0.169-own3.zip) echo "e914ab38f45475f889473d2ad76907414aecae0c4ebb181e826d4c062d0f2164" ;;
-        x2t-binaries-macos-arm64-10.0.0.169-own3.zip) echo "5e184cd2d092aab6acf1e97000cc4f67feb4ad3f18755016df166e6c5997da02" ;;
-        x2t-binaries-macos-x64-10.0.0.169-own3.zip) echo "8dd8c34484ee64f07a1731d3cc65ec229b465bb1f1d6bd44b6802720498e80d2" ;;
+        x2t-binaries-linux-x64-10.0.0.169-own4.zip) echo "1ec0e6b7def3abfba60921f83e3828fee5486100eca92d5617abc248fc4a567a" ;;
+        x2t-binaries-linux-arm64-10.0.0.169-own4.zip) echo "348890b579a7219e2fc4a089683f117b45e6661ad518ef6bc551f13b233201c2" ;;
+        x2t-binaries-macos-arm64-10.0.0.169-own4.zip) echo "a1fd92d01a56d2203c92d25c8e570b2a161e922e8f772e63d93f71f0f4d4b802" ;;
+        x2t-binaries-macos-x64-10.0.0.169-own4.zip) echo "ba21003ed6fa72d59dfd7adfe5504d7a9f003472a5f96cb0c8b4d58abc98db34" ;;
         *) return 1 ;;
     esac
 }
@@ -50,11 +50,11 @@ log "Target dir: $TARGET_DIR"
 if [ "$OS" = "Darwin" ]; then
     case "$TARGET_TRIPLE" in
         x86_64-apple-darwin)
-            ZIP_NAME="x2t-binaries-macos-x64-10.0.0.169-own3.zip"
+            ZIP_NAME="x2t-binaries-macos-x64-10.0.0.169-own4.zip"
             TRIPLE="x86_64-apple-darwin"
             ;;
         aarch64-apple-darwin|"")
-            ZIP_NAME="x2t-binaries-macos-arm64-10.0.0.169-own3.zip"
+            ZIP_NAME="x2t-binaries-macos-arm64-10.0.0.169-own4.zip"
             TRIPLE="aarch64-apple-darwin"
             ;;
         *)
@@ -66,10 +66,10 @@ if [ "$OS" = "Darwin" ]; then
     VERIFY_CMD="otool -L"
 elif [ "$OS" = "Linux" ]; then
     if [ "$ARCH" = "aarch64" ]; then
-        ZIP_NAME="x2t-binaries-linux-arm64-10.0.0.169-own3.zip"
+        ZIP_NAME="x2t-binaries-linux-arm64-10.0.0.169-own4.zip"
         TRIPLE="aarch64-unknown-linux-gnu"
     else
-        ZIP_NAME="x2t-binaries-linux-x64-10.0.0.169-own3.zip"
+        ZIP_NAME="x2t-binaries-linux-x64-10.0.0.169-own4.zip"
         TRIPLE="x86_64-unknown-linux-gnu"
     fi
     CHECK_PATTERN="x2t-*-linux-gnu"

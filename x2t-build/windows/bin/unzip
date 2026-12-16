@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# unzip for Windows runners that have none: runs ../unzip.py with the Python of the runner.
+exec python "$(cd "$(dirname "$0")/.." && pwd -W)/unzip.py" "$@"

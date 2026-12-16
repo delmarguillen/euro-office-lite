@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Date: Tue, 1 Dec 2026 21:19:08 +0100
+Subject: [PATCH 22/22] fix(OdfFile): erase the currency token of a format code
+ by its brackets (#462)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Saving a spreadsheet to ODS writes a currency data style for formats
+such as [$€-407]#,##0.00. To get the number part, the writer erased
+the range from the last '[' to the last ']' of the code. When the
+code has a literal '[' after the token, escaped (\[) or in quoted
+text (" ["), the last '[' lies after the last ']', the erase range
+ran backwards and the conversion stopped with an error, after building a currency style with
+wrong digits and the symbol on the wrong side.
+
+Look for the '[' only up to the last ']', so the erased range always
+starts at a '[' before the last ']'. Codes whose last '[' comes
+before the last ']' get exactly the same positions as before; the
+same position also decides on which side of the number the symbol
+goes, which is now right for these codes too.
+
+Tested with a new XLSX -> ODS test (two formats, escaped and quoted
+'[' after the token): without the change the test binary stops with
+an error; with it both styles put the symbol first and have 2
+decimals, 1 integer digit and grouping.
+
+Assisted-by: ClaudeCode:claude-opus-5-5
+
+Signed-off-by: Christoph Schaefer <christoph.schaefer@nextcloud.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+(cherry picked from Euro-Office/core#462)
+
+Origin: Euro-Office/core#462 4f92eea3897cf1e355474410f1945b67eaafe4e1
+Backport-Note: applies cleanly on 0001-0018; tests, fixtures and REUSE.toml of Euro-Office dropped
+---
+ OdfFile/Writer/Format/odf_number_styles_context.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/OdfFile/Writer/Format/odf_number_styles_context.cpp b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+index 0c72466f..105f37f5 100644
+--- a/OdfFile/Writer/Format/odf_number_styles_context.cpp
++++ b/OdfFile/Writer/Format/odf_number_styles_context.cpp
+@@ -615,10 +615,12 @@ void odf_number_styles_context::create_currency_style(number_format_state & stat
+ {
+ 	create_element(L"number", L"currency-style", root_elm, odf_context_);
+ 	{
+-        int res1 = (int)state.format_code[0].rfind(L"[");
++		int res4 = (int)state.format_code[0].rfind(L"]");
++		// The '[' that opens the last bracketed token: a literal '[' after it
++		// (escaped or quoted text) would make the erase range below run backwards.
++		int res1 = (int)state.format_code[0].rfind(L"[", res4 >= 0 ? (size_t)res4 : std::wstring::npos);
+         int res2 = (int)state.format_code[0].rfind(L"#");
+         int res3 = (int)state.format_code[0].rfind(L"0");
+-		int res4 = (int)state.format_code[0].rfind(L"]");
+ 
+ 		if (res1 >= 0 && res4 >= 0)
+ 		{
+-- 
+2.43.0
+
