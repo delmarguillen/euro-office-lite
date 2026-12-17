@@ -102,21 +102,32 @@ mac_main() {
   trap stop_log_followers EXIT
   check_machine_free
   # Run the same cases on an official package without modifying the build.
-  if [ "$SELECTION" = table-headers-release ]; then
-    local pattern digest
+  if [ "$SELECTION" = table-headers-release ] || [ "$SELECTION" = all-release-0.18.15 ]; then
+    local pattern digest tag arm_digest intel_digest
+    if [ "$SELECTION" = table-headers-release ]; then
+      tag=v0.18.14-alpha
+      arm_digest=cae75da3343f5af3b6637210aa0330bc3f3c42aa67ec644fed28ffe37b393160
+      intel_digest=fd3568214304c74ad3d1379889c2b76d00f96e1b21b5ddf4d221ab7525aa9a3e
+      SELECTION="table-headers-text table-headers-mixed table-headers-calculated"
+      CONTROL=true
+    else
+      tag=v0.18.15-alpha
+      arm_digest=d8a3d8377382d54fc17343e7f2ae76071fd27fbf9eca012330260e0921bae88c
+      intel_digest=398f8b1bbde61551827e354b9fac32ed4e2666c0112ce35582abd214f349021c
+      SELECTION=all
+      CONTROL=false
+    fi
     case $(uname -m) in
       arm64)
         pattern='_aarch64\.dmg$'
-        digest=cae75da3343f5af3b6637210aa0330bc3f3c42aa67ec644fed28ffe37b393160 ;;
+        digest=$arm_digest ;;
       x86_64)
         pattern='_x86_64\.dmg$'
-        digest=fd3568214304c74ad3d1379889c2b76d00f96e1b21b5ddf4d221ab7525aa9a3e ;;
+        digest=$intel_digest ;;
       *) die "unsupported architecture" ;;
     esac
-    DMG=$(python3 -I "$HERE/fetch_release.py" v0.18.14-alpha "$pattern" "$OUT/official" --sha256 "$digest") ||
+    DMG=$(python3 -I "$HERE/fetch_release.py" "$tag" "$pattern" "$OUT/official" --sha256 "$digest") ||
       die "could not verify the official disk image"
-    SELECTION="table-headers-text table-headers-mixed table-headers-calculated"
-    CONTROL=true
   fi
   [ -n "$DMG" ] && install_from_dmg "$DMG"
   check_app_installed
