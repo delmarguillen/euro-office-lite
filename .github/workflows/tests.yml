@@ -439,6 +439,9 @@ jobs:
       - name: Pasted table header tests
         run: node scripts/test-sdkjs-pasted-table-headers.mjs
 
+      - name: Explicit table header count tests
+        run: node scripts/test-sdkjs-explicit-table-header.mjs
+
       - name: Sheet changes after save and undo tests
         run: node scripts/test-sdkjs-sheet-undo-after-save.mjs
 

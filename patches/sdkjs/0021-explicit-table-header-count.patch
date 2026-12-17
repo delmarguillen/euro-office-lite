@@ -1,0 +1,23 @@
+Origin: own
+
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -9043,7 +9043,7 @@
+ 
+ 	TablePart.prototype.getTableRangeForFormula = function (objectParam) {
+ 		let res = null;
+-		let startRow = this.HeaderRowCount === null ? this.Ref.r1 + 1 : this.Ref.r1;
++		let startRow = this.isHeaderRow() ? this.Ref.r1 + 1 : this.Ref.r1;
+ 		let endRow = this.TotalsRowCount ? this.Ref.r2 - 1 : this.Ref.r2;
+ 		switch (objectParam.param) {
+ 			case FormulaTablePartInfo.all: {
+@@ -9055,7 +9055,7 @@
+ 				break;
+ 			}
+ 			case FormulaTablePartInfo.headers: {
+-				if (this.HeaderRowCount === null) {
++				if (this.isHeaderRow()) {
+ 					res = new Asc.Range(this.Ref.c1, this.Ref.r1, this.Ref.c2, this.Ref.r1);
+ 				} else if (!objectParam.toRef || objectParam.bConvertTableFormulaToRef) {
+ 					res = new Asc.Range(this.Ref.c1, startRow, this.Ref.c2, endRow);
