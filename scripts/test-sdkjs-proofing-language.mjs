@@ -88,6 +88,30 @@ for (const kind of ['word', 'slide']) {
     assert.equal(run('languages()'), '1036,1036');
   });
 
+  test(kind + ' repeating a language keeps undo and redo intact', () => {
+    const run = setup();
+    run('api.asc_setDefaultLanguage(1036, true)');
+    const index = run('model.History.Index');
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+    assert.equal(run('model.History.Index'), index);
+    run('api.Undo()');
+    assert.equal(run('languages()'), '2058,1033');
+    run('api.asc_setDefaultLanguage(api.asc_getDefaultLanguage())');
+    assert.equal(run('model.History.Can_Redo()'), true);
+    run('api.Redo()');
+    assert.equal(run('languages()'), '1036,1036');
+  });
+
+  test(kind + ' a different run still changes when the paragraph and default match', () => {
+    const run = setup();
+    run('api.asc_setDefaultLanguage(1036, true)');
+    run('model.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage); runs[1].Set_Lang_Val(2058); model.FinalizeAction();');
+    run('api.asc_setDefaultLanguage(1036, true)');
+    assert.equal(run('languages()'), '1036,1036');
+    run('api.Undo()');
+    assert.equal(run('languages()'), '1036,2058');
+  });
+
   for (const failure of ['second paragraph', 'after default']) {
     test(kind + ' rolls back a failure at ' + failure + ' without undoing an earlier edit', () => {
       const run = setup();

@@ -3,8 +3,15 @@ Origin: own (apply the chosen language to existing text only on request, in the 
 diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 --- a/word/Editor/Paragraph.js
 +++ b/word/Editor/Paragraph.js
-@@ -4604,6 +4604,19 @@
+@@ -4604,6 +4604,26 @@
  };
++Paragraph.prototype.NeedsProofingLanguage = function(lang)
++{
++	// Include paragraph marks and direct formatting inside nested inline elements.
++	return this.TextPr.Value.Lang.Val !== lang || this.CheckRunContent(function(run) {
++		return run.Pr.Lang.Val !== lang;
++	});
++};
 +Paragraph.prototype.ApplyProofingLanguage = function(lang)
 +{
 +	var previous = this.IsApplyToAll();
@@ -26,7 +33,7 @@ diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 diff --git a/word/api.js b/word/api.js
 --- a/word/api.js
 +++ b/word/api.js
-@@ -7185,13 +7185,49 @@
+@@ -7185,13 +7185,54 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
 
@@ -58,6 +65,11 @@ diff --git a/word/api.js b/word/api.js
 +			}))
 +				return false;
 +		}
++		paragraphs = paragraphs.filter(function(paragraph) {
++			return paragraph.NeedsProofingLanguage(Lang);
++		});
++		if (!paragraphs.length && doc.GetDefaultLanguage() === Lang)
++			return true;
 +		if (!doc.History.IsOn() || doc.IsActionStarted())
 +			return null;
 +		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
@@ -88,7 +100,7 @@ diff --git a/word/api.js b/word/api.js
 diff --git a/slide/api.js b/slide/api.js
 --- a/slide/api.js
 +++ b/slide/api.js
-@@ -6796,15 +6796,58 @@
+@@ -6796,15 +6796,63 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
 
@@ -132,6 +144,11 @@ diff --git a/slide/api.js b/slide/api.js
 +					return false;
 +			}
 +		}
++		paragraphs = paragraphs.filter(function(paragraph) {
++			return paragraph.NeedsProofingLanguage(Lang);
++		});
++		if (!paragraphs.length && doc.GetDefaultLanguage() === Lang)
++			return true;
 +		if (!doc.History.IsOn() || doc.proofingActionDepth)
 +			return null;
 +		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
