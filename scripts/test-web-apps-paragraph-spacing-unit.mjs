@@ -599,6 +599,18 @@ applySetting('settings.chSpacingPt.setValue(false)');
 same('spacing follows inches again', patched('fieldsOf(panel)'), upstreamResults[INCH].panel.shown);
 same('option stored off', patched('stored["de-settings-spacing-pt"]'), '0');
 
+// The editor can send the selection before Toolbar.createDelayedElements sets its units.
+startIn(patched, { 'de-settings-unit': String(CM), 'de-settings-spacing-pt': '1' });
+patched(`
+  toolbar.numSpacingBefore.setDefaultUnit('cm');
+  toolbar.numSpacingAfter.setDefaultUnit('cm');
+  newParagraph(${JSON.stringify(PARAGRAPH)});
+  refresh();
+  toolbar.updateMetricUnit();
+`);
+const reopened = patched('fieldsOf(toolbar)');
+same('Layout handles a selection before delayed unit setup', [reopened.before, reopened.after], ['6 pt', '12 pt']);
+
 for (const unit of [CM, INCH]) {
   startIn(patched, { 'de-settings-unit': String(unit) });
   patched(`newParagraph(${JSON.stringify(PARAGRAPH)}); refresh();`);

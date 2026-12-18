@@ -249,7 +249,7 @@ diff --git a/apps/documenteditor/main/app/controller/Main.js b/apps/documentedit
 diff --git a/apps/documenteditor/main/app/controller/PageLayout.js b/apps/documenteditor/main/app/controller/PageLayout.js
 --- a/apps/documenteditor/main/app/controller/PageLayout.js
 +++ b/apps/documenteditor/main/app/controller/PageLayout.js
-@@ -321,3 +321,12 @@
+@@ -321,4 +321,17 @@
              },
 -
 +
@@ -263,3 +263,8 @@ diff --git a/apps/documenteditor/main/app/controller/PageLayout.js b/apps/docume
 +                this.toolbar.numSpacingAfter.setValue(display(this._state.LineSpacingAfter), true);
 +            },
              ChangeSettingsPara: function(prop) {
++                // Selection can arrive before the toolbar initializes its units.
++                var spacingUnit = Common.Utils.Metric.getSpacingMetricName();
++                this.toolbar.numSpacingBefore.setDefaultUnit(spacingUnit);
++                this.toolbar.numSpacingAfter.setDefaultUnit(spacingUnit);
+                 var left = 0,
