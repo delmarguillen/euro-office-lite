@@ -183,6 +183,13 @@
       box-shadow: 0 24px 60px var(--shadow);
     }
     .settings-section { padding: 0.7rem 0; }
+    .settings-section summary { cursor: pointer; font-size: 13px; }
+    .settings-section summary:focus-visible { outline: 2px solid var(--focus); }
+    #editor-shortcuts {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.5rem; font-size: 13px; overflow-wrap: anywhere; margin-bottom: 0;
+    }
+    #editor-shortcuts dd { margin: 0; text-align: end; white-space: nowrap; }
     .settings-section + .settings-section { border-top: 1px solid var(--line); }
     .settings-label {
       display: block; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
@@ -381,6 +388,10 @@
           </select>
           <p class="settings-note" data-i18n="newFormatNote">New documents, also those from a template, are offered in this format the first time they are saved.</p>
         </div>
+        <details class="settings-section">
+          <summary data-i18n="editorShortcuts">Default editor shortcuts</summary>
+          <dl id="editor-shortcuts"></dl>
+        </details>
         <div class="settings-section" id="dmabuf-section" hidden>
           <label class="settings-label" for="dmabuf-select" data-i18n="dmabufSetting">Hardware acceleration</label>
           <select id="dmabuf-select">

@@ -1,6 +1,89 @@
     const startScreen = document.getElementById('start-screen');
 
 
+    // MenuItem.setCaption writes to the last child. Generated text keeps
+    // that node intact and does not add a focus target or a click target.
+    function _installMenuShortcuts(win) {
+      var doc = win.document;
+      if (doc.getElementById('eo-menu-shortcuts')) return;
+      var rows = window._eoEditorShortcuts(window.AscDesktopEditor._currentDocType);
+      var selector = rows.map(function(row) { return row.selector; }).join(',');
+      var style = doc.createElement('style');
+      style.id = 'eo-menu-shortcuts';
+      style.textContent =
+        'a[data-eo-key]::after { content: attr(data-eo-key); padding-inline-start: 1em;' +
+        ' white-space: nowrap; font-size: 0.92em; pointer-events: none; }' +
+        '.fm-btn > a[data-eo-key]::after { margin-inline-start: auto; flex: none; }';
+      doc.head.appendChild(style);
+
+      // Save can be reassigned or cleared. Use the same live controller
+      // as the toolbar, leaving the desktop shortcuts and preferences alone.
+      var shortcuts;
+      function saveKeys(row) {
+        if (!shortcuts) {
+          var app = win.DE || win.SSE || win.PE || win.PDFE;
+          if (!app || !app.getController) return row;
+          shortcuts = app.getController('Common.Controllers.Shortcuts');
+          if (!shortcuts) return row;
+          shortcuts.updateShortcutHints({ Save: { applyCallback: refreshSave } });
+        }
+        var visible = shortcuts.getShortcutsByActionType('Save');
+        if (!visible) return row;
+        if (!visible.length) return null;
+        var mac = /Mac/.test(navigator.platform);
+        var binding = visible[0];
+        var key = binding.keys[binding.keys.length - 1];
+        var combo = binding.ascShortcut;
+        var modifiers = [];
+        var symbols = '';
+        function modifier(active, name, symbol) {
+          if (!active) return;
+          modifiers.push(name);
+          symbols += symbol;
+        }
+        modifier(combo.asc_IsCtrl(), 'Control', '⌃');
+        modifier(combo.asc_IsAlt(), 'Alt', '⌥');
+        modifier(combo.asc_IsShift(), 'Shift', '⇧');
+        modifier(combo.asc_IsCommand(), 'Meta', '⌘');
+        var ariaKey = key.replace(/^Num /, '');
+        if (ariaKey === '+') ariaKey = 'plus';
+        return {
+          display: mac ? symbols + key : binding.keys.join('+'),
+          aria: modifiers.concat(ariaKey).join('+')
+        };
+      }
+
+      function annotate(node) {
+        var row = rows.find(function(item) { return node.matches(item.selector); });
+        if (!row) return;
+        var link = node.closest('a');
+        var keys = row.label === 'shortcutSave' ? saveKeys(row) : row;
+        if (!keys) {
+          link.removeAttribute('data-eo-key');
+          link.removeAttribute('aria-keyshortcuts');
+          return;
+        }
+        link.setAttribute('data-eo-key', keys.display);
+        link.setAttribute('aria-keyshortcuts', keys.aria);
+      }
+
+      // Context menus are created on demand. Inspect only inserted subtrees,
+      // including the case where the icon arrives after its link.
+      function added(node) {
+        if (node.nodeType !== 1) return;
+        if (node.matches(selector)) annotate(node);
+        if (node.childElementCount) node.querySelectorAll(selector).forEach(annotate);
+      }
+      var observer = new win.MutationObserver(function(records) {
+        records.forEach(function(record) { record.addedNodes.forEach(added); });
+      });
+      observer.observe(doc.body, { childList: true, subtree: true });
+      function refreshSave() {
+        doc.querySelectorAll('#fm-btn-save > a').forEach(annotate);
+      }
+      doc.querySelectorAll(selector).forEach(annotate);
+    }
+
     function _installFrameDiagnostics(win) {
       try {
         if (!win || !win.document) return;
@@ -808,6 +891,7 @@
                 renameExportEntry();
                 renameHeaders();
                 win._eoLog('[EO] Export caption watcher installed');
+                _installMenuShortcuts(win);
               } catch(e) {
                 clearInterval(exportCaptionInterval);
               }
@@ -852,6 +936,8 @@
               entry.style.display = 'list-item';
               var link = entry.querySelector('a');
               link.removeAttribute('data-hint-title');
+              link.removeAttribute('data-eo-key');
+              link.removeAttribute('aria-keyshortcuts');
               link.removeAttribute('id');
               // The label is indented the way the iconless entries are: the
               // stylesheet gives ".fm-btn > a[data-no-icon]" the same left

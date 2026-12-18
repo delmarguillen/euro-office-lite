@@ -752,6 +752,9 @@ var _SUPPORTED_LANGS = [
 
 var _UI_STRINGS = {
   en: {
+    editorShortcuts: 'Default editor shortcuts', shortcutNew: 'New (except PDF)',
+    shortcutSave: 'Save', shortcutSaveAs: 'Save as', shortcutPrint: 'Quick print',
+    shortcutCut: 'Cut', shortcutCopy: 'Copy', shortcutPaste: 'Paste',
     document: 'Document', spreadsheet: 'Spreadsheet', presentation: 'Presentation', markdown: 'Markdown',
     export: 'Export',
     openFile: 'Open file', editPdf: 'Edit PDF', newDocument: 'New document', newSpreadsheet: 'New spreadsheet',
@@ -825,6 +828,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Locate the linked file'
   },
   es: {
+    editorShortcuts: 'Atajos predeterminados del editor', shortcutNew: 'Nuevo (excepto PDF)',
+    shortcutSave: 'Guardar', shortcutSaveAs: 'Guardar como', shortcutPrint: 'Impresión rápida',
+    shortcutCut: 'Cortar', shortcutCopy: 'Copiar', shortcutPaste: 'Pegar',
     document: 'Documento', spreadsheet: 'Hoja de cálculo', presentation: 'Presentación', markdown: 'Markdown',
     export: 'Exportar',
     openFile: 'Abrir archivo', editPdf: 'Editar PDF', newDocument: 'Nuevo documento', newSpreadsheet: 'Nueva hoja de cálculo',
@@ -897,6 +903,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Localiza el archivo vinculado'
   },
   fr: {
+    editorShortcuts: 'Raccourcis par défaut de l’éditeur', shortcutNew: 'Nouveau (sauf PDF)',
+    shortcutSave: 'Enregistrer', shortcutSaveAs: 'Enregistrer sous', shortcutPrint: 'Impression rapide',
+    shortcutCut: 'Couper', shortcutCopy: 'Copier', shortcutPaste: 'Coller',
     document: 'Document', spreadsheet: 'Feuille de calcul', presentation: 'Présentation', markdown: 'Markdown',
     export: 'Exporter',
     openFile: 'Ouvrir un fichier', editPdf: 'Modifier un PDF', newDocument: 'Nouveau document', newSpreadsheet: 'Nouvelle feuille de calcul',
@@ -969,6 +978,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Localiser le fichier lié'
   },
   de: {
+    editorShortcuts: 'Standardtastenkürzel im Editor', shortcutNew: 'Neu (außer PDF)',
+    shortcutSave: 'Speichern', shortcutSaveAs: 'Speichern unter', shortcutPrint: 'Schnelldruck',
+    shortcutCut: 'Ausschneiden', shortcutCopy: 'Kopieren', shortcutPaste: 'Einfügen',
     document: 'Dokument', spreadsheet: 'Tabelle', presentation: 'Präsentation', markdown: 'Markdown',
     export: 'Exportieren',
     openFile: 'Datei öffnen', editPdf: 'PDF bearbeiten', newDocument: 'Neues Dokument', newSpreadsheet: 'Neue Tabelle',
@@ -1041,6 +1053,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Verknüpfte Datei suchen'
   },
   it: {
+    editorShortcuts: 'Scorciatoie predefinite dell’editor', shortcutNew: 'Nuovo (tranne PDF)',
+    shortcutSave: 'Salva', shortcutSaveAs: 'Salva con nome', shortcutPrint: 'Stampa rapida',
+    shortcutCut: 'Taglia', shortcutCopy: 'Copia', shortcutPaste: 'Incolla',
     document: 'Documento', spreadsheet: 'Foglio di calcolo', presentation: 'Presentazione', markdown: 'Markdown',
     export: 'Esporta',
     openFile: 'Apri file', editPdf: 'Modifica PDF', newDocument: 'Nuovo documento', newSpreadsheet: 'Nuovo foglio di calcolo',
@@ -1113,6 +1128,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Individua il file collegato'
   },
   pt: {
+    editorShortcuts: 'Atalhos predefinidos do editor', shortcutNew: 'Novo (exceto PDF)',
+    shortcutSave: 'Salvar', shortcutSaveAs: 'Salvar como', shortcutPrint: 'Impressão rápida',
+    shortcutCut: 'Recortar', shortcutCopy: 'Copiar', shortcutPaste: 'Colar',
     document: 'Documento', spreadsheet: 'Planilha', presentation: 'Apresentação', markdown: 'Markdown',
     export: 'Exportar',
     openFile: 'Abrir arquivo', editPdf: 'Editar PDF', newDocument: 'Novo documento', newSpreadsheet: 'Nova planilha',
@@ -1185,6 +1203,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Localizar o arquivo vinculado'
   },
   ru: {
+    editorShortcuts: 'Сочетания клавиш редактора по умолчанию', shortcutNew: 'Создать (кроме PDF)',
+    shortcutSave: 'Сохранить', shortcutSaveAs: 'Сохранить как', shortcutPrint: 'Быстрая печать',
+    shortcutCut: 'Вырезать', shortcutCopy: 'Копировать', shortcutPaste: 'Вставить',
     document: 'Документ', spreadsheet: 'Таблица', presentation: 'Презентация', markdown: 'Markdown',
     export: 'Экспорт',
     openFile: 'Открыть файл', editPdf: 'Редактировать PDF', newDocument: 'Новый документ', newSpreadsheet: 'Новая таблица',
@@ -1257,6 +1278,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Указать связанный файл'
   },
   uk: {
+    editorShortcuts: 'Стандартні сполучення клавіш редактора', shortcutNew: 'Створити (крім PDF)',
+    shortcutSave: 'Зберегти', shortcutSaveAs: 'Зберегти як', shortcutPrint: 'Швидкий друк',
+    shortcutCut: 'Вирізати', shortcutCopy: 'Копіювати', shortcutPaste: 'Вставити',
     document: 'Документ', spreadsheet: 'Таблиця', presentation: 'Презентація', markdown: 'Markdown',
     export: 'Експорт',
     openFile: 'Відкрити файл', editPdf: 'Редагувати PDF', newDocument: 'Новий документ', newSpreadsheet: 'Нова таблиця',
@@ -1329,6 +1353,9 @@ var _UI_STRINGS = {
     locateLinkedFile: 'Указати пов\'язаний файл'
   },
   zh: {
+    editorShortcuts: '编辑器默认快捷键', shortcutNew: '新建（PDF 除外）',
+    shortcutSave: '保存', shortcutSaveAs: '另存为', shortcutPrint: '快速打印',
+    shortcutCut: '剪切', shortcutCopy: '复制', shortcutPaste: '粘贴',
     document: '文档', spreadsheet: '电子表格', presentation: '演示文稿', markdown: 'Markdown',
     export: '导出',
     openFile: '打开文件', editPdf: '编辑 PDF', newDocument: '新建文档', newSpreadsheet: '新建电子表格',
@@ -1401,6 +1428,9 @@ var _UI_STRINGS = {
     locateLinkedFile: '定位链接的文件'
   },
   ja: {
+    editorShortcuts: 'エディターの既定のショートカット', shortcutNew: '新規作成（PDF を除く）',
+    shortcutSave: '保存', shortcutSaveAs: '名前を付けて保存', shortcutPrint: 'クイック印刷',
+    shortcutCut: '切り取り', shortcutCopy: 'コピー', shortcutPaste: '貼り付け',
     document: 'ドキュメント', spreadsheet: 'スプレッドシート', presentation: 'プレゼンテーション', markdown: 'Markdown',
     export: 'エクスポート',
     openFile: 'ファイルを開く', editPdf: 'PDF を編集', newDocument: '新規ドキュメント', newSpreadsheet: '新規スプレッドシート',
@@ -3057,6 +3087,47 @@ function _eoChooseTheme(theme) {
   _eoApplyTheme(theme);
 }
 
+// Display only. Desktop.js and the Linux bridge handle New. The editor
+// frame handles Open, Save As and quick print. Save and clipboard actions
+// use the SDK and the webview. Print preview is a separate command.
+function _eoEditorShortcuts(type) {
+  var mac = /Mac/.test(navigator.platform);
+  var rows = [];
+  function add(label, key, selector, shift) {
+    rows.push({
+      label: label,
+      selector: selector,
+      display: mac ? (shift ? '⇧⌘' : '⌘') + key : (shift ? 'Ctrl+Shift+' : 'Ctrl+') + key,
+      aria: (mac ? 'Meta+' : 'Control+') + (shift ? 'Shift+' : '') + key
+    });
+  }
+  if (type !== 'pdf') add('shortcutNew', 'N', '#fm-btn-create > a');
+  add('openFile', 'O', '#fm-btn-local-open > a');
+  add('shortcutSave', 'S', '#fm-btn-save > a');
+  add('shortcutSaveAs', 'S', type === 'pdf' ? '#fm-btn-save-desktop > a' : '#fm-btn-download > a', true);
+  add('shortcutPrint', 'P', '#fm-btn-print > a');
+  add('shortcutCut', 'X', 'a.menu-item > .menu-item-icon.btn-cut');
+  add('shortcutCopy', 'C', 'a.menu-item > .menu-item-icon.btn-copy');
+  add('shortcutPaste', 'V', 'a.menu-item > .menu-item-icon.btn-paste');
+  return rows;
+}
+
+function _eoInitShortcutReference() {
+  var list = document.getElementById('editor-shortcuts');
+  if (!list) return;
+  list.replaceChildren();
+  _eoEditorShortcuts('word').forEach(function(row) {
+    var term = document.createElement('dt');
+    term.dataset.i18n = row.label;
+    term.textContent = _t(row.label);
+    var keys = document.createElement('dd');
+    var kbd = document.createElement('kbd');
+    kbd.textContent = row.display;
+    keys.appendChild(kbd);
+    list.append(term, keys);
+  });
+}
+
 function _eoInitThemeChoice() {
   _eoApplyTheme(_eoStoredTheme());
   document.querySelectorAll('[data-theme-choice]').forEach(function(button) {
@@ -3132,6 +3203,7 @@ function _eoInitStartSettings(options) {
   if (!parts) return;
   options = options || {};
   _eoInitThemeChoice();
+  _eoInitShortcutReference();
   _eoInitDefaultFolders();
 
   parts.toggle.addEventListener('click', _eoOnSettingsToggleClick);
