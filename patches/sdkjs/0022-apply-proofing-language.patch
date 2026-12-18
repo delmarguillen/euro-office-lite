@@ -36,7 +36,7 @@ diff --git a/word/api.js b/word/api.js
 @@ -7185,13 +7185,54 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
-
+ 
 -	asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang)
 -	{
 -		if (false === this.WordControl.m_oLogicDocument.Document_Is_SelectionLocked(AscCommon.changestype_Document_SectPr))
@@ -96,14 +96,14 @@ diff --git a/word/api.js b/word/api.js
 +		return true;
 -	};
 +	};
-
+ 
 diff --git a/slide/api.js b/slide/api.js
 --- a/slide/api.js
 +++ b/slide/api.js
 @@ -6796,15 +6796,63 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
-
+ 
 -    asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang)
 -    {
 -        if (false === this.WordControl.m_oLogicDocument.Document_Is_SelectionLocked(AscCommon.changestype_PresDefaultLang))
@@ -170,7 +170,7 @@ diff --git a/slide/api.js b/slide/api.js
 +		}
 +		return true;
 +	};
-
+ 
      asc_docs_api.prototype.asc_getDefaultLanguage = function()
      {
 diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentation.js

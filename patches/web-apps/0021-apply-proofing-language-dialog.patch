@@ -30,10 +30,10 @@ diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/
 +        '<label class="light language-scope" aria-live="polite" style="white-space: normal;"><%= scope %></label>' +
          '</div>' +
          '</div>',
-
+ 
 @@ -119,13 +120,21 @@
          this.onLangSelect(this.cmbLanguage, this.cmbLanguage.getSelectedRecord());
-
+ 
          var me = this;
 +        this.applyAll = new Common.UI.CheckBox({
 +            el: $window.find('#id-apply-all-languages'),
@@ -47,16 +47,16 @@ diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/
              me.cmbLanguage.focus();
          }, 100);
      },
-
+ 
      getFocusedComponents: function() {
 -        return [this.cmbLanguage].concat(this.getFooterButtons());
 +        return [this.cmbLanguage, this.applyAll].concat(this.getFooterButtons());
      },
-
+ 
      getDefaultFocusableComponent: function () {
 @@ -140,10 +149,17 @@
      },
-
+ 
      onBtnClick: function(event) {
 +        this.submitLanguage(event.currentTarget.attributes['result'].value);
 +    },
@@ -73,10 +73,10 @@ diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/
 -
          this.close();
      },
-
+ 
 @@ -153,14 +169,14 @@
      },
-
+ 
      onPrimary: function() {
 -        if (this.options.handler) {
 -            this.options.handler.call(this, 'ok', this.cmbLanguage.getValue());
@@ -86,7 +86,7 @@ diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/
 +        this.submitLanguage('ok');
          return false;
      },
-
+ 
 +    textApplyAll: 'Apply to all text',
 +    textReplaceLanguages: 'This replaces existing language assignments throughout the text.',
 +    textLanguageFailed: 'The language could not be changed.',
