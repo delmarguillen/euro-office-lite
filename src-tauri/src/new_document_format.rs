@@ -1,6 +1,6 @@
 // The format new documents are created in, set in the start screen's Settings:
 // Office Open XML (the default) or OpenDocument. The first Save As offers this
-// format even when blank_language uses the OOXML original of the ODP blank.
+// format even when blank_language uses the OOXML original of an ODF blank.
 // A document from a template of the user's keeps the template's
 // content and is offered the same format.
 

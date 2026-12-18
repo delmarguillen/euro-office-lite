@@ -365,6 +365,17 @@ for (const failure of ['create_new', 'x2t-stopped', 'empty response', 'unsaved_d
 
 for (const [type, ui, system, expected] of [
   ['word', 'es', 'es-MX', 'es-MX'],
+  ['word', 'es', 'es-US', 'es-US'],
+  ['word', 'es', 'es-CU', 'es-ES'],
+  ['word', 'ro', 'ro-MD', 'ro-RO'],
+  ['word', 'ru', 'ru-MD', 'ru-RU'],
+  ['word', 'es', 'es-DE', 'es-ES'],
+  ['slide', 'de', 'de-BE', 'de-DE'],
+  ['word', 'de', 'de-CH', 'de-CH'],
+  ['word', 'en', 'en-DK', 'en-US'],
+  ['cell', 'fr', 'fr-DE', 'fr-FR'],
+  ['word', 'sr-cyrl', 'sr-Latn-RS', 'sr-Cyrl-RS'],
+  ['word', 'az', 'az-AZ', 'az-Latn-AZ'],
   ['word', 'es', 'en-US', 'es-ES'],
   ['slide', 'pt', 'pt-PT', 'pt-BR'],
   ['slide', 'pt-pt', 'pt-BR', 'pt-PT'],

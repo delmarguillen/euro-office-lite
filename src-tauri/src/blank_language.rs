@@ -28,9 +28,14 @@ pub fn prepare(source: &Path, dir: &Path, ext: &str, tag: &str) -> io::Result<Op
         return Ok(None);
     };
 
-    // x2t imports ODP run languages but drops the presentation default.
-    // Use the original of blank.odp for the editor base. Save As still uses ODP.
-    let ext = if ext == "odp" { "pptx" } else { ext };
+    // x2t drops the ODP default and cannot reconstruct script-specific
+    // language IDs from ODT. Use the OOXML original for those blanks only.
+    // The caller keeps the requested OpenDocument format for Save As.
+    let ext = match ext {
+        "odp" => "pptx",
+        "odt" if tag.matches('-').count() == 2 => "docx",
+        _ => ext,
+    };
     let source = source.with_extension(ext);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -121,6 +126,24 @@ mod tests {
                 .unwrap()
                 .is_none());
         }
+    }
+
+    #[test]
+    fn script_variants_need_the_full_tag_before_odt_conversion() {
+        let tmp = std::env::temp_dir().join(format!("blank-script-{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        for tag in ["sr-Latn-RS", "sr-Cyrl-RS", "az-Latn-AZ"] {
+            let blank = prepare(&source("odt"), &tmp, "odt", tag).unwrap().unwrap();
+            assert_eq!(blank.path().extension().unwrap(), "docx");
+            let mut zip = ZipArchive::new(File::open(blank.path()).unwrap()).unwrap();
+            let mut xml = String::new();
+            zip.by_name("word/styles.xml")
+                .unwrap()
+                .read_to_string(&mut xml)
+                .unwrap();
+            assert!(xml.contains(tag));
+        }
+        std::fs::remove_dir(tmp).unwrap();
     }
 
     #[test]

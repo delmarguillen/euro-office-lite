@@ -1509,9 +1509,23 @@ function _eoBlankLanguage() {
   };
   if (!_SUPPORTED_LANGS.some(function(item) { return item.code === ui; })) return 'en-US';
   if (variants[ui]) return variants[ui];
+  // Only regional alternatives understood by both LanguageInfo and x2t.
+  // Unrecognized tags (including es-CU, ro-MD and ru-MD) import as English.
+  var alternatives = {
+    ar: 'DZ BH IQ JO KW LB LY MA OM QA SA SY TN AE YE',
+    de: 'AT LI LU CH',
+    en: 'AU BZ CA IN IE JM MY NZ PH SG ZA TT GB ZW HK ID',
+    es: 'AR BO CL CO CR DO EC SV GT HN MX NI PA PY PE PR US UY VE',
+    fr: 'BE CA LU MC CH HT CG CI CM MA ML RE SN',
+    it: 'CH', ms: 'BN', nl: 'BE', sv: 'FI', ur: 'IN'
+  };
   var system = (navigator.language || '').split('-');
-  var region = system.find(function(part, i) { return i > 0 && /^[a-z]{2}$/i.test(part); });
-  if (system[0].toLowerCase() === ui && region) return ui + '-' + region.toUpperCase();
+  if (system[0].toLowerCase() === ui && alternatives[ui]) {
+    var region = system.find(function(part, i) { return i > 0 && /^[a-z]{2}$/i.test(part); });
+    if (region && alternatives[ui].split(' ').includes(region.toUpperCase())) {
+      return ui + '-' + region.toUpperCase();
+    }
+  }
   return ui + '-' + new Intl.Locale(ui).maximize().region;
 }
 
