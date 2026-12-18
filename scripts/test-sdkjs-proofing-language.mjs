@@ -377,6 +377,59 @@ for (const kind of ['word', 'slide']) {
     assert.equal(run('languages()'), '2058,1033');
   });
 
+  if (kind === 'word') {
+    function undoOnStart(run) {
+      run(`
+        var emit = api.sendEvent;
+        api.sendEvent = function(name) {
+          if (name === 'asc_onUserActionStart') {
+            api.sendEvent = emit;
+            api.Undo();
+          }
+          return emit.apply(this, arguments);
+        };
+      `);
+    }
+
+    test('empty action after undo in the start callback keeps the saved redo', () => {
+      const run = setup();
+      run('api.asc_setDefaultLanguage(1031); model.History.Reset_SavedIndex(true)');
+      undoOnStart(run);
+      assert.equal(run('api.asc_setDefaultLanguage(1033)'), true);
+      assert.equal(run('model.History.Can_Redo()'), true);
+      assert.equal(run('model.History.StoredData.length'), 0);
+      assert.equal(run('model.History.SavedIndex'), 0);
+      run('api.Redo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+      assert.equal(run('model.History.UserSavedIndex'), 0);
+    });
+
+    for (const redo of [false, true]) {
+      test('cancelled language cannot be redone after layout failure, prior redo=' + redo, () => {
+        const run = redo ? prepareRedo() : setup();
+        const before = historyState(run);
+        run(`
+          var original = model.SetDefaultLanguage, refresh = model.RecalculateByChanges;
+          model.SetDefaultLanguage = function(lang) {
+            original.call(this, lang);
+            this.CancelAction();
+          };
+          model.RecalculateByChanges = function() { throw new Error('layout'); };
+        `);
+        assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+        run('model.RecalculateByChanges = refresh; model.SetDefaultLanguage = original');
+        assert.equal(historyState(run), before);
+        if (!redo) {
+          run('api.Redo()');
+          assert.equal(historyState(run), before);
+        } else {
+          run('api.Redo()');
+          assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+        }
+      });
+    }
+  }
+
   test(kind + ' a lock prevents the whole operation', () => {
     const run = setup();
     const before = run('api.asc_getDefaultLanguage()');

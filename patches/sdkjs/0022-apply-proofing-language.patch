@@ -275,8 +275,15 @@ diff --git a/word/Editor/History.js b/word/Editor/History.js
 +        if (edit) edit.point = this.Points[this.Index];
 
          // Удаляем ненужные точки
-@@ -1350,3 +1359,52 @@
+@@ -1350,3 +1359,55 @@
  };
++CHistory.prototype.RestoreProofingRedo = function(edit)
++{
++	this.PopRedoPoints();
++	this.LastState = edit.lastState;
++	this.ForceSave = edit.forceSave;
++	edit.saved = false;
++};
 +// Only the point created for this operation may be rolled back.
 +CHistory.prototype.RunProofingChange = function(change)
 +{
@@ -299,11 +306,7 @@ diff --git a/word/Editor/History.js b/word/Editor/History.js
 +	if (edit.saved)
 +	{
 +		if (!committed && this.Index === edit.index)
-+		{
-+			this.PopRedoPoints();
-+			this.LastState = edit.lastState;
-+			this.ForceSave = edit.forceSave;
-+		}
++			this.RestoreProofingRedo(edit);
 +		else
 +			this.StoredData.pop();
 +	}
@@ -354,7 +357,30 @@ diff --git a/word/Editor/Document.js b/word/Editor/Document.js
 +CDocument.prototype.FinalizeAction = function(checkEmptyAction, additional, edit)
  {
  	if (!this.IsActionStarted())
-@@ -2278,5 +2279,6 @@
+@@ -2224,4 +2225,10 @@
+ 	this.private_CheckEmptyPointsInAction(checkEmptyAction);
+ 	this.private_CheckActionLock();
++	// A start callback may have already undone the change. An empty action must keep that redo.
++	if (edit && edit.saved && !this.Action.PointsCount && !this.Action.CancelAction && this.History.Index === edit.index)
++	{
++		this.History.RestoreProofingRedo(edit);
++		this.Action.UpdateUndoRedo = true;
++	}
+ 
+ 	let actionCompleted = true;
+@@ -2236,6 +2243,10 @@
++		// Discard the rejected proofing point before a failed layout can leave it redoable.
++		if (edit && edit.point && this.History.Points[this.History.Index + 1] === edit.point)
++			this.History.ClearRedo();
+ 		if (arrChanges.length)
+ 			this.RecalculateByChanges(arrChanges);
+ 
+-		this.History.ClearRedo();
++		if (!edit)
++			this.History.ClearRedo();
+ 		actionCompleted = false;
+ 	}
+@@ -2278,5 +2289,6 @@
  	this.Action.Redraw.End         = undefined;
  	this.Action.Additional         = {};
 -	this.Api.checkChangesSize();
@@ -362,7 +388,7 @@ diff --git a/word/Editor/Document.js b/word/Editor/Document.js
 +		this.Api.checkChangesSize(edit && edit.point);
  	
  	if (this.Action.UpdateStates)
-@@ -2313,4 +2315,5 @@
+@@ -2313,4 +2325,5 @@
  	this.Action.UpdateStates = false;
  	
 +	if (edit) edit.notifyEnd = false;
