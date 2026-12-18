@@ -16,7 +16,7 @@ Origin: own
  3 files changed, 36 insertions(+), 2 deletions(-)
 
 diff --git a/OdfFile/Reader/Converter/pptx_conversion_context.cpp b/OdfFile/Reader/Converter/pptx_conversion_context.cpp
-index 3a6038cb..61e5ea07 100644
+index 3a6038cb..b3162b6d 100644
 --- a/OdfFile/Reader/Converter/pptx_conversion_context.cpp
 +++ b/OdfFile/Reader/Converter/pptx_conversion_context.cpp
 @@ -220,7 +220,20 @@ namespace cpdoccore {
@@ -30,9 +30,9 @@ index 3a6038cb..61e5ea07 100644
 +		const auto text = calc_text_properties_content(graphic);
 +		if (text)
 +		{
-+			if (text->fo_language_)
++			if (text->fo_language_ && !text->fo_language_->empty() && *text->fo_language_ != L"none")
 +				presentation_.set_default_language(*text->fo_language_, text->fo_country_.value_or(L""));
-+			else if (text->style_language_asian_)
++			else if (text->style_language_asian_ && !text->style_language_asian_->empty() && *text->style_language_asian_ != L"none")
 +				presentation_.set_default_language(*text->style_language_asian_, text->style_country_asian_.value_or(L""));
 +			else if (text->style_language_complex_)
 +				presentation_.set_default_language(*text->style_language_complex_, text->style_country_complex_.value_or(L""));
