@@ -12,3 +12,10 @@ tests/fixtures/*.pdf -text
 
 # Compared byte for byte with what scripts/dictionary-notices.mjs writes
 src-tauri/licenses/dictionaries.txt text eol=lf
+
+# Keep CRLF in the en.json hunks and LF in the JavaScript hunks.
+patches/web-apps/0017-euro-office-c2642e733.patch -text
+patches/web-apps/0018-paragraph-line-spacing-in-points.patch -text
+
+# Unified diff context adds a space before the source tabs. Preserve LF.
+patches/sdkjs/0023-absolute-line-spacing-twips.patch -text whitespace=-space-before-tab

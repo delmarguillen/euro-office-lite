@@ -1,0 +1,16 @@
+Origin: own (preserve whole twips in exact and minimum paragraph line spacing)
+
+diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
+--- a/word/Editor/Paragraph.js
++++ b/word/Editor/Paragraph.js
+@@ -11731,3 +11731,9 @@
+ 				|| (undefined === Spacing.LineRule && (linerule_Exact === this.Pr.Spacing.LineRule || linerule_AtLeast === this.Pr.Spacing.LineRule)))
+-				LineValue = AscCommon.CorrectMMToTwips(((Spacing.Line / 25.4 * 72 * 20) | 0) * 25.4 / 20 / 72);
++			{
++				// Snap only floating-point noise at whole twips. Drop caps rely on truncating real fractions.
++				var twips = Spacing.Line / 25.4 * 72 * 20;
++				var nearest = Math.round(twips);
++				var whole = Math.abs(twips - nearest) < 1e-9 ? nearest : Math.trunc(twips);
++				LineValue = AscCommon.CorrectMMToTwips(AscCommon.TwipsToMM(whole));
++			}
+ 		}
