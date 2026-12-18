@@ -19,7 +19,7 @@ RUNS = [("Title", "de-DE"), ("Subtitle", "es-MX")]
 NS = {"p": P, "a": A}
 
 
-def fixture(path, language, country, script):
+def fixture(path, language, country, script, disabled=()):
     """Use different languages for the default, title and subtitle."""
     with zipfile.ZipFile(BLANK) as src, zipfile.ZipFile(path, "w") as dst:
         for entry in src.infolist():
@@ -33,6 +33,9 @@ def fixture(path, language, country, script):
                     props.attrib.pop(f"{{{FO}}}{key}", None)
                     for suffix in ("asian", "complex"):
                         props.attrib.pop(f"{{{STYLE}}}{key}-{suffix}", None)
+                for slot in disabled:
+                    key = f"{{{STYLE}}}language-{slot}" if slot else f"{{{FO}}}language"
+                    props.set(key, "none")
                 for key, value in (("language", language), ("country", country)):
                     if value is not None:
                         if script:
@@ -92,18 +95,21 @@ def main():
     x2t = str(Path(sys.argv[1]).resolve())
     work = Path(sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp()).resolve()
     failed = 0
-    for name, language, country, script, expected in [
-        ("mixed", "fr", "FR", None, ["fr-FR"]),
-        ("regional", "es", "MX", None, ["es-MX"]),
-        ("complex", "ar", "SA", "complex", ["ar-SA"]),
-        ("asian", "ja", "JP", "asian", ["ja-JP"]),
-        ("absent", None, None, None, []),
-        ("disabled", "none", "none", None, []),
+    for name, language, country, script, disabled, expected in [
+        ("mixed", "fr", "FR", None, (), ["fr-FR"]),
+        ("regional", "es", "MX", None, (), ["es-MX"]),
+        ("complex", "ar", "SA", "complex", (), ["ar-SA"]),
+        ("asian", "ja", "JP", "asian", (), ["ja-JP"]),
+        ("fallback-asian", "ja", "JP", "asian", (None,), ["ja-JP"]),
+        ("fallback-complex", "ar", "SA", "complex", (None,), ["ar-SA"]),
+        ("fallback-both-disabled", "ar", "SA", "complex", (None, "asian"), ["ar-SA"]),
+        ("absent", None, None, None, (), []),
+        ("disabled", "none", "none", None, (), []),
     ]:
         folder = work / name
         folder.mkdir(parents=True, exist_ok=True)
         odp = folder / "sample.odp"
-        fixture(odp, language, country, script)
+        fixture(odp, language, country, script, disabled)
         for route in ("direct", "editor"):
             result = folder / (route + ".pptx")
             if route == "direct":
