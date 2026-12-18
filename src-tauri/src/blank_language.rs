@@ -128,6 +128,75 @@ mod tests {
         }
     }
 
+    // Check the actual defaults and placeholder runs, not just a language
+    // string somewhere in the archive. Parsing events alone skips attributes.
+    fn check_xml(name: &str, xml: &str, tag: &str) {
+        use quick_xml::events::Event;
+        let (language, country) = language_parts(tag).unwrap();
+        let mut reader = quick_xml::Reader::from_str(xml);
+        reader.config_mut().expand_empty_elements = true;
+        let mut path = Vec::new();
+        let mut defaults = 0;
+        let mut runs = 0;
+        let mut families = Vec::new();
+        let mut family = None;
+        loop {
+            match reader.read_event().unwrap() {
+                Event::Start(element) => {
+                    let key = element.name().into_inner();
+                    path.push(std::str::from_utf8(key).unwrap().to_owned());
+                    let mut attrs = std::collections::HashMap::new();
+                    for attr in element.attributes() {
+                        let attr = attr.unwrap();
+                        let key = std::str::from_utf8(attr.key.into_inner()).unwrap();
+                        attrs.insert(key, String::from_utf8(attr.value.into_owned()).unwrap());
+                    }
+                    let value = |key: &str| attrs.get(key).map(String::as_str);
+                    match path.join("/").as_str() {
+                        "w:styles/w:docDefaults/w:rPrDefault/w:rPr/w:lang" => {
+                            assert_eq!(value("w:val"), Some(tag));
+                            defaults += 1;
+                        }
+                        "p:presentation/p:defaultTextStyle" => defaults += 1,
+                        "p:presentation/p:modifyVerifier" | "p:presentation/p:extLst" => {
+                            assert_eq!(defaults, 1);
+                        }
+                        "p:presentation/p:defaultTextStyle/a:defPPr/a:defRPr"
+                        | "p:sld/p:cSld/p:spTree/p:sp/p:txBody/a:p/a:r/a:rPr" => {
+                            assert_eq!(value("lang"), Some(tag));
+                            runs += 1;
+                        }
+                        "office:document-styles/office:styles/style:default-style" => {
+                            family = attrs.remove("style:family");
+                        }
+                        "office:document-styles/office:styles/style:default-style/style:text-properties" => {
+                            assert_eq!(value("fo:language"), Some(language));
+                            assert_eq!(value("fo:country"), Some(country));
+                            families.push(family.take().unwrap());
+                        }
+                        _ => {}
+                    }
+                }
+                Event::End(_) => {
+                    path.pop().unwrap();
+                }
+                Event::Eof => break,
+                _ => {}
+            }
+        }
+        assert!(path.is_empty());
+        match name {
+            "word/styles.xml" => assert_eq!(defaults, 1),
+            "ppt/presentation.xml" => assert_eq!((defaults, runs), (1, 1)),
+            "ppt/slides/slide1.xml" => assert_eq!(runs, 2),
+            "styles.xml" => {
+                families.sort();
+                assert_eq!(families, ["paragraph", "text"]);
+            }
+            _ => {}
+        }
+    }
+
     #[test]
     fn script_variants_need_the_full_tag_before_odt_conversion() {
         let tmp = std::env::temp_dir().join(format!("blank-script-{}", std::process::id()));
@@ -141,7 +210,7 @@ mod tests {
                 .unwrap()
                 .read_to_string(&mut xml)
                 .unwrap();
-            assert!(xml.contains(tag));
+            check_xml("word/styles.xml", &xml, tag);
         }
         std::fs::remove_dir(tmp).unwrap();
     }
@@ -164,7 +233,14 @@ mod tests {
                 assert_eq!(first.name(), "mimetype");
                 assert_eq!(first.compression(), zip::CompressionMethod::Stored);
             }
-            let mut changed = 0;
+            let required = match ext {
+                "docx" => &["word/styles.xml"][..],
+                "odt" => &["styles.xml"][..],
+                _ => &["ppt/presentation.xml", "ppt/slides/slide1.xml"][..],
+            };
+            for name in required {
+                assert!(zip.index_for_name(name).is_some(), "missing {name}");
+            }
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i).unwrap();
                 if !file.name().ends_with(".xml") {
@@ -172,17 +248,10 @@ mod tests {
                 }
                 let mut xml = String::new();
                 file.read_to_string(&mut xml).unwrap();
-                if xml.contains("\"es-MX\"")
-                    || (xml.contains("fo:language=\"es\"") && xml.contains("fo:country=\"MX\""))
-                {
-                    changed += 1;
-                }
                 assert!(!xml.contains("lang=\"en-US\""));
                 assert!(!xml.contains("fo:language=\"en\""));
-                let mut reader = quick_xml::Reader::from_str(&xml);
-                while !matches!(reader.read_event().unwrap(), quick_xml::events::Event::Eof) {}
+                check_xml(file.name(), &xml, "es-MX");
             }
-            assert_eq!(changed, if matches!(ext, "pptx" | "odp") { 2 } else { 1 });
             drop(zip);
             drop(blank);
             assert!(!copy.exists());
