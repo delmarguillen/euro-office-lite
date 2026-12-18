@@ -1,0 +1,30 @@
+Origin: https://github.com/Euro-Office/web-apps/commit/318563a94ef3c38d67b1b35de79d47acbb064a39
+
+diff --git a/apps/common/main/resources/less/colors-table-dark-contrast.less b/apps/common/main/resources/less/colors-table-dark-contrast.less
+index dd1791413c..53ce7dda99 100644
+--- a/apps/common/main/resources/less/colors-table-dark-contrast.less
++++ b/apps/common/main/resources/less/colors-table-dark-contrast.less
+@@ -69,6 +69,8 @@
+         --icon-normal-pressed: #e8e8e8;
+         --icon-toolbar-header: #d0d0d0;
+         --icon-success: #090;
++        --icon-gray-primary: #e8e8e8;
++        --icon-blue-primary: #92b7f0;
+-
++
+         --highlight-header-tab-underline-document: var(--text-toolbar-header);
+         --highlight-header-tab-underline-spreadsheet: var(--text-toolbar-header);
+diff --git a/apps/common/main/resources/less/colors-table-dark.less b/apps/common/main/resources/less/colors-table-dark.less
+index c008d39c67..134847b3ec 100644
+--- a/apps/common/main/resources/less/colors-table-dark.less
++++ b/apps/common/main/resources/less/colors-table-dark.less
+@@ -70,6 +70,8 @@
+         --icon-normal-pressed: fade(#fff, 80%);
+         --icon-toolbar-header: fade(#fff, 80%);
+         --icon-success: #090;
++        --icon-gray-primary: fade(#fff, 80%);
++        --icon-blue-primary: #92b7f0;
+-
++
+         --highlight-header-tab-underline-document: var(--text-toolbar-header);
+         --highlight-header-tab-underline-spreadsheet: var(--text-toolbar-header);
