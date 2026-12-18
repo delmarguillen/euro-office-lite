@@ -382,6 +382,8 @@ for (const [type, ui, system, expected] of [
   ['word', 'zh-tw', 'zh-CN', 'zh-TW'],
   ['word', 'en', 'en-GB', 'en-GB'],
   ['cell', 'fr', 'fr-CA', 'fr-CA'],
+  ['cell', 'en', 'en-029', 'en-029'],
+  ['word', 'en', 'en-029', 'en-US'],
 ]) {
   const page = await loadPage();
   page.bridge.sandbox.navigator.language = system;

@@ -1501,7 +1501,7 @@ function _t(key) {
 window._eoCurrentLang = _detectLang();
 // A generic interface language can keep the user's regional spelling.
 // The two Portuguese, Chinese and Serbian choices already specify a variant.
-function _eoBlankLanguage() {
+function _eoBlankLanguage(docType) {
   var ui = window._eoCurrentLang;
   var variants = {
     pt: 'pt-BR', 'pt-pt': 'pt-PT', zh: 'zh-CN', 'zh-tw': 'zh-TW',
@@ -1520,6 +1520,8 @@ function _eoBlankLanguage() {
     it: 'CH', ms: 'BN', nl: 'BE', sv: 'FI', ur: 'IN'
   };
   var system = (navigator.language || '').split('-');
+  // Sheets select their dictionary directly, without an x2t language tag.
+  if (docType === 'cell' && ui === 'en' && /^en-029(?:-|$)/i.test(navigator.language)) return 'en-029';
   if (system[0].toLowerCase() === ui && alternatives[ui]) {
     var region = system.find(function(part, i) { return i > 0 && /^[a-z]{2}$/i.test(part); });
     if (region && alternatives[ui].split(' ').includes(region.toUpperCase())) {
@@ -4584,7 +4586,7 @@ window.AscDesktopEditor = {
   },
 
   LocalFileCreate: async (type) => {
-    return await invoke('create_new', { docType: type, language: _eoBlankLanguage() });
+    return await invoke('create_new', { docType: type, language: _eoBlankLanguage(type) });
   },
 
   DownloadFiles: function(urls, otherParams, callback) {

@@ -3,27 +3,29 @@ Origin: own (apply the chosen language to existing text only on request, in the 
 diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 --- a/word/Editor/Paragraph.js
 +++ b/word/Editor/Paragraph.js
-@@ -4604,6 +4604,26 @@
+@@ -4604,6 +4604,28 @@
  };
 +Paragraph.prototype.NeedsProofingLanguage = function(lang)
 +{
 +	// Include paragraph marks and direct formatting inside nested inline elements.
-+	return this.TextPr.Value.Lang.Val !== lang || this.CheckRunContent(function(run) {
-+		return run.Pr.Lang.Val !== lang;
++	function differs(value) {
++		return value.Val !== lang || value.Bidi !== lang || value.EastAsia !== lang;
++	}
++	return differs(this.TextPr.Value.Lang) || this.CheckRunContent(function(run) {
++		return differs(run.Pr.Lang);
 +	});
 +};
 +Paragraph.prototype.ApplyProofingLanguage = function(lang)
 +{
-+	var previous = this.IsApplyToAll();
-+	this.SetApplyToAll(true);
-+	try
-+	{
-+		this.Add(new AscCommonWord.ParaTextPr({Lang : {Val : lang}}));
-+	}
-+	finally
-+	{
-+		this.SetApplyToAll(previous);
-+	}
++	// The selection formatter only writes the language of the current text direction.
++	// An explicit whole-document change must also replace the other script overrides.
++	var language = this.TextPr.Value.Lang.Copy();
++	language.Val = language.Bidi = language.EastAsia = lang;
++	this.TextPr.Set_Lang(language);
++	this.CheckRunContent(function(run) {
++		run.Set_Lang2(language);
++		return false;
++	});
 +};
  /**
   * Добавляем новый элемент к содержимому параграфа (на текущую позицию)
@@ -33,7 +35,7 @@ diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 diff --git a/word/api.js b/word/api.js
 --- a/word/api.js
 +++ b/word/api.js
-@@ -7185,13 +7185,54 @@
+@@ -7185,13 +7185,51 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
  
@@ -72,35 +74,32 @@ diff --git a/word/api.js b/word/api.js
 +			return true;
 +		if (!doc.History.IsOn() || doc.IsActionStarted())
 +			return null;
-+		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
-+		try
-+		{
-+			for (var p = 0; p < paragraphs.length; ++p)
-+				paragraphs[p].ApplyProofingLanguage(Lang);
-+			doc.SetDefaultLanguage(Lang);
-+			if (applyAll === true)
++		return doc.History.RunProofingChange(function() {
++			doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
++			try
 +			{
-+				doc.Recalculate();
-+				doc.UpdateInterface();
++				for (var p = 0; p < paragraphs.length; ++p)
++					paragraphs[p].ApplyProofingLanguage(Lang);
++				doc.SetDefaultLanguage(Lang);
++				if (applyAll === true)
++				{
++					doc.Recalculate();
++					doc.UpdateInterface();
++				}
 +			}
-+		}
-+		catch (error)
-+		{
-+			doc.CancelAction();
-+			return null;
-+		}
-+		finally
-+		{
-+			doc.FinalizeAction();
-+		}
-+		return true;
++			catch (error)
++			{
++				doc.CancelAction();
++			}
++			return doc.FinalizeAction() ? true : null;
++		});
 -	};
 +	};
  
 diff --git a/slide/api.js b/slide/api.js
 --- a/slide/api.js
 +++ b/slide/api.js
-@@ -6796,15 +6796,63 @@
+@@ -6796,15 +6796,77 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
  
@@ -151,24 +150,38 @@ diff --git a/slide/api.js b/slide/api.js
 +			return true;
 +		if (!doc.History.IsOn() || doc.proofingActionDepth)
 +			return null;
-+		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
-+		try
-+		{
-+			for (var p = 0; p < paragraphs.length; ++p)
-+				paragraphs[p].ApplyProofingLanguage(Lang);
-+			doc.SetDefaultLanguage(Lang);
-+		}
-+		catch (error)
-+		{
-+			// Undo only this point. FinalizeAction removes the emptied point.
-+			doc.History.UndoLastPoint();
-+			return null;
-+		}
-+		finally
-+		{
-+			doc.FinalizeAction();
-+		}
-+		return true;
++		return doc.History.RunProofingChange(function() {
++			var history = doc.History;
++			var previous = history.Points[history.Index];
++			var started = false;
++			var point;
++			try
++			{
++				doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
++				started = true;
++				point = history.Points[history.Index];
++				for (var p = 0; p < paragraphs.length; ++p)
++					paragraphs[p].ApplyProofingLanguage(Lang);
++				doc.SetDefaultLanguage(Lang);
++				started = false;
++				doc.FinalizeAction();
++				return true;
++			}
++			catch (error)
++			{
++				// A failed start can already have created a point. Never undo a prior edit.
++				var current = history.Points[history.Index];
++				if (current && current !== previous && (!point || current === point))
++				{
++					if (!history.Is_LastPointEmpty())
++						history.UndoLastPoint();
++					history.RemoveLastPoint();
++				}
++				if (started)
++					doc.FinalizeAction(false);
++				return null;
++			}
++		});
 +	};
  
      asc_docs_api.prototype.asc_getDefaultLanguage = function()
@@ -176,7 +189,7 @@ diff --git a/slide/api.js b/slide/api.js
 diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentation.js
 --- a/slide/Editor/Format/Presentation.js
 +++ b/slide/Editor/Format/Presentation.js
-@@ -11206,6 +11206,8 @@
+@@ -11206,6 +11206,13 @@
  CPresentation.prototype.StartAction = function (nDescription, additional) {
 -	this.Create_NewHistoryPoint(nDescription);
 -	this.StopAnimationPreview();
@@ -185,11 +198,16 @@ diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentat
 +	this.Create_NewHistoryPoint(nDescription);
 +	// IsActionStarted is a stub in slides. Keep proofing out of another edit.
 +	this.proofingActionDepth = (this.proofingActionDepth || 0) + 1;
-+	this.StopAnimationPreview();
-+	this.Api.sendEvent("asc_onUserActionStart");
-+	this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
++	try {
++		this.StopAnimationPreview();
++		this.Api.sendEvent("asc_onUserActionStart");
++		this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
++	} catch (error) {
++		this.proofingActionDepth--;
++		throw error;
++	}
  };
-@@ -11212,12 +11214,14 @@
+@@ -11212,12 +11219,17 @@
  CPresentation.prototype.FinalizeAction = function (isCheckEmptyAction, isCheckLockedAction, additional) {
 -	this.Recalculate();
 -	this.Api.checkChangesSize();
@@ -201,16 +219,54 @@ diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentat
 -	}
 -	this.Api.sendEvent("asc_onUserActionEnd");
 -	this.Api.getMacroRecorder().addStepData(null, additional, false);
-+	this.Recalculate();
-+	this.Api.checkChangesSize();
-+	if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
-+		AscCommon.History.RemoveLastPoint();
-+	} else if (isCheckLockedAction && !this.CanEdit()) {
-+		const arrChanges = AscCommon.History.Undo();
-+		this.Recalculate(this.History.Get_RecalcData(null, arrChanges));
++	try {
++		this.Recalculate();
++		this.Api.checkChangesSize();
++		if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
++			AscCommon.History.RemoveLastPoint();
++		} else if (isCheckLockedAction && !this.CanEdit()) {
++			const arrChanges = AscCommon.History.Undo();
++			this.Recalculate(this.History.Get_RecalcData(null, arrChanges));
++		}
++	} finally {
++		if (this.proofingActionDepth)
++			this.proofingActionDepth--;
 +	}
-+	if (this.proofingActionDepth)
-+		this.proofingActionDepth--;
 +	this.Api.sendEvent("asc_onUserActionEnd");
 +	this.Api.getMacroRecorder().addStepData(null, additional, false);
  };
+diff --git a/word/Editor/History.js b/word/Editor/History.js
+--- a/word/Editor/History.js
++++ b/word/Editor/History.js
+@@ -1350,3 +1350,31 @@
+ };
++// Creating a point drops redo, even when the edit is later cancelled.
++CHistory.prototype.RunProofingChange = function(change)
++{
++	if (!this.Can_Redo())
++		return change();
++	var index = this.Index;
++	var lastState = this.LastState;
++	var forceSave = this.ForceSave;
++	this.SaveRedoPoints();
++	var committed = false;
++	try
++	{
++		committed = change() === true;
++		return committed ? true : null;
++	}
++	finally
++	{
++		if (committed || this.Index !== index)
++			this.StoredData.pop();
++		else
++		{
++			this.PopRedoPoints();
++			this.LastState = lastState;
++			this.ForceSave = forceSave;
++			this.Document.UpdateUndoRedo();
++		}
++	}
++};
+ CHistory.prototype.PopRedoPoints = function()
+ {

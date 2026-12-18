@@ -180,6 +180,9 @@ for (const panel of ['Spellcheck', 'FileMenuPanels']) {
     assert.equal(run(codes, null, null, 'es-MX').selected, 'es-MX');
     assert.equal(run(codes, 'en-US', null, 'es-MX').selected, 'en-US');
     assert.equal(run(['en-US', 'es-ES'], null, null, 'es-MX').selected, 'es-ES');
+    const english = ['en-US', 'en-029'];
+    assert.equal(run(english, null, null, 'en-029').selected, 'en-029');
+    assert.equal(run(english, 'en-US', null, 'en-029').selected, 'en-US');
     run([], null, null, 'es-MX');
   });
 

@@ -138,6 +138,98 @@ for (const kind of ['word', 'slide']) {
     });
   }
 
+  test(kind + ' keeps a pending redo and the saved point if applying a language fails', () => {
+    const run = setup();
+    run(`
+      api.asc_setDefaultLanguage(1031);
+      model.History.Reset_SavedIndex(true);
+      api.Undo();
+    `);
+    const state = 'JSON.stringify([model.History.SavedIndex, model.History.UserSavedIndex, model.History.ForceSave, model.History.StoredData.length])';
+    const before = run(state);
+    assert.equal(run('model.History.Can_Redo()'), true);
+    run("paragraphs[1].ApplyProofingLanguage = () => { throw new Error('interrupted'); }");
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+    assert.equal(run('languages()'), '2058,1033');
+    assert.equal(run(state), before);
+    assert.equal(run('model.History.Can_Redo()'), true);
+    run('api.Redo()');
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+    assert.equal(run('languages()'), '2058,1033');
+  });
+
+  test(kind + ' a successful replacement discards redo and leaves the history stack balanced', () => {
+    const run = setup();
+    run('api.asc_setDefaultLanguage(1031); api.Undo()');
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+    assert.equal(run('model.History.Can_Redo()'), false);
+    assert.equal(run('model.History.StoredData.length'), 0);
+  });
+
+  test(kind + ' apply to all changes script overrides even when the regular language matches', () => {
+    const run = setup();
+    run(`
+      api.asc_setDefaultLanguage(1036, true);
+      model.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
+      runs[0].Set_Lang_Bidi(1025);
+      runs[0].Set_Lang_EastAsia(1041);
+      model.FinalizeAction();
+      function scriptLanguages() {
+        var lang = runs[0].Get_CompiledPr(false).Lang;
+        var collector = Object.create(AscWord.CParagraphSpellCheckerCollector.prototype);
+        collector.CurLcid = -1;
+        collector.HandleLang(lang);
+        collector.CheckLang(AscBidi.DIRECTION_FLAG.RTL);
+        return [lang.Val, collector.CurLcid, lang.EastAsia].join(',');
+      }
+    `);
+    assert.equal(run('scriptLanguages()'), '1036,1025,1041');
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+    assert.equal(run('scriptLanguages()'), '1036,1036,1036');
+    run('api.Undo()');
+    assert.equal(run('scriptLanguages()'), '1036,1025,1041');
+    run('api.Redo()');
+    assert.equal(run('scriptLanguages()'), '1036,1036,1036');
+  });
+
+  if (kind === 'word') {
+    test('a cancelled document action does not report success', () => {
+      const run = setup();
+      run(`
+        var setDefault = model.SetDefaultLanguage;
+        model.SetDefaultLanguage = function(lang) {
+          setDefault.call(this, lang);
+          this.CancelAction();
+        };
+      `);
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+      assert.equal(run('languages()'), '2058,1033');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1033);
+    });
+  } else {
+    for (const method of ['StopAnimationPreview', 'checkChangesSize']) {
+      test('slides can retry after an exception in ' + method, () => {
+        const run = setup();
+        run(`
+          api.asc_setDefaultLanguage(1031);
+          var target = '${method}' === 'checkChangesSize' ? api : model;
+          var original = target.${method};
+          target.${method} = function() {
+            target.${method} = original;
+            throw new Error('interrupted');
+          };
+        `);
+        assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+        assert.equal(run('model.proofingActionDepth'), 0);
+        assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+        assert.equal(run('languages()'), '2058,1033');
+        assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+        run('api.Undo()');
+        assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+      });
+    }
+  }
+
   test(kind + ' a lock prevents the whole operation', () => {
     const run = setup();
     const before = run('api.asc_getDefaultLanguage()');

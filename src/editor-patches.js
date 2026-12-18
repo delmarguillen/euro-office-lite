@@ -1459,7 +1459,7 @@
       delete window.AscDesktopEditor.blankLanguage;
       if (!awaited && !window._pendingFileData) {
         try {
-          var language = _eoBlankLanguage();
+          var language = _eoBlankLanguage(docType);
           var b64 = await window.__TAURI__.core.invoke('create_new', { docType: docType, language: language });
           if (!b64) throw new Error('Missing blank document');
           var defaultName = docType === 'cell' ? _t('newSpreadsheet') : docType === 'slide' ? _t('newPresentation') : _t('newDocument');
