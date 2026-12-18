@@ -20,7 +20,7 @@
 // the fields and the twips must be the same as there.
 //
 // Run: node scripts/apply-patches.mjs apply
-//      node scripts/test-web-apps-paragraph-spacing-unit.mjs [path/to/sdkjs [path/to/web-apps]]
+//      node scripts/test-web-apps-paragraph-spacing-unit.mjs [path/to/sdkjs [path/to/web-apps [path/to/previous-sdkjs]]]
 //      node scripts/apply-patches.mjs revert
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -222,7 +222,7 @@ const SESSION = `
   main.getApplication = function () {
     return { getController: function (name) {
       if (name === 'RightMenu') return { updateMetricUnit: function () { panel.updateMetricUnit(); } };
-      if (name === 'Toolbar') return callsOver({ getView: function () { return toolbar; } });
+      if (name === 'Toolbar') return callsOver({ controllers: { pageLayout: layout }, getView: function () { return toolbar; } });
       return nothing();
     } };
   };
@@ -235,6 +235,8 @@ const SESSION = `
     panel = new DE.Views.ParagraphSettings();
     panel.setApi(api);
     toolbar = new DE.Views.Toolbar();
+    // The harness skips localization, including DE.Views.Toolbar.txtAutoText.
+    toolbar.txtAutoText = 'Auto';
     toolbar.applyLayout({ isEdit: true });
     toolbar.updateMetricUnit();
     layout = new DE.Controllers.PageLayout();
@@ -350,8 +352,8 @@ const SESSION = `
   }
 `;
 
-function openSession(from) {
-  const run = openWordEditor(sdkjsRoot);
+function openSession(from, root = sdkjsRoot) {
+  const run = openWordEditor(root);
   run(BROWSER);
   for (const file of LIBRARIES) run(source(file, 'tree'));
   for (const file of COMPONENTS) run(source(file, from));
@@ -580,12 +582,9 @@ same('preference stored separately', patched('[stored["de-settings-unit"], store
 same('open panel switches spacing only', patched('fieldsOf(panel)'), SPLITS[0].shown);
 same('dialog on the same paragraph', patched('fieldsOf(openDialog())'), SPLITS[0].shown);
 
-// Layout converts the already rounded text when units change.
-startIn(upstream, { 'de-settings-unit': String(CM) });
-upstream(`newParagraph(${JSON.stringify(PARAGRAPH)}); refresh(); stored['de-settings-unit'] = '1'; main.unitsChanged();`);
-const before = upstream('fieldsOf(toolbar)');
+// The source of truth is the paragraph, not the rounded spinner text.
 const after = patched('fieldsOf(toolbar)');
-same('Layout spacing matches the original unit switch', [after.before, after.after], [before.before, before.after]);
+same('Layout spacing uses the original millimeters', [after.before, after.after], ['6 pt', '12 pt']);
 same('Layout indents stay in cm', [after.left, after.right], ['1.27 cm', '0.64 cm']);
 
 function selectUnit(unit) {
@@ -599,6 +598,59 @@ same('spacing stays in pt, indents in inches', patched('fieldsOf(panel)'), SPLIT
 applySetting('settings.chSpacingPt.setValue(false)');
 same('spacing follows inches again', patched('fieldsOf(panel)'), upstreamResults[INCH].panel.shown);
 same('option stored off', patched('stored["de-settings-spacing-pt"]'), '0');
+
+for (const unit of [CM, INCH]) {
+  startIn(patched, { 'de-settings-unit': String(unit) });
+  patched(`newParagraph(${JSON.stringify(PARAGRAPH)}); refresh();`);
+  for (const enabled of [true, false, true]) {
+    applySetting(`settings.chSpacingPt.setValue(${enabled})`);
+    patched('refresh()');
+    const shown = patched('fieldsOf(toolbar)');
+    const expected = patched('fieldsOf(panel)');
+    same(`Layout after switching from ${UNIT_NAMES[unit]}, points ${enabled}`,
+      [shown.before, shown.after], [expected.before, expected.after]);
+  }
+  patched(`
+    layout._state.LineSpacingBefore = null;
+    layout._state.LineSpacingAfter = -1;
+    main.unitsChanged();
+  `);
+  same('mixed and automatic spacing survive a unit change',
+    patched('[toolbar.numSpacingBefore.getValue(), toolbar.numSpacingAfter.getNumberValue()]'), ['', -1]);
+}
+
+// Absolute expectations independent of the editor used for the comparison.
+for (const rule of [LEAST, EXACT]) {
+  startIn(patched, { 'de-settings-unit': String(INCH), 'de-settings-spacing-pt': '1' });
+  for (const points of [6, 9.15, 12, 14, 14.5, 15, 18.75, 24, 36]) {
+    const saved = editIn(patched, 'panel', { line: String(points) }, rule).twips;
+    same(`rule ${rule}, ${points} pt in Editor.bin`, saved.line, Math.round(points * 20));
+  }
+}
+
+if (process.argv[4]) {
+  const legacy = openSession('commit', process.argv[4]);
+  startIn(legacy, { 'de-settings-unit': String(PT) });
+  for (const rule of [LEAST, EXACT]) {
+    const saved = legacy(`newParagraph(${JSON.stringify(PARAGRAPH)}, ${rule}); refresh(); save()`);
+    const initial = twipsOf(saved);
+    startIn(patched, { 'de-settings-unit': String(CM) });
+    patched(`
+      doc.RemoveFromContent(0, doc.GetElementsCount(), false);
+      new AscCommonWord.BinaryFileReader(doc, {}).Read(${JSON.stringify(saved)});
+      doc.History.Clear();
+      doc.GetElement(0).Document_SetThisElementCurrent(true);
+      refresh();
+      settings.updateSettings();
+      settings.chSpacingPt.setValue(true);
+      settings.applySettings();
+      main.unitsChanged();
+      api.paraApply(openDialog().getSettings().paragraphProps);
+    `);
+    same('legacy binary retained after toggling and accepting the dialog, rule ' + rule,
+      twipsOf(patched('save()')), initial);
+  }
+}
 
 // Switching the display must not reapply rounded fields to the paragraph.
 for (const rule of [LEAST, EXACT, AUTO]) {

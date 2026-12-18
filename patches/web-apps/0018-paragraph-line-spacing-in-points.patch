@@ -235,3 +235,31 @@ diff --git a/apps/documenteditor/main/locale/zh.json b/apps/documenteditor/main/
    "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "拼写检查",
    "DE.Views.FileMenuPanels.Settings.txtStopMacros": "全部停用",
    "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "禁用全部宏，不显示通知",
+diff --git a/apps/documenteditor/main/app/controller/Main.js b/apps/documenteditor/main/app/controller/Main.js
+--- a/apps/documenteditor/main/app/controller/Main.js
++++ b/apps/documenteditor/main/app/controller/Main.js
+@@ -2946,3 +2946,6 @@
+                 this.getApplication().getController('RightMenu').updateMetricUnit();
+-                this.getApplication().getController('Toolbar').getView().updateMetricUnit();
++                var toolbar = this.getApplication().getController('Toolbar');
++                toolbar.getView().updateMetricUnit();
++                if (toolbar.controllers && toolbar.controllers.pageLayout)
++                    toolbar.controllers.pageLayout.refreshSpacing();
+                 this.appOptions.canPreviewPrint && this.getApplication().getController('Print').getView('PrintWithPreview').updateMetricUnit();
+diff --git a/apps/documenteditor/main/app/controller/PageLayout.js b/apps/documenteditor/main/app/controller/PageLayout.js
+--- a/apps/documenteditor/main/app/controller/PageLayout.js
++++ b/apps/documenteditor/main/app/controller/PageLayout.js
+@@ -321,3 +321,12 @@
+             },
+-
++
++            refreshSpacing: function() {
++                // Unit changes convert rounded text. Redisplay the cached millimeters instead.
++                function display(value) {
++                    if (value == null) return '';
++                    return value < 0 ? value : Common.Utils.Metric.fnRecalcSpacingFromMM(value);
++                }
++                this.toolbar.numSpacingBefore.setValue(display(this._state.LineSpacingBefore), true);
++                this.toolbar.numSpacingAfter.setValue(display(this._state.LineSpacingAfter), true);
++            },
+             ChangeSettingsPara: function(prop) {
