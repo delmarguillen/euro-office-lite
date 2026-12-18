@@ -3,7 +3,7 @@ Origin: own (apply the chosen language to existing text only on request, in the 
 diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 --- a/word/Editor/Paragraph.js
 +++ b/word/Editor/Paragraph.js
-@@ -4604,6 +4604,28 @@
+@@ -4604,6 +4604,36 @@
  };
 +Paragraph.prototype.NeedsProofingLanguage = function(lang)
 +{
@@ -23,7 +23,15 @@ diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 +	language.Val = language.Bidi = language.EastAsia = lang;
 +	this.TextPr.Set_Lang(language);
 +	this.CheckRunContent(function(run) {
-+		run.Set_Lang2(language);
++		// The script setters write before recording their change. Keep the unrecorded value recoverable.
++		var original = run.Pr.Lang.Copy();
++		try {
++			run.Set_Lang2(language);
++		} catch (error) {
++			run.Pr.Lang = original;
++			run.Recalc_CompiledPr(false);
++			throw error;
++		}
 +		return false;
 +	});
 +};
@@ -35,7 +43,7 @@ diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 diff --git a/word/api.js b/word/api.js
 --- a/word/api.js
 +++ b/word/api.js
-@@ -7185,13 +7185,51 @@
+@@ -7185,13 +7185,59 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
  
@@ -74,10 +82,13 @@ diff --git a/word/api.js b/word/api.js
 +			return true;
 +		if (!doc.History.IsOn() || doc.IsActionStarted())
 +			return null;
-+		return doc.History.RunProofingChange(function() {
-+			doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
++		return doc.History.RunProofingChange(function(edit) {
++			var previous = Object.assign({}, doc.Action, {Redraw : Object.assign({}, doc.Action.Redraw)});
 +			try
 +			{
++				doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage, undefined, undefined, undefined, edit);
++				if (!edit.point || edit.point !== doc.History.Points[doc.History.Index])
++					return null;
 +				for (var p = 0; p < paragraphs.length; ++p)
 +					paragraphs[p].ApplyProofingLanguage(Lang);
 +				doc.SetDefaultLanguage(Lang);
@@ -86,12 +97,17 @@ diff --git a/word/api.js b/word/api.js
 +					doc.Recalculate();
 +					doc.UpdateInterface();
 +				}
++				return doc.FinalizeAction(undefined, undefined, edit);
 +			}
-+			catch (error)
++			finally
 +			{
-+				doc.CancelAction();
++				// A failed start, recalculation or interface update may leave the action open.
++				if (edit.point && (doc.Action.Start || doc.Action.UpdateStates))
++				{
++					doc.Action = previous;
++					doc.ResumeRecalculate();
++				}
 +			}
-+			return doc.FinalizeAction() ? true : null;
 +		});
 -	};
 +	};
@@ -99,7 +115,7 @@ diff --git a/word/api.js b/word/api.js
 diff --git a/slide/api.js b/slide/api.js
 --- a/slide/api.js
 +++ b/slide/api.js
-@@ -6796,15 +6796,77 @@
+@@ -6796,15 +6796,62 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
  
@@ -150,37 +166,22 @@ diff --git a/slide/api.js b/slide/api.js
 +			return true;
 +		if (!doc.History.IsOn() || doc.proofingActionDepth)
 +			return null;
-+		return doc.History.RunProofingChange(function() {
-+			var history = doc.History;
-+			var previous = history.Points[history.Index];
-+			var started = false;
-+			var point;
++		return doc.History.RunProofingChange(function(edit) {
++			doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage, undefined, edit);
 +			try
 +			{
-+				doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
-+				started = true;
-+				point = history.Points[history.Index];
++				if (!edit.point || edit.point !== doc.History.Points[doc.History.Index])
++					return null;
 +				for (var p = 0; p < paragraphs.length; ++p)
 +					paragraphs[p].ApplyProofingLanguage(Lang);
 +				doc.SetDefaultLanguage(Lang);
-+				started = false;
-+				doc.FinalizeAction();
-+				return true;
++				edit.applied = true;
 +			}
-+			catch (error)
++			finally
 +			{
-+				// A failed start can already have created a point. Never undo a prior edit.
-+				var current = history.Points[history.Index];
-+				if (current && current !== previous && (!point || current === point))
-+				{
-+					if (!history.Is_LastPointEmpty())
-+						history.UndoLastPoint();
-+					history.RemoveLastPoint();
-+				}
-+				if (started)
-+					doc.FinalizeAction(false);
-+				return null;
++				doc.FinalizeAction(false, false, undefined, edit);
 +			}
++			return true;
 +		});
 +	};
  
@@ -189,26 +190,33 @@ diff --git a/slide/api.js b/slide/api.js
 diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentation.js
 --- a/slide/Editor/Format/Presentation.js
 +++ b/slide/Editor/Format/Presentation.js
-@@ -11206,6 +11206,13 @@
- CPresentation.prototype.StartAction = function (nDescription, additional) {
+@@ -11206,6 +11206,18 @@
+-CPresentation.prototype.StartAction = function (nDescription, additional) {
++CPresentation.prototype.StartAction = function (nDescription, additional, edit) {
 -	this.Create_NewHistoryPoint(nDescription);
 -	this.StopAnimationPreview();
 -	this.Api.sendEvent("asc_onUserActionStart");
 -	this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
-+	this.Create_NewHistoryPoint(nDescription);
++	// Proofing starts its own point after callbacks so their edits remain independent.
++	if (!edit)
++		this.Create_NewHistoryPoint(nDescription);
 +	// IsActionStarted is a stub in slides. Keep proofing out of another edit.
 +	this.proofingActionDepth = (this.proofingActionDepth || 0) + 1;
 +	try {
 +		this.StopAnimationPreview();
++		if (edit) edit.notifyEnd = true;
 +		this.Api.sendEvent("asc_onUserActionStart");
 +		this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
++		if (edit)
++			this.History.Create_NewPoint(nDescription, undefined, edit);
 +	} catch (error) {
 +		this.proofingActionDepth--;
 +		throw error;
 +	}
  };
-@@ -11212,12 +11219,17 @@
- CPresentation.prototype.FinalizeAction = function (isCheckEmptyAction, isCheckLockedAction, additional) {
+@@ -11212,12 +11224,20 @@
+-CPresentation.prototype.FinalizeAction = function (isCheckEmptyAction, isCheckLockedAction, additional) {
++CPresentation.prototype.FinalizeAction = function (isCheckEmptyAction, isCheckLockedAction, additional, edit) {
 -	this.Recalculate();
 -	this.Api.checkChangesSize();
 -	if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
@@ -220,8 +228,10 @@ diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentat
 -	this.Api.sendEvent("asc_onUserActionEnd");
 -	this.Api.getMacroRecorder().addStepData(null, additional, false);
 +	try {
++		if (edit && !edit.applied)
++			return;
 +		this.Recalculate();
-+		this.Api.checkChangesSize();
++		this.Api.checkChangesSize(edit && edit.point);
 +		if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
 +			AscCommon.History.RemoveLastPoint();
 +		} else if (isCheckLockedAction && !this.CanEdit()) {
@@ -232,41 +242,154 @@ diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentat
 +		if (this.proofingActionDepth)
 +			this.proofingActionDepth--;
 +	}
++	if (edit) edit.notifyEnd = false;
 +	this.Api.sendEvent("asc_onUserActionEnd");
 +	this.Api.getMacroRecorder().addStepData(null, additional, false);
  };
 diff --git a/word/Editor/History.js b/word/Editor/History.js
 --- a/word/Editor/History.js
 +++ b/word/Editor/History.js
-@@ -1350,3 +1350,31 @@
+@@ -323,5 +323,5 @@
+ 	 * @returns {boolean}
+ 	 */
+-    Create_NewPoint : function(nDescription, oSelectionState)
++    Create_NewPoint : function(nDescription, oSelectionState, edit)
+     {
+ 		if ( 0 !== this.TurnOffHistory )
+@@ -337,4 +337,12 @@
+
+ 		// Asked first: Set_SavedIndex moves UserSavedIndex down to the current point.
++		if (edit && this.Can_Redo())
++		{
++			edit.index = this.Index;
++			edit.lastState = this.LastState;
++			edit.forceSave = this.ForceSave;
++			this.SaveRedoPoints();
++			edit.saved = true;
++		}
+ 		var bDropsUserSave = this.newPointDropsUserSave();
+ 		if (null !== this.SavedIndex && this.Index < this.SavedIndex)
+@@ -361,4 +369,5 @@
+             Description: nDescription
+         };
++        if (edit) edit.point = this.Points[this.Index];
+
+         // Удаляем ненужные точки
+@@ -1350,3 +1359,52 @@
  };
-+// Creating a point drops redo, even when the edit is later cancelled.
++// Only the point created for this operation may be rolled back.
 +CHistory.prototype.RunProofingChange = function(change)
 +{
-+	if (!this.Can_Redo())
-+		return change();
-+	var index = this.Index;
-+	var lastState = this.LastState;
-+	var forceSave = this.ForceSave;
-+	this.SaveRedoPoints();
++	var edit = {};
 +	var committed = false;
 +	try
 +	{
-+		committed = change() === true;
-+		return committed ? true : null;
++		committed = change(edit) === true;
 +	}
-+	finally
++	catch (error)
 +	{
-+		if (committed || this.Index !== index)
-+			this.StoredData.pop();
-+		else
++		committed = false;
++	}
++	var changes = [];
++	if (!committed && edit.point && this.Points[this.Index] === edit.point)
++	{
++		this.private_UndoPoint(edit.point, changes);
++		this.RemoveLastPoint();
++	}
++	if (edit.saved)
++	{
++		if (!committed && this.Index === edit.index)
 +		{
 +			this.PopRedoPoints();
-+			this.LastState = lastState;
-+			this.ForceSave = forceSave;
-+			this.Document.UpdateUndoRedo();
++			this.LastState = edit.lastState;
++			this.ForceSave = edit.forceSave;
++		}
++		else
++			this.StoredData.pop();
++	}
++	// Restore history before asking the same layout code that may have failed to run again.
++	if (changes.length)
++	{
++		this.Document.SetSelectionState(edit.point.State);
++		try
++		{
++			this.Document.RecalculateByChanges(changes);
++		}
++		catch (error)
++		{
++			// The edit is already undone. Do not retry a failed layout indefinitely.
 +		}
 +	}
++	if (edit.notifyEnd)
++		this.Document.Api.sendEvent("asc_onUserActionEnd");
++	if (!committed)
++		this.Document.UpdateUndoRedo();
++	return committed ? true : null;
 +};
  CHistory.prototype.PopRedoPoints = function()
  {
+diff --git a/word/Editor/Document.js b/word/Editor/Document.js
+--- a/word/Editor/Document.js
++++ b/word/Editor/Document.js
+@@ -1994,11 +1994,12 @@
+  * @param {object} additional
+  */
+-CDocument.prototype.StartAction = function(nDescription, oSelectionState, flags, additional)
+-{
++CDocument.prototype.StartAction = function(nDescription, oSelectionState, flags, additional, edit)
++{
++	if (edit) edit.notifyEnd = true;
+ 	this.sendEvent("asc_onUserActionStart");
+ 	
+ 	let isNewPoint = false;
+ 	if (!this.Action.Start || this.IsMultiplePointAction())
+-		isNewPoint = this.History.Create_NewPoint(nDescription, oSelectionState);
++		isNewPoint = this.History.Create_NewPoint(nDescription, oSelectionState, edit);
+
+ 	if (true === this.Action.Start)
+@@ -2201,5 +2202,5 @@
+  * @returns {boolean} Выполнилось ли действие
+  */
+-CDocument.prototype.FinalizeAction = function(checkEmptyAction, additional)
++CDocument.prototype.FinalizeAction = function(checkEmptyAction, additional, edit)
+ {
+ 	if (!this.IsActionStarted())
+@@ -2278,5 +2279,6 @@
+ 	this.Action.Redraw.End         = undefined;
+ 	this.Action.Additional         = {};
+-	this.Api.checkChangesSize();
++	if (!edit || actionCompleted)
++		this.Api.checkChangesSize(edit && edit.point);
+ 	
+ 	if (this.Action.UpdateStates)
+@@ -2313,4 +2315,5 @@
+ 	this.Action.UpdateStates = false;
+ 	
++	if (edit) edit.notifyEnd = false;
+ 	this.sendEvent("asc_onUserActionEnd");
+ 	this.Api.getMacroRecorder().addStepData(this.Action.Description, additional);
+diff --git a/common/apiBase.js b/common/apiBase.js
+--- a/common/apiBase.js
++++ b/common/apiBase.js
+@@ -1752,5 +1752,5 @@
+ 		}
+ 	};
+-	baseEditorsApi.prototype.checkChangesSize = function() {
++	baseEditorsApi.prototype.checkChangesSize = function(proofingPoint) {
+ 		if (0 === this.maxChangesSize) {
+ 			return;
+@@ -1759,4 +1759,5 @@
+ 		let localSize = AscCommon.History.GetLocalChangesSize ? AscCommon.History.GetLocalChangesSize() : 0;
+ 		let serverSize = api.CoAuthoringApi.get_serverChangesSize();
++		let history = AscCommon.History;
+ 		if (localSize + serverSize > api.maxChangesSize) {
+ 			api.asc_stopSaving();
+@@ -1764,5 +1765,7 @@
+ 				function(can) {
+ 					if (can) {
+-						api.asc_Undo ? api.asc_Undo() : api.Undo();
++						// The answer may arrive after the user has made another edit.
++						if (!proofingPoint || (history === AscCommon.History && history.Points[history.Index] === proofingPoint))
++							api.asc_Undo ? api.asc_Undo() : api.Undo();
+ 					} else {
+ 						api.setViewModeDisconnect(true);

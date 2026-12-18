@@ -230,6 +230,153 @@ for (const kind of ['word', 'slide']) {
     }
   }
 
+  function historyState(run) {
+    return run('JSON.stringify([api.asc_getDefaultLanguage(), languages(), runs[0].Pr.Lang.Bidi, runs[0].Pr.Lang.EastAsia, runs[0].Pr.Bold, model.History.Index, model.History.Can_Redo(), model.History.SavedIndex, model.History.UserSavedIndex, model.History.ForceSave, model.History.StoredData.length])');
+  }
+
+  function prepareRedo() {
+    const run = setup();
+    run(`
+      runs[0].Set_Lang_Bidi(1025);
+      runs[0].Set_Lang_EastAsia(1041);
+      api.asc_setDefaultLanguage(1031);
+      model.History.Reset_SavedIndex(true);
+      api.Undo();
+    `);
+    return run;
+  }
+
+  const interruptions = [
+    ['runs[0]', 'private_IsCollPrChangeMine'],
+    ['api', 'checkChangesSize'],
+  ];
+  if (kind === 'word') {
+    interruptions.push(['api.getMacroRecorder()', 'addStepData'], ['model', 'private_Recalculate'], ['model', 'private_UpdateInterface']);
+  }
+  for (const [object, method] of interruptions) {
+    test(kind + ' restores the saved point and can retry after ' + method + ' fails', () => {
+      const run = prepareRedo();
+      const before = historyState(run);
+      run(`
+        var target = ${object};
+        var original = target.${method};
+        target.${method} = function() {
+          target.${method} = original;
+          throw new Error('interrupted');
+        };
+      `);
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+      assert.equal(historyState(run), before);
+      if (kind === 'word') {
+        assert.equal(run('model.Action.Start || model.Action.UpdateStates || model.RecalcInfo.Paused'), false);
+      } else {
+        assert.equal(run('model.proofingActionDepth'), 0);
+      }
+      run('api.Redo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+      assert.equal(run('api.asc_setDefaultLanguage(1040, true)'), true);
+      run('api.Undo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+      assert.equal(run('languages()'), '2058,1033');
+    });
+  }
+
+  for (const abort of [true, false]) {
+    test(kind + ' keeps a separate edit made by a start callback, abort=' + abort, () => {
+      const run = setup();
+      run(`
+        var send = api.sendEvent;
+        api.sendEvent = function(name) {
+          if (name === 'asc_onUserActionStart') {
+            api.sendEvent = send;
+            model.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
+            runs[0].SetBold(false);
+            model.FinalizeAction();
+            if (${abort}) throw new Error('after the other edit');
+          }
+          return send.apply(this, arguments);
+        };
+      `);
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), abort ? null : true);
+      assert.equal(run('runs[0].Pr.Bold'), false);
+      if (!abort) run('api.Undo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1033);
+      assert.equal(run('languages()'), '2058,1033');
+      assert.equal(run('runs[0].Pr.Bold'), false);
+      run('api.Undo()');
+      assert.equal(run('runs[0].Pr.Bold'), true);
+      assert.equal(run('model.History.Can_Undo()'), false);
+    });
+  }
+
+  function sizeLimit() {
+    const run = setup();
+    run(`
+      api.asc_setDefaultLanguage(1031);
+      api.maxChangesSize = 1;
+      api.CoAuthoringApi.get_serverChangesSize = () => 2;
+      var confirmSize, send = api.sendEvent;
+      api.sendEvent = function(name, type, answer) {
+        if (name === 'asc_onConfirmAction') {
+          confirmSize = answer;
+          return;
+        }
+        return send.apply(this, arguments);
+      };
+    `);
+    return run;
+  }
+
+  test(kind + ' never asks to undo the preceding edit after proofing fails', () => {
+    const run = sizeLimit();
+    run("paragraphs[1].ApplyProofingLanguage = () => { throw new Error('interrupted'); }");
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+    assert.equal(run('typeof confirmSize'), 'undefined');
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+  });
+
+  for (const intervening of [false, true]) {
+    test(kind + ' size confirmation only undoes its own edit, intervening=' + intervening, () => {
+      const run = sizeLimit();
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+      run('api.maxChangesSize = 0');
+      if (intervening) run('api.asc_setDefaultLanguage(1040)');
+      run('confirmSize(true)');
+      assert.equal(run('api.asc_getDefaultLanguage()'), intervening ? 1040 : 1031);
+      assert.equal(run('languages()'), intervening ? '1036,1036' : '2058,1033');
+    });
+  }
+
+  if (kind === 'word') {
+    test('redo is restored before repainting after a failed document action', () => {
+      const run = prepareRedo();
+      const before = historyState(run);
+      run(`
+        var recalc = model.private_Recalculate;
+        var refresh = model.RecalculateByChanges;
+        var attempts = 0;
+        model.private_Recalculate = model.RecalculateByChanges = function() {
+          attempts++;
+          throw new Error('layout unavailable');
+        };
+      `);
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+      run('model.private_Recalculate = recalc; model.RecalculateByChanges = refresh');
+      assert.equal(run('attempts >= 2'), true);
+      assert.equal(historyState(run), before);
+      run('api.Redo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+    });
+  }
+
+  test(kind + ' a stale size confirmation cannot undo a replacement at the same index', () => {
+    const run = sizeLimit();
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+    run('api.maxChangesSize = 0; api.Undo(); api.asc_setDefaultLanguage(1040); confirmSize(true)');
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1040);
+    assert.equal(run('languages()'), '2058,1033');
+  });
+
   test(kind + ' a lock prevents the whole operation', () => {
     const run = setup();
     const before = run('api.asc_getDefaultLanguage()');
