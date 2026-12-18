@@ -336,6 +336,33 @@ async function awaitedDocument(state) {
   page.bridge.stopTimers();
 }
 
+for (const failure of ['create_new', 'x2t-stopped', 'empty response', 'unsaved_document_extension']) {
+  const page = await loadPage();
+  const openEditor = loadOpenEditor(page);
+  const core = page.bridge.sandbox.__TAURI__.core;
+  const invoke = core.invoke;
+  core.invoke = async (command, args) => {
+    if (command === failure) throw new Error('template unavailable');
+    if (failure === 'x2t-stopped' && command === 'create_new') throw new Error('x2t-stopped');
+    if (failure === 'empty response' && command === 'create_new') return '';
+    return invoke(command, args);
+  };
+  page.bridge.run("_eoShowOpening('Creating');");
+  const opening = openEditor('cell');
+  await sleep(20);
+  check(results, 'failed blank at ' + failure + ' shows one error and leaves the start screen usable',
+    page.messages.length === 1 && page.messages[0].text === page.t('createFailedMsg')
+      && !page.created.length && !page.startHidden() && !page.opening() && !page.startInert()
+      && !page.bridge.sandbox._pendingFileData && !page.bridge.sandbox.AscDesktopEditor.blankLanguage);
+  for (const message of page.messages) message.close();
+  await opening;
+  core.invoke = invoke;
+  await openEditor('word');
+  check(results, 'retry after ' + failure + ' opens just the requested template',
+    page.created.length === 1 && page.bridge.sandbox._pendingFileData.data === BYTES);
+  page.bridge.stopTimers();
+}
+
 for (const [type, ui, system, expected] of [
   ['word', 'es', 'es-MX', 'es-MX'],
   ['word', 'es', 'en-US', 'es-ES'],

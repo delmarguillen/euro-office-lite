@@ -1461,15 +1461,19 @@
         try {
           var language = _eoBlankLanguage();
           var b64 = await window.__TAURI__.core.invoke('create_new', { docType: docType, language: language });
-          if (docType === 'cell') window.AscDesktopEditor.blankLanguage = language;
+          if (!b64) throw new Error('Missing blank document');
           var defaultName = docType === 'cell' ? _t('newSpreadsheet') : docType === 'slide' ? _t('newPresentation') : _t('newDocument');
           // The blank it started from, in the format of Settings.
           var ext = await window.__TAURI__.core.invoke('unsaved_document_extension');
+          if (docType === 'cell') window.AscDesktopEditor.blankLanguage = language;
           window._pendingFileData = {
             data: b64, path: null, name: defaultName, sourceName: ext ? 'blank.' + ext : null
           };
         } catch(e) {
-          window._eoLog('[EO] create_new failed: ' + (e.message || e));
+          window._eoLog('[EO] create_new failed: ' + (e && e.message || e));
+          window._eoOpenPhases.end();
+          window._eoHideOpening();
+          return _eoShowOpenFailure('createFailedMsg');
         }
       }
       window.AscDesktopEditor._currentDocType = docType;
