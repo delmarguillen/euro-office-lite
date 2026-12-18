@@ -13,6 +13,7 @@ on:
       - 'patches/**'
       - 'scripts/apply-patches.mjs'
       - 'scripts/test-sdkjs-*.mjs'
+      - 'scripts/test-web-apps-*.mjs'
       - 'scripts/sdkjs-qunit.mjs'
       - 'ci/sdkjs-qunit/**'
       - 'src/sdkjs'
@@ -50,6 +51,7 @@ on:
       - 'patches/**'
       - 'scripts/apply-patches.mjs'
       - 'scripts/test-sdkjs-*.mjs'
+      - 'scripts/test-web-apps-*.mjs'
       - 'scripts/sdkjs-qunit.mjs'
       - 'ci/sdkjs-qunit/**'
       - 'src/sdkjs'
@@ -459,6 +461,12 @@ jobs:
 
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
+
+      - name: Proofing languages
+        run: |
+          node scripts/test-web-apps-proofing-language-order.mjs
+          node scripts/test-web-apps-proofing-dialog.mjs
+          node scripts/test-sdkjs-proofing-language.mjs
 
       - name: Bridge tests
         run: |

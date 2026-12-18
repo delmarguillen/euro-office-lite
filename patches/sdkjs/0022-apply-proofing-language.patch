@@ -1,0 +1,143 @@
+Origin: own (apply the chosen language to existing text only on request, in the same history point)
+
+diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
+--- a/word/Editor/Paragraph.js
++++ b/word/Editor/Paragraph.js
+@@ -4604,6 +4604,19 @@
+ };
++Paragraph.prototype.ApplyProofingLanguage = function(lang)
++{
++	var previous = this.IsApplyToAll();
++	this.SetApplyToAll(true);
++	try
++	{
++		this.Add(new AscCommonWord.ParaTextPr({Lang : {Val : lang}}));
++	}
++	finally
++	{
++		this.SetApplyToAll(previous);
++	}
++};
+ /**
+  * Добавляем новый элемент к содержимому параграфа (на текущую позицию)
+  */
+ Paragraph.prototype.Add = function(Item)
+ {
+diff --git a/word/api.js b/word/api.js
+--- a/word/api.js
++++ b/word/api.js
+@@ -7185,13 +7185,42 @@
+             window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
+     };
+
+-	asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang)
+-	{
+-		if (false === this.WordControl.m_oLogicDocument.Document_Is_SelectionLocked(AscCommon.changestype_Document_SectPr))
+-		{
+-			this.WordControl.m_oLogicDocument.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
+-			this.WordControl.m_oLogicDocument.SetDefaultLanguage(Lang);
+-			this.WordControl.m_oLogicDocument.FinalizeAction();
+-		}
++	asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang, applyAll)
++	{
++		var doc = this.WordControl.m_oLogicDocument;
++		var paragraphs = [];
++		if (doc.Document_Is_SelectionLocked(AscCommon.changestype_Document_SectPr))
++			return false;
++		if (applyAll === true)
++		{
++			if (doc.IsFillingFormMode() || doc.GetAllContentControls().some(function(control) {
++				return !control.CanBeEdited();
++			}))
++				return false;
++			paragraphs = doc.GetAllParagraphs();
++			if (doc.Document_Is_SelectionLocked(AscCommon.changestype_None, {
++				Type : AscCommon.changestype_2_ElementsArray_and_Type,
++				Elements : paragraphs,
++				CheckType : AscCommon.changestype_Paragraph_TextProperties
++			}))
++				return false;
++		}
++		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
++		try
++		{
++			for (var p = 0; p < paragraphs.length; ++p)
++				paragraphs[p].ApplyProofingLanguage(Lang);
++			doc.SetDefaultLanguage(Lang);
++			if (applyAll === true)
++			{
++				doc.Recalculate();
++				doc.UpdateInterface();
++			}
++		}
++		finally
++		{
++			doc.FinalizeAction();
++		}
++		return true;
+-	};
++	};
+
+diff --git a/slide/api.js b/slide/api.js
+--- a/slide/api.js
++++ b/slide/api.js
+@@ -6796,15 +6796,50 @@
+             window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
+     };
+
+-    asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang)
+-    {
+-        if (false === this.WordControl.m_oLogicDocument.Document_Is_SelectionLocked(AscCommon.changestype_PresDefaultLang))
+-        {
+-			this.WordControl.m_oLogicDocument.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
+-            this.WordControl.m_oLogicDocument.SetDefaultLanguage(Lang);
+-			this.WordControl.m_oLogicDocument.FinalizeAction();
+-        }
+-    };
++    asc_docs_api.prototype.asc_setDefaultLanguage = function(Lang, applyAll)
++	{
++		var doc = this.WordControl.m_oLogicDocument;
++		var paragraphs = [];
++		if (doc.Document_Is_SelectionLocked(AscCommon.changestype_PresDefaultLang))
++			return false;
++		if (applyAll === true)
++		{
++			function collect(shape)
++			{
++				if ((shape.Lock && shape.Lock.Is_Locked()) || (shape.getNoTextEdit && shape.getNoTextEdit()))
++					return false;
++				if (shape.spTree)
++					return shape.spTree.every(collect);
++				if (shape.graphicObject && shape.graphicObject.GetAllParagraphs)
++					shape.graphicObject.GetAllParagraphs({All : true}, paragraphs);
++				else if (shape.handleAllContents)
++					shape.handleAllContents(function(content) {
++						content.GetAllParagraphs({All : true}, paragraphs);
++					});
++				return true;
++			}
++			for (var i = 0; i < doc.Slides.length; ++i)
++			{
++				var slide = doc.Slides[i];
++				if (slide.deleteLock.Lock.Is_Locked() || !slide.cSld.spTree.every(collect))
++					return false;
++				if (slide.notesShape && !collect(slide.notesShape))
++					return false;
++			}
++		}
++		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
++		try
++		{
++			for (var p = 0; p < paragraphs.length; ++p)
++				paragraphs[p].ApplyProofingLanguage(Lang);
++			doc.SetDefaultLanguage(Lang);
++		}
++		finally
++		{
++			doc.FinalizeAction();
++		}
++		return true;
++	};
+
+     asc_docs_api.prototype.asc_getDefaultLanguage = function()
+     {

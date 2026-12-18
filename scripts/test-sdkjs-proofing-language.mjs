@@ -1,0 +1,100 @@
+// Drive the actual desktop APIs. A change to the default must leave direct
+// language formatting alone unless the user checks the additional option.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { installDesktopApp } from './sdkjs-desktop-test-harness.mjs';
+import { openSlideEditor, openWordEditor } from './sdkjs-word-test-harness.mjs';
+
+const root = process.argv[2];
+const word = `
+  addParagraph('Hola');
+  addParagraph('Hello');
+  recalculate();
+  var paragraphs = doc.GetAllParagraphs();
+  var model = doc;
+`;
+const slide = `
+  var paragraphs = [];
+  var model = presentation;
+  // There is no thumbnail canvas in the headless editor.
+  presentation.SendThemesThumbnails = function() {};
+  presentation.DrawingDocument.UpdateThumbnailsAttack = function() {};
+  for (var text of ['Hola', 'Hello']) {
+    presentation.addNextSlide(0);
+    var track = new AscFormat.NewShapeTrack('rect', 0, 0, AscFormat.GetDefaultTheme(), null, null, null, 0);
+    track.track({}, 100, 100);
+    var shape = track.getShape(false, AscTest.DrawingDocument, null);
+    shape.setBDeleted(false);
+    shape.setParent(presentation.GetCurrentSlide());
+    shape.addToDrawingObjects();
+    shape.setNvSpPr(new AscFormat.UniNvPr());
+    shape.setTxBody(AscFormat.CreateTextBodyFromString(text, AscTest.DrawingDocument, shape));
+    shape.recalculate();
+    paragraphs.push(shape.getDocContent().Content[0]);
+  }
+`;
+
+for (const kind of ['word', 'slide']) {
+  const open = kind === 'word' ? openWordEditor : openSlideEditor;
+  function setup() {
+    const run = open(root, { desktop: true });
+    installDesktopApp(run, kind);
+    run((kind === 'word' ? word : slide) + `
+      var runs = paragraphs.map(function(p) { return p.Content[0]; });
+      runs[0].Set_Lang_Val(2058);
+      runs[1].Set_Lang_Val(1033);
+      runs[0].SetBold(true);
+      function languages() { return runs.map(function(r) { return r.Pr.Lang.Val; }).join(','); }
+      AscCommon.History.Clear();
+      api.CheckChangedDocument();
+    `);
+    assert.equal(run('languages()'), '2058,1033');
+    return run;
+  }
+
+  test(kind + ' changes only the default unless explicitly selected', () => {
+    const run = setup();
+    run('api.asc_setDefaultLanguage(1036)');
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1036);
+    assert.equal(run('languages()'), '2058,1033');
+    run('api.asc_setDefaultLanguage(1036, true)');
+    assert.equal(run('languages()'), '1036,1036');
+  });
+
+  test(kind + ' changes both languages as one undoable edit', () => {
+    const run = setup();
+    const before = run('api.asc_getDefaultLanguage()');
+    run('api.asc_setDefaultLanguage(1036, true)');
+    assert.equal(run('languages()'), '1036,1036');
+    assert.equal(run('runs[0].Pr.Bold'), true);
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1036);
+    run('api.Undo()');
+    assert.equal(run('languages()'), '2058,1033');
+    assert.equal(run('api.asc_getDefaultLanguage()'), before);
+    run('api.Redo()');
+    assert.equal(run('languages()'), '1036,1036');
+    assert.equal(run('api.asc_getDefaultLanguage()'), 1036);
+  });
+
+  test(kind + ' a lock prevents the whole operation', () => {
+    const run = setup();
+    const before = run('api.asc_getDefaultLanguage()');
+    run('model.Document_Is_SelectionLocked = function() { return true; }');
+    run('api.asc_setDefaultLanguage(1036, true)');
+    assert.equal(run('languages()'), '2058,1033');
+    assert.equal(run('api.asc_getDefaultLanguage()'), before);
+  });
+
+  test(kind + ' a protected part leaves the rest of the text unchanged', () => {
+    const run = setup();
+    const before = run('api.asc_getDefaultLanguage()');
+    if (kind === 'word') {
+      run('doc.GetAllContentControls = () => [{ CanBeEdited: () => false }]');
+    } else {
+      run('shape.getNoTextEdit = () => true');
+    }
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), false);
+    assert.equal(run('languages()'), '2058,1033');
+    assert.equal(run('api.asc_getDefaultLanguage()'), before);
+  });
+}

@@ -1,0 +1,355 @@
+Origin: own (let users explicitly replace language assignments in the document language dialog)
+
+diff --git a/apps/common/main/lib/controller/ReviewChanges.js b/apps/common/main/lib/controller/ReviewChanges.js
+--- a/apps/common/main/lib/controller/ReviewChanges.js
++++ b/apps/common/main/lib/controller/ReviewChanges.js
+@@ -1115,10 +1115,11 @@
+             (new Common.Views.LanguageDialog({
+                 languages: me.langs,
+                 current: me.api.asc_getDefaultLanguage(),
+-                handler: function(result, value) {
++                handler: function(result, value, applyAll) {
+                     if (result=='ok') {
+                         var record = _.findWhere(me.langs, {'value':value});
+-                        record && me.api.asc_setDefaultLanguage(record.code);
++                        if (record)
++                            return me.api.asc_setDefaultLanguage(record.code, applyAll);
+                     }
+                 }
+             })).show();
+diff --git a/apps/common/main/lib/view/LanguageDialog.js b/apps/common/main/lib/view/LanguageDialog.js
+--- a/apps/common/main/lib/view/LanguageDialog.js
++++ b/apps/common/main/lib/view/LanguageDialog.js
+@@ -50,8 +50,9 @@
+         '</div>' +
+         '<div class="input-row" id="id-document-language">' +
+         '</div>' +
++        '<div class="input-row" id="id-apply-all-languages"></div>' +
+         '<div class="input-row" style="height: auto; margin-top: 10px;">' +
+-        '<label class="light" style="white-space: normal;"><%= scope %></label>' +
++        '<label class="light language-scope" aria-live="polite" style="white-space: normal;"><%= scope %></label>' +
+         '</div>' +
+         '</div>',
+
+@@ -119,13 +120,21 @@
+         this.onLangSelect(this.cmbLanguage, this.cmbLanguage.getSelectedRecord());
+
+         var me = this;
++        this.applyAll = new Common.UI.CheckBox({
++            el: $window.find('#id-apply-all-languages'),
++            labelText: this.textApplyAll,
++            checked: false
++        });
++        this.applyAll.on('change', function(box) {
++            $window.find('.language-scope').text(box.isChecked() ? me.textReplaceLanguages : me.textScope);
++        });
+         setTimeout(function(){
+             me.cmbLanguage.focus();
+         }, 100);
+     },
+
+     getFocusedComponents: function() {
+-        return [this.cmbLanguage].concat(this.getFooterButtons());
++        return [this.cmbLanguage, this.applyAll].concat(this.getFooterButtons());
+     },
+
+     getDefaultFocusableComponent: function () {
+@@ -140,10 +149,17 @@
+     },
+
+     onBtnClick: function(event) {
++        this.submitLanguage(event.currentTarget.attributes['result'].value);
++    },
++
++    submitLanguage: function(result) {
+         if (this.options.handler) {
+-            this.options.handler.call(this, event.currentTarget.attributes['result'].value, this.cmbLanguage.getValue());
++            var accepted = this.options.handler.call(this, result, this.cmbLanguage.getValue(), this.applyAll.isChecked());
++            if (accepted === false) {
++                this.getChild().find('.language-scope').text(this.textLanguageLocked);
++                return;
++            }
+         }
+-
+         this.close();
+     },
+
+@@ -153,14 +169,13 @@
+     },
+
+     onPrimary: function() {
+-        if (this.options.handler) {
+-            this.options.handler.call(this, 'ok', this.cmbLanguage.getValue());
+-        }
+-
+-        this.close();
++        this.submitLanguage('ok');
+         return false;
+     },
+
++    textApplyAll: 'Apply to all text',
++    textReplaceLanguages: 'This replaces existing language assignments throughout the text.',
++    textLanguageLocked: 'The language cannot be changed for protected text.',
+     labelSelect     : 'Select document language',
+     textScope       : 'Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.'
+     }, Common.Views.LanguageDialog || {}))
+diff --git a/apps/documenteditor/main/locale/de.json b/apps/documenteditor/main/locale/de.json
+--- a/apps/documenteditor/main/locale/de.json
++++ b/apps/documenteditor/main/locale/de.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Größe der Tabelle",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Zelle teilen",
+   "Common.Views.LanguageDialog.labelSelect": "Sprache des Dokuments wählen",
++  "Common.Views.LanguageDialog.textApplyAll": "Auf den gesamten Text anwenden",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Ersetzt auch bereits zugewiesene Sprachen im gesamten Text.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Die Sprache kann für geschützten Text nicht geändert werden.",
+   "Common.Views.LanguageDialog.textScope": "Gilt für neuen Text und für Text ohne eigene Sprache. Um die Sprache von vorhandenem Text zu ändern, markieren Sie ihn und wählen Sie in der Statusleiste eine Sprache.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Geben Sie eine Eingabeaufforderung für die Abfrage ein",
+   "Common.Views.MacrosAiDialog.textCreate": "Erstellen",
+diff --git a/apps/documenteditor/main/locale/en.json b/apps/documenteditor/main/locale/en.json
+--- a/apps/documenteditor/main/locale/en.json
++++ b/apps/documenteditor/main/locale/en.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Table size",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Split cell",
+   "Common.Views.LanguageDialog.labelSelect": "Select document language",
++  "Common.Views.LanguageDialog.textApplyAll": "Apply to all text",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "This replaces existing language assignments throughout the text.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "The language cannot be changed for protected text.",
+   "Common.Views.LanguageDialog.textScope": "Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Input a prompt for the query",
+   "Common.Views.MacrosAiDialog.textCreate": "Create",
+diff --git a/apps/documenteditor/main/locale/es.json b/apps/documenteditor/main/locale/es.json
+--- a/apps/documenteditor/main/locale/es.json
++++ b/apps/documenteditor/main/locale/es.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamaño de tabla",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir celda",
+   "Common.Views.LanguageDialog.labelSelect": "Seleccionar el idioma del documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Aplicar a todo el texto",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Se reemplazarán los idiomas ya asignados a cada parte del texto.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "No se puede cambiar el idioma de texto protegido.",
+   "Common.Views.LanguageDialog.textScope": "Se aplica al texto nuevo y al texto que no tiene un idioma propio. Para cambiar el idioma de un texto existente, selecciónelo y elija un idioma en la barra de estado.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Introduzca un prompt para la consulta",
+   "Common.Views.MacrosAiDialog.textCreate": "Crear",
+diff --git a/apps/documenteditor/main/locale/fr.json b/apps/documenteditor/main/locale/fr.json
+--- a/apps/documenteditor/main/locale/fr.json
++++ b/apps/documenteditor/main/locale/fr.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Taille du tableau",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Fractionner la cellule",
+   "Common.Views.LanguageDialog.labelSelect": "Sélectionner la langue du document",
++  "Common.Views.LanguageDialog.textApplyAll": "Appliquer à tout le texte",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Les langues déjà attribuées aux différentes parties du texte seront remplacées.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Impossible de modifier la langue du texte protégé.",
+   "Common.Views.LanguageDialog.textScope": "S'applique au nouveau texte et au texte qui n'a pas de langue propre. Pour changer la langue d'un texte existant, sélectionnez-le et choisissez une langue dans la barre d'état.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Saisissez le texte de la requête",
+   "Common.Views.MacrosAiDialog.textCreate": "Créer",
+diff --git a/apps/documenteditor/main/locale/it.json b/apps/documenteditor/main/locale/it.json
+--- a/apps/documenteditor/main/locale/it.json
++++ b/apps/documenteditor/main/locale/it.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Dimensione della tabella",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividi cella",
+   "Common.Views.LanguageDialog.labelSelect": "Seleziona lingua del documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Applica a tutto il testo",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Le lingue già assegnate alle varie parti del testo verranno sostituite.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Non è possibile modificare la lingua del testo protetto.",
+   "Common.Views.LanguageDialog.textScope": "Si applica al testo nuovo e al testo senza una lingua propria. Per cambiare la lingua di un testo esistente, selezionarlo e scegliere una lingua nella barra di stato.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Immetti un prompt per la query",
+   "Common.Views.MacrosAiDialog.textCreate": "Crea",
+diff --git a/apps/documenteditor/main/locale/ja.json b/apps/documenteditor/main/locale/ja.json
+--- a/apps/documenteditor/main/locale/ja.json
++++ b/apps/documenteditor/main/locale/ja.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "テーブルのサイズ",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "セルを分割",
+   "Common.Views.LanguageDialog.labelSelect": "ドキュメントの言語の選択",
++  "Common.Views.LanguageDialog.textApplyAll": "すべてのテキストに適用",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "テキストの各部分に設定されている言語も置き換えます。",
++  "Common.Views.LanguageDialog.textLanguageLocked": "保護されたテキストの言語は変更できません。",
+   "Common.Views.LanguageDialog.textScope": "新しいテキストと、言語が指定されていないテキストに適用されます。既存のテキストの言語を変更するには、そのテキストを選択してステータスバーで言語を選択してください。",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "クエリのプロンプトを入力してください",
+   "Common.Views.MacrosAiDialog.textCreate": "作成",
+diff --git a/apps/documenteditor/main/locale/pt.json b/apps/documenteditor/main/locale/pt.json
+--- a/apps/documenteditor/main/locale/pt.json
++++ b/apps/documenteditor/main/locale/pt.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamanho da tabela",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir célula",
+   "Common.Views.LanguageDialog.labelSelect": "Selecionar idioma do documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Aplicar a todo o texto",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Os idiomas já atribuídos às diferentes partes do texto serão substituídos.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Não é possível alterar o idioma de texto protegido.",
+   "Common.Views.LanguageDialog.textScope": "Aplica-se ao texto novo e ao texto sem idioma próprio. Para alterar o idioma de um texto existente, selecione-o e escolha um idioma na barra de status.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Insira um prompt para a consulta",
+   "Common.Views.MacrosAiDialog.textCreate": "Criar",
+diff --git a/apps/documenteditor/main/locale/ru.json b/apps/documenteditor/main/locale/ru.json
+--- a/apps/documenteditor/main/locale/ru.json
++++ b/apps/documenteditor/main/locale/ru.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Размер таблицы",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Разделить ячейку",
+   "Common.Views.LanguageDialog.labelSelect": "Выбрать язык документа",
++  "Common.Views.LanguageDialog.textApplyAll": "Применить ко всему тексту",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Языки, назначенные отдельным частям текста, будут заменены.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Нельзя изменить язык защищённого текста.",
+   "Common.Views.LanguageDialog.textScope": "Применяется к новому тексту и к тексту без собственного языка. Чтобы изменить язык существующего текста, выделите его и выберите язык в строке состояния.",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "Введите текст запроса",
+   "Common.Views.MacrosAiDialog.textCreate": "Создать",
+diff --git a/apps/documenteditor/main/locale/uk.json b/apps/documenteditor/main/locale/uk.json
+--- a/apps/documenteditor/main/locale/uk.json
++++ b/apps/documenteditor/main/locale/uk.json
+@@ -417,6 +417,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Розмір таблиці",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Розділити комірки",
+   "Common.Views.LanguageDialog.labelSelect": "Виберіть мову документа",
++  "Common.Views.LanguageDialog.textApplyAll": "Застосувати до всього тексту",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Мови, призначені окремим частинам тексту, буде замінено.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Не можна змінити мову захищеного тексту.",
+   "Common.Views.LanguageDialog.textScope": "Застосовується до нового тексту й до тексту без власної мови. Щоб змінити мову наявного тексту, виділіть його й виберіть мову в рядку стану.",
+   "Common.Views.MacrosAiDialog.textCreate": "Створити",
+   "Common.Views.MacrosDialog.textAutostart": "Автоматичний старт",
+diff --git a/apps/documenteditor/main/locale/zh.json b/apps/documenteditor/main/locale/zh.json
+--- a/apps/documenteditor/main/locale/zh.json
++++ b/apps/documenteditor/main/locale/zh.json
+@@ -972,6 +972,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表格大小",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "拆分单元格",
+   "Common.Views.LanguageDialog.labelSelect": "选择文档语言",
++  "Common.Views.LanguageDialog.textApplyAll": "应用于所有文本",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "这将替换已为各部分文本设置的语言。",
++  "Common.Views.LanguageDialog.textLanguageLocked": "无法更改受保护文本的语言。",
+   "Common.Views.LanguageDialog.textScope": "适用于新文本以及没有指定语言的文本。要更改现有文本的语言，请选中该文本，然后在状态栏中选择语言。",
+   "Common.Views.MacrosAiDialog.textAreaPlaceholder": "输入查询提示",
+   "Common.Views.MacrosAiDialog.textCreate": "创建",
+diff --git a/apps/presentationeditor/main/locale/de.json b/apps/presentationeditor/main/locale/de.json
+--- a/apps/presentationeditor/main/locale/de.json
++++ b/apps/presentationeditor/main/locale/de.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Größe der Tabelle",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Zelle teilen",
+   "Common.Views.LanguageDialog.labelSelect": "Sprache des Dokuments wählen",
++  "Common.Views.LanguageDialog.textApplyAll": "Auf den gesamten Text anwenden",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Ersetzt auch bereits zugewiesene Sprachen im gesamten Text.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Die Sprache kann für geschützten Text nicht geändert werden.",
+   "Common.Views.LanguageDialog.textScope": "Gilt für neuen Text und für Text ohne eigene Sprache. Um die Sprache von vorhandenem Text zu ändern, markieren Sie ihn und wählen Sie in der Statusleiste eine Sprache.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Aufzählung",
+   "Common.Views.ListSettingsDialog.textFromFile": "Aus einer Datei",
+diff --git a/apps/presentationeditor/main/locale/en.json b/apps/presentationeditor/main/locale/en.json
+--- a/apps/presentationeditor/main/locale/en.json
++++ b/apps/presentationeditor/main/locale/en.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Table size",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Split cell",
+   "Common.Views.LanguageDialog.labelSelect": "Select document language",
++  "Common.Views.LanguageDialog.textApplyAll": "Apply to all text",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "This replaces existing language assignments throughout the text.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "The language cannot be changed for protected text.",
+   "Common.Views.LanguageDialog.textScope": "Applies to new text and to text without a language of its own. To change the language of existing text, select it and choose a language in the status bar.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Bulleted",
+   "Common.Views.ListSettingsDialog.textFromFile": "From file",
+diff --git a/apps/presentationeditor/main/locale/es.json b/apps/presentationeditor/main/locale/es.json
+--- a/apps/presentationeditor/main/locale/es.json
++++ b/apps/presentationeditor/main/locale/es.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamaño de la tabla",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir celda",
+   "Common.Views.LanguageDialog.labelSelect": "Seleccionar el idioma del documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Aplicar a todo el texto",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Se reemplazarán los idiomas ya asignados a cada parte del texto.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "No se puede cambiar el idioma de texto protegido.",
+   "Common.Views.LanguageDialog.textScope": "Se aplica al texto nuevo y al texto que no tiene un idioma propio. Para cambiar el idioma de un texto existente, selecciónelo y elija un idioma en la barra de estado.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Con viñetas",
+   "Common.Views.ListSettingsDialog.textFromFile": "Desde archivo",
+diff --git a/apps/presentationeditor/main/locale/fr.json b/apps/presentationeditor/main/locale/fr.json
+--- a/apps/presentationeditor/main/locale/fr.json
++++ b/apps/presentationeditor/main/locale/fr.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Taille du tableau",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Fractionner la cellule",
+   "Common.Views.LanguageDialog.labelSelect": "Sélectionner la langue du document",
++  "Common.Views.LanguageDialog.textApplyAll": "Appliquer à tout le texte",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Les langues déjà attribuées aux différentes parties du texte seront remplacées.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Impossible de modifier la langue du texte protégé.",
+   "Common.Views.LanguageDialog.textScope": "S'applique au nouveau texte et au texte qui n'a pas de langue propre. Pour changer la langue d'un texte existant, sélectionnez-le et choisissez une langue dans la barre d'état.",
+   "Common.Views.ListSettingsDialog.textBulleted": "À puces",
+   "Common.Views.ListSettingsDialog.textFromFile": "À partir du fichier",
+diff --git a/apps/presentationeditor/main/locale/it.json b/apps/presentationeditor/main/locale/it.json
+--- a/apps/presentationeditor/main/locale/it.json
++++ b/apps/presentationeditor/main/locale/it.json
+@@ -731,6 +731,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Dimensioni tabella",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividi cella",
+   "Common.Views.LanguageDialog.labelSelect": "Seleziona la lingua del documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Applica a tutto il testo",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Le lingue già assegnate alle varie parti del testo verranno sostituite.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Non è possibile modificare la lingua del testo protetto.",
+   "Common.Views.LanguageDialog.textScope": "Si applica al testo nuovo e al testo senza una lingua propria. Per cambiare la lingua di un testo esistente, selezionarlo e scegliere una lingua nella barra di stato.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Elenco puntato",
+   "Common.Views.ListSettingsDialog.textFromFile": "Da file",
+diff --git a/apps/presentationeditor/main/locale/ja.json b/apps/presentationeditor/main/locale/ja.json
+--- a/apps/presentationeditor/main/locale/ja.json
++++ b/apps/presentationeditor/main/locale/ja.json
+@@ -796,6 +796,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表のサイズ",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "セルの分割",
+   "Common.Views.LanguageDialog.labelSelect": "文書の言語を選択する",
++  "Common.Views.LanguageDialog.textApplyAll": "すべてのテキストに適用",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "テキストの各部分に設定されている言語も置き換えます。",
++  "Common.Views.LanguageDialog.textLanguageLocked": "保護されたテキストの言語は変更できません。",
+   "Common.Views.LanguageDialog.textScope": "新しいテキストと、言語が指定されていないテキストに適用されます。既存のテキストの言語を変更するには、そのテキストを選択してステータスバーで言語を選択してください。",
+   "Common.Views.ListSettingsDialog.textBulleted": "箇条書き形式",
+   "Common.Views.ListSettingsDialog.textFromFile": "ファイルから",
+diff --git a/apps/presentationeditor/main/locale/pt.json b/apps/presentationeditor/main/locale/pt.json
+--- a/apps/presentationeditor/main/locale/pt.json
++++ b/apps/presentationeditor/main/locale/pt.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Tamanho da tabela",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Dividir célula",
+   "Common.Views.LanguageDialog.labelSelect": "Selecionar idioma do documento",
++  "Common.Views.LanguageDialog.textApplyAll": "Aplicar a todo o texto",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Os idiomas já atribuídos às diferentes partes do texto serão substituídos.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Não é possível alterar o idioma de texto protegido.",
+   "Common.Views.LanguageDialog.textScope": "Aplica-se ao texto novo e ao texto sem idioma próprio. Para alterar o idioma de um texto existente, selecione-o e escolha um idioma na barra de status.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Marcadores",
+   "Common.Views.ListSettingsDialog.textFromFile": "Do Arquivo",
+diff --git a/apps/presentationeditor/main/locale/ru.json b/apps/presentationeditor/main/locale/ru.json
+--- a/apps/presentationeditor/main/locale/ru.json
++++ b/apps/presentationeditor/main/locale/ru.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Размер таблицы",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Разделить ячейку",
+   "Common.Views.LanguageDialog.labelSelect": "Выбрать язык документа",
++  "Common.Views.LanguageDialog.textApplyAll": "Применить ко всему тексту",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Языки, назначенные отдельным частям текста, будут заменены.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Нельзя изменить язык защищённого текста.",
+   "Common.Views.LanguageDialog.textScope": "Применяется к новому тексту и к тексту без собственного языка. Чтобы изменить язык существующего текста, выделите его и выберите язык в строке состояния.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Маркированный",
+   "Common.Views.ListSettingsDialog.textFromFile": "Из файла",
+diff --git a/apps/presentationeditor/main/locale/uk.json b/apps/presentationeditor/main/locale/uk.json
+--- a/apps/presentationeditor/main/locale/uk.json
++++ b/apps/presentationeditor/main/locale/uk.json
+@@ -404,6 +404,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "Розмір таблиці",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "Розділити комірку",
+   "Common.Views.LanguageDialog.labelSelect": "Виберіть мову документа",
++  "Common.Views.LanguageDialog.textApplyAll": "Застосувати до всього тексту",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "Мови, призначені окремим частинам тексту, буде замінено.",
++  "Common.Views.LanguageDialog.textLanguageLocked": "Не можна змінити мову захищеного тексту.",
+   "Common.Views.LanguageDialog.textScope": "Застосовується до нового тексту й до тексту без власної мови. Щоб змінити мову наявного тексту, виділіть його й виберіть мову в рядку стану.",
+   "Common.Views.ListSettingsDialog.textBulleted": "Маркований",
+   "Common.Views.ListSettingsDialog.textNumbering": "Нумерований",
+diff --git a/apps/presentationeditor/main/locale/zh.json b/apps/presentationeditor/main/locale/zh.json
+--- a/apps/presentationeditor/main/locale/zh.json
++++ b/apps/presentationeditor/main/locale/zh.json
+@@ -1052,6 +1052,9 @@
+   "Common.Views.InsertTableDialog.txtTitle": "表格大小",
+   "Common.Views.InsertTableDialog.txtTitleSplit": "拆分单元格",
+   "Common.Views.LanguageDialog.labelSelect": "选择文档语言",
++  "Common.Views.LanguageDialog.textApplyAll": "应用于所有文本",
++  "Common.Views.LanguageDialog.textReplaceLanguages": "这将替换已为各部分文本设置的语言。",
++  "Common.Views.LanguageDialog.textLanguageLocked": "无法更改受保护文本的语言。",
+   "Common.Views.LanguageDialog.textScope": "适用于新文本以及没有指定语言的文本。要更改现有文本的语言，请选中该文本，然后在状态栏中选择语言。",
+   "Common.Views.ListSettingsDialog.textBulleted": "项目符号",
+   "Common.Views.ListSettingsDialog.textFromFile": "从文件导入",
