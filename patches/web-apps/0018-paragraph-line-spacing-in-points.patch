@@ -147,3 +147,91 @@ diff --git a/apps/documenteditor/main/locale/es.json b/apps/documenteditor/main/
    "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Сorrección ortográfica",
    "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Deshabilitar todo",
    "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Deshabilitar todas las macros sin notificación",
+diff --git a/apps/documenteditor/main/locale/de.json b/apps/documenteditor/main/locale/de.json
+--- a/apps/documenteditor/main/locale/de.json
++++ b/apps/documenteditor/main/locale/de.json
+@@ -2822,6 +2822,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Alle Makros ohne Benachrichtigung aktivieren",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Unterstützung für Bildschirmleser einschalten",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Änderungen anzeigen",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Absatz- und Zeilenabstand in Punkt anzeigen",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Rechtschreibprüfung",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Alle deaktivieren",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Alle Makros ohne Benachrichtigung deaktivieren",
+diff --git a/apps/documenteditor/main/locale/fr.json b/apps/documenteditor/main/locale/fr.json
+--- a/apps/documenteditor/main/locale/fr.json
++++ b/apps/documenteditor/main/locale/fr.json
+@@ -2822,6 +2822,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Activer toutes les macros sans notification",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Activer la prise en charge du lecteur d'écran",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Afficher le suivi des modifications",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Afficher les espacements de paragraphe et l’interligne en points",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Vérification orthographique",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Désactiver tout",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Désactiver toutes les macros sans notification",
+diff --git a/apps/documenteditor/main/locale/it.json b/apps/documenteditor/main/locale/it.json
+--- a/apps/documenteditor/main/locale/it.json
++++ b/apps/documenteditor/main/locale/it.json
+@@ -2822,6 +2822,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Abilita tutte le macro senza una notifica",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Attiva supporto del lettore schermo",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Mostra le modifiche rilevate",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Mostra la spaziatura dei paragrafi e l’interlinea in punti",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Controllo ortografico",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Disabilita tutto",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Disabilita tutte le macro senza una notifica",
+diff --git a/apps/documenteditor/main/locale/ja.json b/apps/documenteditor/main/locale/ja.json
+--- a/apps/documenteditor/main/locale/ja.json
++++ b/apps/documenteditor/main/locale/ja.json
+@@ -2806,6 +2806,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "全てのマクロを有効にして、通知しない",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "スクリーンリーダーのサポートをオンにする",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "変更履歴を表示する",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "段落間隔と行間をポイントで表示",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "スペルチェック",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "全てを無効にする",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "全てのマクロを無効にして、通知しない",
+diff --git a/apps/documenteditor/main/locale/pt.json b/apps/documenteditor/main/locale/pt.json
+--- a/apps/documenteditor/main/locale/pt.json
++++ b/apps/documenteditor/main/locale/pt.json
+@@ -2821,6 +2821,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Habilitar todas as macros sem uma notificação",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Habilitar o suporte ao leitor de tela",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Mostrar alterações de faixa",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Mostrar o espaçamento entre parágrafos e linhas em pontos",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Verificação ortográfica",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Desabilitar tudo",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Desativar todas as macros sem uma notificação",
+diff --git a/apps/documenteditor/main/locale/ru.json b/apps/documenteditor/main/locale/ru.json
+--- a/apps/documenteditor/main/locale/ru.json
++++ b/apps/documenteditor/main/locale/ru.json
+@@ -2822,6 +2822,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Включить все макросы без уведомления",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Включить поддержку средства чтения с экрана",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Показывать изменения при рецензировании",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Показывать интервалы между абзацами и строками в пунктах",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Проверка орфографии",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Отключить все",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Отключить все макросы без уведомления",
+diff --git a/apps/documenteditor/main/locale/uk.json b/apps/documenteditor/main/locale/uk.json
+--- a/apps/documenteditor/main/locale/uk.json
++++ b/apps/documenteditor/main/locale/uk.json
+@@ -2025,6 +2025,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "Увімкнути всі макроси без сповіщення",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "Увімкнути підтримку читання на екрані",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "Показувати відстеження змін",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "Показувати інтервали між абзацами й рядками в пунктах",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "Перевірка орфографії",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "Вимкнути все",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "Вимкнути всі макроси без сповіщення",
+diff --git a/apps/documenteditor/main/locale/zh.json b/apps/documenteditor/main/locale/zh.json
+--- a/apps/documenteditor/main/locale/zh.json
++++ b/apps/documenteditor/main/locale/zh.json
+@@ -2822,6 +2822,7 @@
+   "DE.Views.FileMenuPanels.Settings.txtRunMacrosDesc": "启用全部宏，不显示通知",
+   "DE.Views.FileMenuPanels.Settings.txtScreenReader": "打开屏幕朗读器支持",
+   "DE.Views.FileMenuPanels.Settings.txtShowTrackChanges": "显示跟踪更改",
++  "DE.Views.FileMenuPanels.Settings.txtSpacingInPt": "以磅为单位显示段落间距和行距",
+   "DE.Views.FileMenuPanels.Settings.txtSpellCheck": "拼写检查",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacros": "全部停用",
+   "DE.Views.FileMenuPanels.Settings.txtStopMacrosDesc": "禁用全部宏，不显示通知",

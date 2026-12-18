@@ -1,4 +1,4 @@
-// Checks web-apps patches 0017 and 0018. One checkbox displays paragraph
+// Checks web-apps patches 0017/0018 and sdkjs patch 0023. One checkbox displays paragraph
 // and absolute line spacing in points, independently of ruler units.
 // The editor model of src/sdkjs runs in a node vm (sdkjs-word-test-harness).
 // On top of it the script loads these web-apps files as they are:
@@ -489,8 +489,7 @@ same('measurement cm, spacing pt: 12 pt before, 6 pt after and 15 pt exactly sav
   [pointsTyped.before, pointsTyped.after, pointsTyped.line], [240, 120, 300]);
 same('measurement cm, spacing pt: the ruler gets millimeters', patched('rulerUnits === Asc.c_oAscDocumentUnits.Millimeter'), true);
 
-// sdkjs truncates fractional twips in Paragraph.Set_Spacing. Compare the
-// two input paths against the unpatched editor configured entirely in pt.
+// Both sessions use the same SDK. Check the actual saved twips in each mode.
 for (const surface of ['panel', 'dialog']) {
   for (const rule of [EXACT, LEAST]) {
     // The stub does not dispatch SDK callbacks after an edit. Start with
@@ -500,8 +499,9 @@ for (const surface of ['panel', 'dialog']) {
     const baseline = editIn(upstream, surface, { line: '12' }, rule);
     const mixed = editIn(patched, surface, { line: '12' }, rule);
     const label = surface + (rule === EXACT ? ' exact' : ' at least');
-    same(label + ': existing 12 pt truncation to 11.95 pt', baseline.twips.line, 239);
-    same(label + ': same saved spacing as before', mixed.twips, baseline.twips);
+    same(label + ': 12 pt with point rulers', baseline.twips.line, 240);
+    same(label + ': 12 pt with centimeter rulers', mixed.twips.line, 240);
+    same(label + ': same spacing with either ruler', mixed.twips, baseline.twips);
     same(label + ': line rule and unit', [mixed.twips.rule, mixed.shown.line], [rule, '18 pt']);
   }
   const multiple = editIn(patched, surface, { line: '2' }, AUTO);
@@ -518,6 +518,30 @@ for (const rule of [EXACT, LEAST, AUTO]) {
 if (!patched('typeof Metric.setSpacingMetric === "function"')) {
   console.log('FAIL missing paragraph spacing preference. Apply web-apps patches first.');
   process.exit(1);
+}
+
+// Drop caps deliberately subtract 0.001 mm. Keep truncating genuine fractions.
+for (const rule of [EXACT, LEAST]) {
+  const stored = patched(`(function () {
+    const paragraph = doc.GetElement(0);
+    const mm = 12 * 25.4 / 72;
+    return [mm, mm - 0.001, mm + 0.01].map(function (line) {
+      paragraph.Set_Spacing({ Line: line, LineRule: ${rule} }, false);
+      return AscCommon.MMToTwips(paragraph.Pr.Spacing.Line);
+    });
+  })()`);
+  same('rule ' + rule + ': distinguish roundoff from fractional twips', stored, [240, 239, 240]);
+}
+
+const spacingKey = 'DE.Views.FileMenuPanels.Settings.txtSpacingInPt';
+function spacingLabel(language) {
+  const file = 'apps/documenteditor/main/locale/' + language + '.json';
+  return JSON.parse(source(file, 'tree'))[spacingKey]?.trim();
+}
+const english = spacingLabel('en');
+for (const language of ['de', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'uk', 'zh']) {
+  const label = spacingLabel(language);
+  check(language + ': localized spacing setting', Boolean(label && label !== english), label);
 }
 
 // --- 3. Spinner and Metric conversion only, before sdkjs applies line spacing ---
@@ -612,6 +636,6 @@ for (const unit of [CM, PT, INCH]) {
 const failed = results.filter((ok) => !ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 if (failed > 0) {
-  console.log('Are the web-apps patches applied? node scripts/apply-patches.mjs apply --only web-apps');
+  console.log('Are both patch series applied? node scripts/apply-patches.mjs apply');
   process.exit(1);
 }
