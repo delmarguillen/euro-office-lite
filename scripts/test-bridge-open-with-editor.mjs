@@ -41,7 +41,7 @@ async function loadPage({ fonts = 'ready' } = {}) {
     invoke: {
       fonts_status: () => fonts,
       open_file: (args) => new Promise((resolve, reject) => { page.opens.push({ args, resolve, reject }); }),
-      create_new: () => { page.commands.push('create_new'); return BYTES; },
+      create_new: (args) => { page.commands.push('create_new'); page.blankArgs = args; return BYTES; },
       recovery_end: () => { page.commands.push('recovery_end'); return null; },
       close_document: () => { page.commands.push('close_document'); return null; },
     },
@@ -333,6 +333,23 @@ async function awaitedDocument(state) {
   check(results, 'openEditor: with nothing pending and none awaited, the blank document is asked for, as before',
     page.commands.includes('create_new') && page.created.length === 1
       && page.bridge.sandbox._pendingFileData.data === BYTES, page.commands.join());
+  page.bridge.stopTimers();
+}
+
+for (const [type, ui, system, expected] of [
+  ['word', 'es', 'es-MX', 'es-MX'],
+  ['word', 'es', 'en-US', 'es-ES'],
+  ['slide', 'pt', 'pt-PT', 'pt-BR'],
+  ['slide', 'pt-pt', 'pt-BR', 'pt-PT'],
+  ['word', 'zh-tw', 'zh-CN', 'zh-TW'],
+  ['word', 'en', 'en-GB', 'en-GB'],
+  ['cell', 'fr', 'fr-CA', 'fr-CA'],
+]) {
+  const page = await loadPage();
+  page.bridge.sandbox.navigator.language = system;
+  page.bridge.sandbox._eoSetLang(ui);
+  await loadOpenEditor(page)(type);
+  check(results, 'blank ' + type + ' in ' + ui + ' on ' + system, page.blankArgs.language === expected);
   page.bridge.stopTimers();
 }
 

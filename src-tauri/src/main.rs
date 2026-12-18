@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_quit;
+mod blank_language;
 mod bridge;
 mod cfb_directory;
 mod clipboard;

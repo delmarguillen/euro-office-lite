@@ -1489,6 +1489,22 @@ function _t(key) {
 }
 
 window._eoCurrentLang = _detectLang();
+// A generic interface language can keep the user's regional spelling.
+// The two Portuguese, Chinese and Serbian choices already specify a variant.
+function _eoBlankLanguage() {
+  var ui = window._eoCurrentLang;
+  var variants = {
+    pt: 'pt-BR', 'pt-pt': 'pt-PT', zh: 'zh-CN', 'zh-tw': 'zh-TW',
+    sr: 'sr-Latn-RS', 'sr-cyrl': 'sr-Cyrl-RS', no: 'nb-NO', az: 'az-Latn-AZ'
+  };
+  if (!_SUPPORTED_LANGS.some(function(item) { return item.code === ui; })) return 'en-US';
+  if (variants[ui]) return variants[ui];
+  var system = (navigator.language || '').split('-');
+  var region = system.find(function(part, i) { return i > 0 && /^[a-z]{2}$/i.test(part); });
+  if (system[0].toLowerCase() === ui && region) return ui + '-' + region.toUpperCase();
+  return ui + '-' + new Intl.Locale(ui).maximize().region;
+}
+
 window._t = _t;
 window._SUPPORTED_LANGS = _SUPPORTED_LANGS;
 window._eoSetLang = function(code) {
@@ -4544,7 +4560,7 @@ window.AscDesktopEditor = {
   },
 
   LocalFileCreate: async (type) => {
-    return await invoke('create_new', { docType: type });
+    return await invoke('create_new', { docType: type, language: _eoBlankLanguage() });
   },
 
   DownloadFiles: function(urls, otherParams, callback) {

@@ -129,12 +129,19 @@ const end = fileMenu.indexOf('this.chIgnoreUppercase.setValue', start);
 assert.ok(start >= 0 && end > start);
 
 for (const panel of ['Spellcheck', 'FileMenuPanels']) {
-  function run(codes, selected, recent) {
+  function run(codes, selected, recent, blankLanguage) {
     const { context, info, settings } = environment();
     const combo = comboBox(recent);
     const id = name => Number(info.getLocalLanguageCode(name));
-    settings.set('sse-spellcheck-locale', String(id(selected)));
+    if (blankLanguage) {
+      context.AscDesktopEditor = { blankLanguage };
+      if (selected) context.Common.localStorage.setItem('sse-spellcheck-locale', String(id(selected)));
+    } else {
+      settings.set('sse-spellcheck-locale', String(id(selected)));
+    }
     const spell = {
+      _initSettings: !!blankLanguage,
+      mode: { lang: 'en-US' },
       panelSpellcheck: { cmbDictionaryLanguage: combo },
       languages: codes.map(name => String(id(name))),
       loadLanguages: method(context, controller, 'loadLanguages'),
@@ -150,7 +157,7 @@ for (const panel of ['Spellcheck', 'FileMenuPanels']) {
     } else {
       context.SSE = { getController: () => spell };
       const update = vm.runInContext('(function(){' + fileMenu.slice(start, end) + '})', context);
-      update.call({ cmbDictionaryLanguage: combo });
+      update.call({ cmbDictionaryLanguage: combo, mode: spell.mode });
     }
     if (!codes.length) {
       assert.equal(combo.disabled, true);
@@ -166,6 +173,14 @@ for (const panel of ['Spellcheck', 'FileMenuPanels']) {
     const result = run(codes, 'es-MX', 'es-AR');
     assert.equal(result.selected, 'es-MX');
     checkOrder(result.rows);
+  });
+
+  test(panel + ' uses the blank language unless a dictionary was chosen', () => {
+    const codes = ['en-US', 'es-ES', 'es-MX'];
+    assert.equal(run(codes, null, null, 'es-MX').selected, 'es-MX');
+    assert.equal(run(codes, 'en-US', null, 'es-MX').selected, 'en-US');
+    assert.equal(run(['en-US', 'es-ES'], null, null, 'es-MX').selected, 'es-ES');
+    run([], null, null, 'es-MX');
   });
 
   test(panel + ' preserves fallback priority and empty dictionaries', () => {

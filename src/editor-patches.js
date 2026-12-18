@@ -1456,9 +1456,12 @@
       // The conversion failed meanwhile: no editor for a document that is not coming.
       if (awaited && awaited.state === 'failed') return;
       window._eoOpenPhases.mark('fonts');
+      delete window.AscDesktopEditor.blankLanguage;
       if (!awaited && !window._pendingFileData) {
         try {
-          var b64 = await window.__TAURI__.core.invoke('create_new', { docType: docType });
+          var language = _eoBlankLanguage();
+          var b64 = await window.__TAURI__.core.invoke('create_new', { docType: docType, language: language });
+          if (docType === 'cell') window.AscDesktopEditor.blankLanguage = language;
           var defaultName = docType === 'cell' ? _t('newSpreadsheet') : docType === 'slide' ? _t('newPresentation') : _t('newDocument');
           // The blank it started from, in the format of Settings.
           var ext = await window.__TAURI__.core.invoke('unsaved_document_extension');

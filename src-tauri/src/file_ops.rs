@@ -1751,6 +1751,7 @@ pub async fn create_new(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     doc_type: String,
+    language: Option<String>,
 ) -> Result<String, String> {
     let format = crate::new_document_format::load(&app);
     let template = format.blank_template(&doc_type)?;
@@ -1762,8 +1763,16 @@ pub async fn create_new(
         .map_err(|e| e.to_string())?
         .join(template);
 
+    let blank = crate::blank_language::prepare(
+        &template_path,
+        &state.temp_dir,
+        ext,
+        language.as_deref().unwrap_or_default(),
+    )
+    .map_err(|e| e.to_string())?;
+    let source = blank.as_ref().map_or(template_path.as_path(), |copy| copy.path());
     let mut phases = OpenPhases::untracked();
-    open_as_new_document(app, state, &template_path, ext, &mut phases).await
+    open_as_new_document(app, state, source, ext, &mut phases).await
 }
 
 // A new document that starts as a copy of a template of the user's. The

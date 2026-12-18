@@ -1,0 +1,18 @@
+Origin: own (respect the proofing language of a new spreadsheet without replacing a saved dictionary choice)
+
+diff --git a/apps/spreadsheeteditor/main/app/controller/Spellcheck.js b/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
+--- a/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
++++ b/apps/spreadsheeteditor/main/app/controller/Spellcheck.js
+@@ -130,7 +130,11 @@
+         loadLanguages: function () {
+             var me = this;
+             if (this._initSettings) {
+-                Common.Utils.InternalSettings.set("sse-spellcheck-locale", Common.localStorage.getItem("sse-spellcheck-locale"));
++                var saved = Common.localStorage.getItem("sse-spellcheck-locale");
++                var blank = window.AscDesktopEditor && window.AscDesktopEditor.blankLanguage;
++                if (!saved && blank)
++                    saved = Common.util.LanguageInfo.getLocalLanguageCode(blank);
++                Common.Utils.InternalSettings.set("sse-spellcheck-locale", saved);
+                 var lckey = 'app-settings-recent-langs';
+                 this.panelSpellcheck.cmbDictionaryLanguage && this.panelSpellcheck.cmbDictionaryLanguage.setRecent({
+                     count: Common.Utils.InternalSettings.get(lckey + "-count") || 5,

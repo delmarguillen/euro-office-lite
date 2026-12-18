@@ -1,0 +1,170 @@
+//! Set the proofing language in a private copy of a bundled blank before x2t
+//! opens it. The recovery base then has the same language, with no undo step.
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+
+pub struct Blank(PathBuf);
+
+impl Blank {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Blank {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn prepare(source: &Path, dir: &Path, ext: &str, tag: &str) -> io::Result<Option<Blank>> {
+    if !matches!(ext, "docx" | "pptx" | "odt" | "odp") {
+        return Ok(None);
+    }
+    let Some((lang, region)) = language_parts(tag) else {
+        return Ok(None);
+    };
+
+    // x2t imports ODP run languages but drops the presentation default.
+    // Use the original of blank.odp for the editor base. Save As still uses ODP.
+    let ext = if ext == "odp" { "pptx" } else { ext };
+    let source = source.with_extension(ext);
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("blank-{id}.{ext}"));
+    let output = File::create_new(&path)?;
+    let blank = Blank(path);
+    let mut input = ZipArchive::new(File::open(source)?)?;
+    let mut archive = ZipWriter::new(output);
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index)?;
+        let name = entry.name().to_owned();
+        let change = matches!(
+            (ext, name.as_str()),
+            ("docx", "word/styles.xml")
+                | ("pptx", "ppt/presentation.xml" | "ppt/slides/slide1.xml")
+                | ("odt", "styles.xml")
+        );
+        if !change {
+            archive.raw_copy_file(entry)?;
+            continue;
+        }
+        let mut xml = String::new();
+        entry.by_ref().take(1024 * 1024).read_to_string(&mut xml)?;
+        if xml.len() as u64 != entry.size() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected blank template size",
+            ));
+        }
+        let localized = match name.as_str() {
+            "word/styles.xml" => xml.replacen("</w:rPr>", &format!("<w:lang w:val=\"{tag}\"/></w:rPr>"), 1),
+            "ppt/presentation.xml" => xml.replace("</p:presentation>", &format!(
+                "<p:defaultTextStyle><a:defPPr><a:defRPr lang=\"{tag}\"/></a:defPPr></p:defaultTextStyle></p:presentation>"
+            )),
+            "ppt/slides/slide1.xml" => xml.replace("lang=\"en-US\"", &format!("lang=\"{tag}\"")),
+            _ => xml.replace("<style:text-properties", &format!(
+                "<style:text-properties fo:language=\"{lang}\" fo:country=\"{region}\""
+            )),
+        };
+        archive.start_file(
+            name,
+            SimpleFileOptions::default().compression_method(entry.compression()),
+        )?;
+        archive.write_all(localized.as_bytes())?;
+    }
+    archive.finish()?;
+    Ok(Some(blank))
+}
+
+// Accept only the tags the interface emits, including sr-Latn-RS.
+fn language_parts(tag: &str) -> Option<(&str, &str)> {
+    let (lang, rest) = tag.split_once('-')?;
+    let region = match rest.split_once('-') {
+        Some((script, region))
+            if script.len() == 4 && script.bytes().all(|b| b.is_ascii_alphabetic()) =>
+        {
+            region
+        }
+        Some(_) => return None,
+        None => rest,
+    };
+    if lang.len() != 2
+        || !lang.bytes().all(|b| b.is_ascii_lowercase())
+        || region.len() != 2
+        || !region.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    Some((lang, region))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(ext: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("templates/blank.{ext}"))
+    }
+
+    #[test]
+    fn only_bundled_text_and_slide_formats_get_copies() {
+        assert_eq!(language_parts("sr-Latn-RS"), Some(("sr", "RS")));
+        for bad in ["", "es", "xx-123", "en-US\"/>", "en-<&!!-US", "es--MX"] {
+            assert!(language_parts(bad).is_none());
+        }
+        for ext in ["xlsx", "ods"] {
+            assert!(prepare(&source(ext), Path::new("."), ext, "es-MX")
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn blanks_contain_the_selected_language_before_conversion() {
+        let tmp = std::env::temp_dir().join(format!("blank-test-{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        for ext in ["docx", "pptx", "odt", "odp"] {
+            let path = source(ext);
+            let original = std::fs::read(&path).unwrap();
+            let blank = prepare(&path, &tmp, ext, "es-MX").unwrap().unwrap();
+            let copy = blank.path().to_owned();
+            let mut zip = ZipArchive::new(File::open(&copy).unwrap()).unwrap();
+            if ext == "odp" {
+                assert_eq!(copy.extension().unwrap(), "pptx");
+            }
+            if ext == "odt" {
+                let first = zip.by_index(0).unwrap();
+                assert_eq!(first.name(), "mimetype");
+                assert_eq!(first.compression(), zip::CompressionMethod::Stored);
+            }
+            let mut changed = 0;
+            for i in 0..zip.len() {
+                let mut file = zip.by_index(i).unwrap();
+                if !file.name().ends_with(".xml") {
+                    continue;
+                }
+                let mut xml = String::new();
+                file.read_to_string(&mut xml).unwrap();
+                if xml.contains("\"es-MX\"")
+                    || (xml.contains("fo:language=\"es\"") && xml.contains("fo:country=\"MX\""))
+                {
+                    changed += 1;
+                }
+                assert!(!xml.contains("lang=\"en-US\""));
+                assert!(!xml.contains("fo:language=\"en\""));
+                let mut reader = quick_xml::Reader::from_str(&xml);
+                while !matches!(reader.read_event().unwrap(), quick_xml::events::Event::Eof) {}
+            }
+            assert_eq!(changed, if matches!(ext, "pptx" | "odp") { 2 } else { 1 });
+            drop(zip);
+            drop(blank);
+            assert!(!copy.exists());
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
+        std::fs::remove_dir(tmp).unwrap();
+    }
+}

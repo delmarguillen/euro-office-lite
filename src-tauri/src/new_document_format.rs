@@ -1,8 +1,7 @@
 // The format new documents are created in, set in the start screen's Settings:
-// Office Open XML (the default) or OpenDocument. A new document starts from the
-// blank of that format in templates/ (scripts/make-odf-templates.sh writes the
-// OpenDocument ones from the OOXML ones), so its first Save As offers that
-// format. A document from a template of the user's keeps the template's
+// Office Open XML (the default) or OpenDocument. The first Save As offers this
+// format even when blank_language uses the OOXML original of the ODP blank.
+// A document from a template of the user's keeps the template's
 // content and is offered the same format.
 
 use serde::{Deserialize, Serialize};
