@@ -76,6 +76,44 @@ for (const kind of ['word', 'slide']) {
     assert.equal(run('api.asc_getDefaultLanguage()'), 1036);
   });
 
+  test(kind + ' will not interrupt an active editing action', () => {
+    const run = setup();
+    run('model.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage)');
+    const index = run('model.History.Index');
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+    assert.equal(run('model.History.Index'), index);
+    assert.equal(run('languages()'), '2058,1033');
+    run('model.FinalizeAction()');
+    assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), true);
+    assert.equal(run('languages()'), '1036,1036');
+  });
+
+  for (const failure of ['second paragraph', 'after default']) {
+    test(kind + ' rolls back a failure at ' + failure + ' without undoing an earlier edit', () => {
+      const run = setup();
+      run('api.asc_setDefaultLanguage(1031)');
+      const index = run('model.History.Index');
+      if (failure === 'second paragraph') {
+        run("paragraphs[1].ApplyProofingLanguage = () => { throw new Error('interrupted'); }");
+      } else {
+        run(`
+          var setDefault = model.SetDefaultLanguage;
+          model.SetDefaultLanguage = function(lang) {
+            setDefault.call(this, lang);
+            throw new Error('interrupted');
+          };
+        `);
+      }
+      assert.equal(run('api.asc_setDefaultLanguage(1036, true)'), null);
+      assert.equal(run('languages()'), '2058,1033');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1031);
+      assert.equal(run('model.History.Index'), index);
+      assert.equal(run('model.History.Can_Redo()'), false);
+      run('api.Undo()');
+      assert.equal(run('api.asc_getDefaultLanguage()'), 1033);
+    });
+  }
+
   test(kind + ' a lock prevents the whole operation', () => {
     const run = setup();
     const before = run('api.asc_getDefaultLanguage()');

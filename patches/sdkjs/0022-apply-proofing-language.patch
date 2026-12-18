@@ -26,7 +26,7 @@ diff --git a/word/Editor/Paragraph.js b/word/Editor/Paragraph.js
 diff --git a/word/api.js b/word/api.js
 --- a/word/api.js
 +++ b/word/api.js
-@@ -7185,13 +7185,42 @@
+@@ -7185,13 +7185,49 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
 
@@ -58,6 +58,8 @@ diff --git a/word/api.js b/word/api.js
 +			}))
 +				return false;
 +		}
++		if (!doc.History.IsOn() || doc.IsActionStarted())
++			return null;
 +		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
 +		try
 +		{
@@ -70,6 +72,11 @@ diff --git a/word/api.js b/word/api.js
 +				doc.UpdateInterface();
 +			}
 +		}
++		catch (error)
++		{
++			doc.CancelAction();
++			return null;
++		}
 +		finally
 +		{
 +			doc.FinalizeAction();
@@ -81,7 +88,7 @@ diff --git a/word/api.js b/word/api.js
 diff --git a/slide/api.js b/slide/api.js
 --- a/slide/api.js
 +++ b/slide/api.js
-@@ -6796,15 +6796,50 @@
+@@ -6796,15 +6796,58 @@
              window["AscDesktopEditor"]["SpellCheck"]("{\"type\":\"clear\"}");
      };
 
@@ -125,12 +132,20 @@ diff --git a/slide/api.js b/slide/api.js
 +					return false;
 +			}
 +		}
++		if (!doc.History.IsOn() || doc.proofingActionDepth)
++			return null;
 +		doc.StartAction(AscDFH.historydescription_Document_SetDefaultLanguage);
 +		try
 +		{
 +			for (var p = 0; p < paragraphs.length; ++p)
 +				paragraphs[p].ApplyProofingLanguage(Lang);
 +			doc.SetDefaultLanguage(Lang);
++		}
++		catch (error)
++		{
++			// Undo only this point. FinalizeAction removes the emptied point.
++			doc.History.UndoLastPoint();
++			return null;
 +		}
 +		finally
 +		{
@@ -141,3 +156,44 @@ diff --git a/slide/api.js b/slide/api.js
 
      asc_docs_api.prototype.asc_getDefaultLanguage = function()
      {
+diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentation.js
+--- a/slide/Editor/Format/Presentation.js
++++ b/slide/Editor/Format/Presentation.js
+@@ -11206,6 +11206,8 @@
+ CPresentation.prototype.StartAction = function (nDescription, additional) {
+-	this.Create_NewHistoryPoint(nDescription);
+-	this.StopAnimationPreview();
+-	this.Api.sendEvent("asc_onUserActionStart");
+-	this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
++	this.Create_NewHistoryPoint(nDescription);
++	// IsActionStarted is a stub in slides. Keep proofing out of another edit.
++	this.proofingActionDepth = (this.proofingActionDepth || 0) + 1;
++	this.StopAnimationPreview();
++	this.Api.sendEvent("asc_onUserActionStart");
++	this.Api.getMacroRecorder().addStepData(nDescription, additional, true);
+ };
+@@ -11212,12 +11214,14 @@
+ CPresentation.prototype.FinalizeAction = function (isCheckEmptyAction, isCheckLockedAction, additional) {
+-	this.Recalculate();
+-	this.Api.checkChangesSize();
+-	if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
+-		AscCommon.History.RemoveLastPoint();
+-	} else if (isCheckLockedAction && !this.CanEdit()) {
+-		const arrChanges = AscCommon.History.Undo();
+-		this.Recalculate(this.History.Get_RecalcData(null, arrChanges));
+-	}
+-	this.Api.sendEvent("asc_onUserActionEnd");
+-	this.Api.getMacroRecorder().addStepData(null, additional, false);
++	this.Recalculate();
++	this.Api.checkChangesSize();
++	if (false !== isCheckEmptyAction && AscCommon.History.Is_LastPointEmpty()) {
++		AscCommon.History.RemoveLastPoint();
++	} else if (isCheckLockedAction && !this.CanEdit()) {
++		const arrChanges = AscCommon.History.Undo();
++		this.Recalculate(this.History.Get_RecalcData(null, arrChanges));
++	}
++	if (this.proofingActionDepth)
++		this.proofingActionDepth--;
++	this.Api.sendEvent("asc_onUserActionEnd");
++	this.Api.getMacroRecorder().addStepData(null, additional, false);
+ };

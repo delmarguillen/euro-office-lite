@@ -57,7 +57,7 @@ function dialog(locked) {
     langs: [{ value: 'es-MX', code: 2058 }],
     api: {
       asc_getDefaultLanguage: () => 1033,
-      asc_setDefaultLanguage(code, all) { calls.push([code, all]); return !locked; }
+      asc_setDefaultLanguage(code, all) { calls.push([code, all]); return locked === 'failed' ? null : !locked; }
     }
   });
   return {
@@ -84,6 +84,11 @@ test('explicit choice, keyboard, cancel and locked text', () => {
   cancelled.check();
   cancelled.click('cancel');
   assert.deepEqual(cancelled.calls, []);
+  const failed = dialog('failed');
+  failed.check();
+  failed.click('ok');
+  assert.equal(failed.closed(), false);
+  assert.equal(failed.area.message, failed.ui.textLanguageFailed);
   const locked = dialog(true);
   locked.check();
   locked.click('ok');
@@ -94,7 +99,7 @@ test('both editors translate the choice, its scope and the lock warning', () => 
   for (const editor of ['documenteditor', 'presentationeditor']) {
     for (const locale of ['de', 'en', 'es', 'fr', 'it', 'ja', 'pt', 'ru', 'uk', 'zh']) {
       const strings = JSON.parse(read('apps/' + editor + '/main/locale/' + locale + '.json'));
-      for (const key of ['textApplyAll', 'textReplaceLanguages', 'textLanguageLocked']) {
+      for (const key of ['textApplyAll', 'textReplaceLanguages', 'textLanguageLocked', 'textLanguageFailed']) {
         assert.ok(strings['Common.Views.LanguageDialog.' + key], editor + ' ' + locale + ' ' + key);
       }
     }
