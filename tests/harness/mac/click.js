@@ -19,20 +19,26 @@ var LEFT_BUTTON = 0;
 // kCGHIDEventTap
 var HID_TAP = 0;
 
-function post(type, point) {
+function post(type, point, pid) {
 	var event = $.CGEventCreateMouseEvent(null, type, point, LEFT_BUTTON);
-	$.CGEventPost(HID_TAP, event);
+	if (pid) $.CGEventPostToPid(pid, event);
+	else $.CGEventPost(HID_TAP, event);
 }
 
-// Quartz lists visible windows front to back. Never look past an overlapping
-// window from another process, even when the editor is the frontmost app.
+// Quartz can list a full-screen overlay above every app window. Check the
+// foreground process and the first normal window under the point. With a PID
+// all events go directly to that process, never to a different overlay.
 function checkOwner(point, pid) {
+	ObjC.import('AppKit');
+	if ($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !== pid) {
+		throw new Error('click point not owned by frontmost editor');
+	}
 	var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
 	for (var i = 0; i < windows.length; i++) {
 		var w = windows[i], box = w.kCGWindowBounds;
-		if (w.kCGWindowAlpha === 0 || point.x < box.X || point.x >= box.X + box.Width ||
+		if (w.kCGWindowLayer !== 0 || w.kCGWindowAlpha === 0 || point.x < box.X || point.x >= box.X + box.Width ||
 			point.y < box.Y || point.y >= box.Y + box.Height) continue;
-		if (w.kCGWindowOwnerPID === pid && w.kCGWindowLayer === 0) return;
+		if (w.kCGWindowOwnerPID === pid) return;
 		break;
 	}
 	throw new Error('click point not owned by editor');
@@ -44,11 +50,13 @@ function run(argv) {
 		(argv.length === 3 && !/^[1-9][0-9]*$/.test(argv[2]))) {
 		throw new Error('usage: click.js X Y [PID]');
 	}
-	post(MOUSE_MOVED, point);
+	var pid = argv.length === 3 ? Number(argv[2]) : 0;
+	if (pid) checkOwner(point, pid);
+	post(MOUSE_MOVED, point, pid);
 	delay(0.2);
-	if (argv.length === 3) checkOwner(point, Number(argv[2]));
-	post(LEFT_MOUSE_DOWN, point);
+	if (pid) checkOwner(point, pid);
+	post(LEFT_MOUSE_DOWN, point, pid);
 	delay(0.1);
-	post(LEFT_MOUSE_UP, point);
+	post(LEFT_MOUSE_UP, point, pid);
 	return 'clicked at ' + point.x + ' ' + point.y;
 }

@@ -148,8 +148,11 @@ const assert = require('assert');
 const ObjC = {import() {}, castRefToObject: ref => ref.value, deepUnwrap: value => value};
 const box = {X: 0, Y: 0, Width: 100, Height: 100};
 const win = pid => ({kCGWindowOwnerPID: pid, kCGWindowBounds: box, kCGWindowLayer: 0, kCGWindowAlpha: 1});
-let events = [], windows = [win(11)];
-const $ = {CGEventCreateMouseEvent: (_, type) => type, CGEventPost: (_, event) => events.push(event),
+let overlay = {...win(22), kCGWindowLayer: 20};
+let events = [], windows = [overlay, win(11)];
+const $ = {CGEventCreateMouseEvent: (_, type) => type, CGEventPost: (_, event) => events.push(-event),
+           CGEventPostToPid: (pid, event) => {assert.strictEqual(pid, 11); events.push(event);},
+           NSWorkspace: {sharedWorkspace: {frontmostApplication: {processIdentifier: 11}}},
            CGWindowListCopyWindowInfo: () => ({value: windows})};
 let delay = () => {};
 // Load click.js
@@ -160,8 +163,12 @@ delay = () => { windows = [win(22), win(11)]; };
 assert.throws(() => run(['10', '20', '11']), /not owned/);
 assert.deepStrictEqual(events, [5]);
 events = [];
+windows = [win(11)];
+$.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier = 22;
+assert.throws(() => run(['10', '20', '11']), /frontmost/);
+assert.deepStrictEqual(events, []);
 run(['10', '20']);
-assert.deepStrictEqual(events, [5, 1, 2]);
+assert.deepStrictEqual(events, [-5, -1, -2]);
 """
         subprocess.run([NODE, '-e', probe.replace('// Load click.js', script)], check=True, timeout=10)
 
