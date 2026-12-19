@@ -74,7 +74,16 @@ class IdentityTest(unittest.TestCase):
     def test_missing_extractor(self):
         with patch('subprocess.run', side_effect=FileNotFoundError('7z')):
             with self.assertRaises(FileNotFoundError):
-                identity.nsis_binary_sha256(self.file)
+                identity.nsis_binary_sha256(self.file, 'aarch64')
+
+    def test_nsis_payload_is_native(self):
+        def extract(args, **kwargs):
+            folder = Path(args[3][2:])
+            (folder / args[4]).write_bytes(image('windows', 'x86_64'))
+
+        with patch('subprocess.run', side_effect=extract):
+            with self.assertRaisesRegex(ValueError, 'NSIS executable architecture'):
+                identity.nsis_binary_sha256(self.file, 'aarch64')
 
     def test_literal_codesign_requirement(self):
         bundle = self.file.parent / 'Euro Office Lite.app'

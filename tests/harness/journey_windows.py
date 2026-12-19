@@ -7,13 +7,13 @@ import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 from fetch_release import sha256_of
 from journey import HERE, TAGS, JourneyBlocked, read, run_journeys, verify_state
-from journey_controls import on_ci, verify_replay
+from journey_controls import on_ci, verify_replay, verify_windows_arch
 from journey_files import require
-from release_identity import nsis_binary_sha256, verify_binary, verify_package
+from release_identity import verify_binary, verify_package
 from release_plan import validate
 
 PS_REASONS = frozenset("""
@@ -26,28 +26,33 @@ PS_REASONS = frozenset("""
 """.split())
 
 
-def native_x64():
-    if sys.platform != 'win32':
-        return False
+def native_arch():
+    require(sys.platform == 'win32', 'native Windows host required')
     process, host = ctypes.c_ushort(), ctypes.c_ushort()
     kernel = ctypes.WinDLL('kernel32')
     ok = kernel.IsWow64Process2(ctypes.c_void_p(-1), ctypes.byref(process), ctypes.byref(host))
-    return bool(ok and process.value == 0 and host.value == 0x8664)
+    require(ok, 'cannot determine native Windows architecture')
+    # Python may be emulated. The installed app must match the host PE machine.
+    if host.value == 0x8664 and process.value == 0:
+        return 'x86_64'
+    if host.value == 0xaa64 and process.value in (0, 0x8664):
+        return 'aarch64'
+    raise ValueError('unsupported Windows host or Python architecture')
 
 
 def preflight(previous, target, local=False):
     if local:
         require(not on_ci(), 'local validation forbidden on CI')
-    require(native_x64() and os.environ.get('RUNNER_ARCH', 'X64') == 'X64'
-            and os.environ.get('HARNESS_SYSTEM', 'windows') == 'windows', 'native Windows x64 required')
-    for key, value in dict(JOURNEYS='1', MODE='release', ARCH='x86_64', PAGE_INPUT='cdp',
+    arch = native_arch()
+    verify_windows_arch(arch)
+    for key, value in dict(JOURNEYS='1', MODE='release', ARCH=arch, PAGE_INPUT='cdp',
                            RELEASE=TAGS['target'], PREVIOUS=TAGS['previous']).items():
         require(os.environ.get('HARNESS_' + key) == value, 'wrong HARNESS_' + key)
     require(not os.environ.get('HARNESS_PACKAGE') and not os.environ.get('HARNESS_APP_EXE'),
             'expected the registered NSIS installation')
     manifest = json.loads(os.environ['HARNESS_MANIFEST'])
     validate('windows', TAGS, manifest)
-    selected = manifest['x86_64']
+    selected = manifest[arch]
     verify_package(previous, selected['previous'])
     verify_package(target, selected['target'])
     for tool in ('powershell.exe', '7z', 'pdftotext', 'pdftoppm', 'pdffonts'):
@@ -65,14 +70,9 @@ def verify_keep(root, previous, target, selected, local):
         require('official' not in result and 'coverage_errors' not in result, 'expected fresh keep')
         packages = {role: read(Path(os.environ['RUNNER_TEMP']) / f'official-{role}.json') for role in TAGS}
     verify_replay(result, packages, previous, target, local=not local, system='windows')
-    for role, path in [('previous', previous), ('target', target)]:
+    for role in TAGS:
         data = packages[role]
         require(all(data.get(k) == v for k, v in selected[role].items()), 'manifest mismatch')
-        exe = PureWindowsPath(data['path'])
-        require(exe.is_absolute() and exe.name.lower() == 'euro-office-lite.exe'
-                and data['version'] == TAGS[role][1:], 'wrong installed identity')
-        require(nsis_binary_sha256(path) == data['binary_sha256'], 'wrong NSIS executable')
-    require(packages['previous']['binary_sha256'] != packages['target']['binary_sha256'], 'unchanged binary')
     return packages
 
 
@@ -106,10 +106,13 @@ def powershell(operation, doc=None, pid=None, value=None, binding=None):
 
 
 def installed(target):
+    arch = native_arch()
+    verify_windows_arch(arch)
+    require(target['arch'] == arch, 'wrong target architecture')
     info = json.loads(powershell('info').decode('utf-8-sig'))
     exe = Path(info['exe'])
     require(exe.is_absolute() and exe.name.lower() == 'euro-office-lite.exe', 'wrong executable path')
-    verify_binary(exe, 'windows', 'x86_64', info['version'], target, target['binary_sha256'])
+    verify_binary(exe, 'windows', arch, info['version'], target, target['binary_sha256'])
     return exe, info['arguments']
 
 

@@ -1,6 +1,8 @@
 """Offline checks. No Windows, GUI, installer, network or Poppler needed."""
+import ctypes
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +15,10 @@ import journey_windows as win
 from fetch_release import sha256_of
 from release_plan import REPO, filename
 from release_results import CHECKS
+
+MACHINES = {'x86_64': (0x8664, 'X64'), 'aarch64': (0xaa64, 'ARM64')}
+DIGESTS = {'x86_64': {'previous': 'a'*64, 'target': 'b'*64},
+           'aarch64': {'previous': 'c'*64, 'target': 'd'*64}}
 
 
 class WindowsJourneyTest(unittest.TestCase):
@@ -29,15 +35,86 @@ class WindowsJourneyTest(unittest.TestCase):
                 manifest[arch][role] = dict(repo=REPO, tag=tag, name=path.name, release_id=number,
                                             asset_id=10 * number + index, size=path.stat().st_size,
                                             sha256=sha256_of(path))
-        self.selected = manifest['x86_64']
-        self.files = [self.root / self.selected[k]['name'] for k in ('previous', 'target')]
-        env = dict(HARNESS_JOURNEYS='1', HARNESS_MODE='release', HARNESS_ARCH='x86_64',
+        self.manifest = manifest
+        env = dict(HARNESS_JOURNEYS='1', HARNESS_MODE='release',
                    HARNESS_PAGE_INPUT='cdp', HARNESS_RELEASE='v0.18.16-alpha', HARNESS_PREVIOUS='v0.18.15-alpha',
                    HARNESS_MANIFEST=json.dumps(manifest), RUNNER_TEMP=temp.name)
-        for change in (patch.dict(os.environ, env, clear=True), patch('journey_windows.native_x64', return_value=True),
+        kernel = Mock()
+        kernel.IsWow64Process2.side_effect = self.wow64
+        for change in (patch.dict(os.environ, env, clear=True), patch('journey_windows.sys', platform='win32'),
+                       patch('journey_controls.nsis_binary_sha256', side_effect=self.payload_digest),
+                       patch('journey_windows.ctypes.WinDLL', return_value=kernel, create=True),
                        patch('journey_windows.shutil.which', return_value='tool')):
             change.start()
             self.addCleanup(change.stop)
+        self.select('x86_64')
+
+    def payload_digest(self, path, arch):
+        for role, entry in self.manifest[arch].items():
+            if path.name == entry['name']:
+                return DIGESTS[arch][role]
+        self.fail('unexpected NSIS for ' + arch)
+
+    def select(self, arch, process=0):
+        self.host, self.process = MACHINES[arch][0], process
+        self.selected = self.manifest[arch]
+        self.files = [self.root / self.selected[k]['name'] for k in ('previous', 'target')]
+        os.environ['HARNESS_ARCH'] = arch
+
+    def wow64(self, handle, process, host):
+        for pointer, code in ((process, self.process), (host, self.host)):
+            ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ushort))[0] = code
+        return 1
+
+    def test_native_selection_and_keep_with_emulated_python(self):
+        for arch, process in [('x86_64', 0), ('aarch64', 0), ('aarch64', 0x8664)]:
+            with self.subTest(arch=arch, process=process):
+                self.select(arch, process)
+                self.assertEqual(win.preflight(*self.files, local=True), self.selected)
+                result, packages = self.records()
+                (self.root / 'upgrade.json').write_text(json.dumps(result))
+                with patch.dict(os.environ, CI='true', RUNNER_ARCH=MACHINES[arch][1]):
+                    selected = win.preflight(*self.files)
+                    self.assertEqual(win.verify_keep(self.root, *self.files, selected, False), packages)
+
+    def test_wrong_or_unknown_host_and_emulation(self):
+        for host, process in [(0x8664, 0x014c), (0x8664, 0x8664), (0xaa64, 0x014c),
+                              (0xaa64, 0x01c4), (0x014c, 0), (0, 0)]:
+            self.host, self.process = host, process
+            with self.subTest(host=host, process=process), self.assertRaisesRegex(ValueError, 'unsupported'):
+                win.native_arch()
+        with patch.object(self, 'host', 0xaa64), self.assertRaisesRegex(ValueError, 'HARNESS_ARCH'):
+            win.preflight(*self.files)
+
+    def test_pe_must_match_host_even_when_python_is_emulated(self):
+        exe = self.root / 'euro-office-lite.exe'
+        info = dict(exe=str(exe), version=journey.TAGS['target'][1:], arguments='args')
+        for arch in MACHINES:
+            self.select(arch, 0x8664 if arch == 'aarch64' else 0)
+            for image, (machine, _) in MACHINES.items():
+                exe.write_bytes(b'MZ' + bytes(58) + struct.pack('<I4sH', 64, b'PE\0\0', machine))
+                target = dict(self.selected['target'], arch=arch, binary_sha256=sha256_of(exe))
+                with self.subTest(host=arch, image=image), patch('journey_windows.powershell',
+                                                              return_value=json.dumps(info).encode()):
+                    if arch == image:
+                        self.assertEqual(win.installed(target), (exe, 'args'))
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'executable architecture'):
+                            win.installed(target)
+
+    def test_each_nsis_and_manifest_must_match_host(self):
+        for arch, other in [('x86_64', 'aarch64'), ('aarch64', 'x86_64')]:
+            self.select(arch)
+            for index, role in enumerate(('previous', 'target')):
+                mixed = self.files.copy()
+                mixed[index] = self.root / self.manifest[other][role]['name']
+                with self.subTest(arch=arch, role=role), self.assertRaisesRegex(ValueError, 'package name'):
+                    win.preflight(*mixed)
+                altered = json.loads(os.environ['HARNESS_MANIFEST'])
+                altered[arch][role]['sha256'] = self.manifest[other][role]['sha256']
+                with patch.dict(os.environ, HARNESS_MANIFEST=json.dumps(altered)), \
+                        self.assertRaisesRegex(ValueError, 'package digest'):
+                    win.preflight(*self.files)
 
     def test_preflight_rejects_swaps_and_modified_installers(self):
         previous, target = self.files
@@ -54,7 +131,10 @@ class WindowsJourneyTest(unittest.TestCase):
                            ('HARNESS_PREVIOUS', 'v0.18.6-alpha'), ('HARNESS_RELEASE', 'v0.18.17-alpha')]:
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                 win.preflight(*self.files)
-        with patch('journey_windows.native_x64', return_value=False), self.assertRaisesRegex(ValueError, 'native'):
+        with patch('journey_windows.sys', platform='linux'), self.assertRaisesRegex(ValueError, 'native'):
+            win.preflight(*self.files)
+        with patch('journey_windows.ctypes.WinDLL') as kernel, self.assertRaisesRegex(ValueError, 'cannot determine'):
+            kernel.return_value.IsWow64Process2.return_value = 0
             win.preflight(*self.files)
 
     def test_local_validation_is_never_ci(self):
@@ -67,9 +147,10 @@ class WindowsJourneyTest(unittest.TestCase):
         checks = [dict(check=key, ok=True, expected_ok=True) for key in CHECKS]
         result = dict(from_id='org.euro-office.lite', to_id='org.euro-office.lite', lost='', verdict='ok', checks=checks)
         packages = {}
-        for key, role, digest in [('from', 'previous', 'a'*64), ('to', 'target', 'b'*64)]:
+        for key, role in [('from', 'previous'), ('to', 'target')]:
+            digest = DIGESTS[os.environ['HARNESS_ARCH']][role]
             entry = self.selected[role]
-            data = dict(entry, role=role, version=entry['tag'][1:], arch='x86_64', system='windows',
+            data = dict(entry, role=role, version=entry['tag'][1:], arch=os.environ['HARNESS_ARCH'], system='windows',
                         path=r'C:\Apps\euro-office-lite.exe', binary_sha256=digest)
             (self.root / f'official-{role}.json').write_text(json.dumps(data))
             packages[role] = data
@@ -81,19 +162,18 @@ class WindowsJourneyTest(unittest.TestCase):
         result, packages = self.records()
         path = self.root / 'upgrade.json'
         path.write_text(json.dumps(result), encoding='utf-8-sig')
-        with patch('journey_windows.nsis_binary_sha256', side_effect=['a'*64, 'b'*64]*2):
-            self.assertEqual(win.verify_keep(self.root, *self.files, self.selected, False), packages)
-            path.write_text(json.dumps(dict(result, official=packages, coverage_errors=[])))
-            with self.assertRaisesRegex(ValueError, 'fresh keep'):
-                win.verify_keep(self.root, *self.files, self.selected, False)
-            self.assertEqual(win.verify_keep(self.root, *self.files, self.selected, True), packages)
-        with patch('journey_windows.nsis_binary_sha256', return_value='c'*64), self.assertRaisesRegex(ValueError, 'NSIS'):
+        self.assertEqual(win.verify_keep(self.root, *self.files, self.selected, False), packages)
+        path.write_text(json.dumps(dict(result, official=packages, coverage_errors=[])))
+        with self.assertRaisesRegex(ValueError, 'fresh keep'):
+            win.verify_keep(self.root, *self.files, self.selected, False)
+        self.assertEqual(win.verify_keep(self.root, *self.files, self.selected, True), packages)
+        with patch('journey_controls.nsis_binary_sha256', return_value='c'*64), self.assertRaisesRegex(ValueError, 'NSIS'):
             win.verify_keep(self.root, *self.files, self.selected, True)
         path.write_text(json.dumps(dict(result, official=packages, coverage_errors=['missing'])))
         with self.assertRaisesRegex(ValueError, 'coverage'):
             win.verify_keep(self.root, *self.files, self.selected, True)
 
-    def test_windows_replay_requires_x64_and_both_identities(self):
+    def test_windows_replay_requires_both_identities(self):
         result, packages = self.records()
         for role in ('previous', 'target'):
             for key, value in [('arch', 'aarch64'), ('system', 'linux'), ('binary_sha256', 'c'*64)]:
@@ -101,6 +181,53 @@ class WindowsJourneyTest(unittest.TestCase):
                 changed[role] = dict(packages[role], **{key: value})
                 with self.subTest(role=role, key=key), self.assertRaises(ValueError):
                     journey_controls.verify_replay(result, changed, *self.files, system='windows', local=True)
+
+    def test_matching_reports_cannot_substitute_a_foreign_pe(self):
+        for arch, other in [('x86_64', 'aarch64'), ('aarch64', 'x86_64')]:
+            self.select(arch)
+            for key, role in [('from', 'previous'), ('to', 'target')]:
+                result, packages = self.records()
+                packages[role]['binary_sha256'] = result[key + '_binary_sha256'] = DIGESTS[other][role]
+                result.update(official=packages, coverage_errors=[])
+                with self.subTest(arch=arch, role=role), self.assertRaisesRegex(ValueError, 'wrong NSIS executable'):
+                    journey_controls.verify_replay(result, packages, *self.files, system='windows')
+
+    def test_ci_requires_matching_runner_for_preflight_and_replay(self):
+        for arch, other in [('x86_64', 'aarch64'), ('aarch64', 'x86_64')]:
+            self.select(arch)
+            result, packages = self.records()
+            result.update(official=packages, coverage_errors=[])
+            for runner in (None, '', 'X86', MACHINES[other][1]):
+                with self.subTest(arch=arch, runner=runner), patch.dict(os.environ, GITHUB_ACTIONS='true'):
+                    if runner is not None:
+                        os.environ['RUNNER_ARCH'] = runner
+                    with self.assertRaisesRegex(ValueError, 'RUNNER_ARCH'):
+                        win.preflight(*self.files)
+                    with self.assertRaisesRegex(ValueError, 'RUNNER_ARCH'):
+                        journey_controls.verify_replay(result, packages, *self.files, system='windows')
+            with patch.dict(os.environ, CI='true', RUNNER_ARCH=MACHINES[arch][1]):
+                with patch.dict(os.environ, HARNESS_MANIFEST=''), self.assertRaisesRegex(ValueError, 'manifest'):
+                    journey_controls.verify_replay(result, packages, *self.files, system='windows')
+                del os.environ['HARNESS_ARCH']
+                with self.assertRaisesRegex(ValueError, 'HARNESS_ARCH'):
+                    journey_controls.verify_replay(result, packages, *self.files, system='windows')
+
+    def test_archived_replay_and_cross_architecture_mismatch(self):
+        for arch, other in [('x86_64', 'aarch64'), ('aarch64', 'x86_64')]:
+            self.select(arch)
+            result, packages = self.records()
+            result.update(official=packages, coverage_errors=[])
+            with patch.dict(os.environ, {}, clear=True):
+                journey_controls.verify_replay(result, packages, *self.files, system='windows')
+                for env in (dict(HARNESS_ARCH=other), dict(RUNNER_ARCH=MACHINES[other][1])):
+                    with patch.dict(os.environ, env), self.assertRaises(ValueError):
+                        journey_controls.verify_replay(result, packages, *self.files, system='windows')
+            for role in ('previous', 'target'):
+                altered = json.loads(os.environ['HARNESS_MANIFEST'])
+                altered[arch][role]['asset_id'] += 1000
+                with patch.dict(os.environ, HARNESS_MANIFEST=json.dumps(altered)), \
+                        self.assertRaisesRegex(ValueError, 'manifest mismatch'):
+                    journey_controls.verify_replay(result, packages, *self.files, system='windows')
 
     def test_actions_origin_and_cross_system_replay(self):
         _, packages = self.records()

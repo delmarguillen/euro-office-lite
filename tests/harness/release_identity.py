@@ -35,12 +35,14 @@ def machine(path, system):
         return {0x8664: 'x86_64', 0xaa64: 'aarch64'}.get(code)
 
 
-def nsis_binary_sha256(package):
+def nsis_binary_sha256(package, arch):
     with tempfile.TemporaryDirectory() as folder:
         name = 'euro-office-lite.exe'
         subprocess.run(['7z', 'e', str(package), '-o' + folder, name, '-y'],
                        check=True, stdout=subprocess.DEVNULL)
-        return sha256_of(Path(folder) / name)
+        binary = Path(folder) / name
+        require(machine(binary, 'windows') == arch, 'wrong NSIS executable architecture')
+        return sha256_of(binary)
 
 
 def verify_package(package, entry):
@@ -81,7 +83,7 @@ def main(system, role, package, *installed):
 
     version, path, *digests = installed
     if system == 'windows':
-        expected = nsis_binary_sha256(package)
+        expected = nsis_binary_sha256(package, arch)
     else:
         expected, = digests
     verify_binary(Path(path), system, arch, version, entry, expected)

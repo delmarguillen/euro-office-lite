@@ -1,15 +1,16 @@
 """Replay a successful keep report and exercise negative controls on isolated copies."""
 import copy
+import json
 import os
 import shutil
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from journey import EDITORS, TAGS, audit, read, verify_document, verify_pdf, verify_state
 from journey_files import require
-from release_identity import verify_package
-from release_plan import filename
+from release_identity import nsis_binary_sha256, verify_package
+from release_plan import filename, validate
 from release_results import validate_round
 
 
@@ -28,22 +29,49 @@ def on_ci():
     return any(k in os.environ for k in ('CI', 'GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_RUN_ATTEMPT'))
 
 
+def verify_windows_arch(arch):
+    runner = {'x86_64': 'X64', 'aarch64': 'ARM64'}.get(arch)
+    require(runner and os.environ.get('HARNESS_SYSTEM', 'windows') == 'windows', 'unsupported Windows host')
+    # Archived evidence may be replayed offline without a runner or an installed app.
+    for key, expected in [('HARNESS_ARCH', arch), ('RUNNER_ARCH', runner)]:
+        if on_ci() or key in os.environ:
+            require(os.environ.get(key) == expected, 'wrong ' + key)
+
+
 def verify_replay(result, packages, previous, target, *, local=False, system='linux'):
     validate_round('keep', result)
     # An archived local run can be replayed on another machine without an installed app.
     arch = os.environ.get('HARNESS_ARCH', packages['target']['arch'])
     require(arch in ('x86_64', 'aarch64'), 'unsupported replay architecture')
-    require(system == 'linux' or (system == 'windows' and arch == 'x86_64'), 'wrong replay system')
+    require(system in ('linux', 'windows'), 'wrong replay system')
+    if system == 'windows':
+        verify_windows_arch(arch)
+        require(packages['previous']['binary_sha256'] != packages['target']['binary_sha256'], 'unchanged binary')
+        if on_ci():
+            require(os.environ.get('HARNESS_MANIFEST'), 'missing Windows manifest')
+        if 'HARNESS_MANIFEST' in os.environ:
+            manifest = json.loads(os.environ['HARNESS_MANIFEST'])
+            validate(system, TAGS, manifest)
+            for role, selected in manifest[arch].items():
+                require(all(packages[role].get(k) == v for k, v in selected.items()), 'manifest mismatch')
     for role, key, path in [('previous', 'from', previous), ('target', 'to', target)]:
         entry = packages[role]
         require(entry['system'] == system and entry['arch'] == arch, 'wrong replay architecture')
         require(entry['role'] == role and entry['tag'] == TAGS[role], 'unexpected release')
+        if system == 'windows':
+            exe = PureWindowsPath(entry['path'])
+            require(exe.is_absolute() and exe.name.lower() == 'euro-office-lite.exe'
+                    and entry['version'] == TAGS[role][1:], 'wrong installed identity')
         require(result[key] == entry['name'] == filename(system, arch, TAGS[role]), 'wrong keep package')
         require(result[key + '_binary_sha256'] == entry['binary_sha256'], 'wrong keep binary')
         verify_package(path, entry)
     if not local or 'official' in result or 'coverage_errors' in result:
         require(result.get('official') == packages, 'wrong official packages')
         require(result.get('coverage_errors') == [], 'incomplete official coverage')
+    if system == 'windows':
+        # Matching reports alone do not prove that either PE came from the pinned NSIS.
+        for role, path in [('previous', previous), ('target', target)]:
+            require(nsis_binary_sha256(path, arch) == packages[role]['binary_sha256'], 'wrong NSIS executable')
 
 
 def verify_origin(report):
