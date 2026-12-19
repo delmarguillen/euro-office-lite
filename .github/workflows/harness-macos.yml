@@ -44,11 +44,11 @@ on:
         default: all
         type: string
       jobs:
-        description: "Jobs to run (pilot: official .15 to .16 DMG upgrade with editor journeys)"
+        description: "Official .15 to .16: pilot upgrades one architecture with editor journeys. Verify runs all cases, upgrades, journeys and Carlito on both."
         required: false
         default: all
         type: choice
-        options: [all, harness, upgrade, pilot]
+        options: [all, harness, upgrade, pilot, verify]
       pilot_arch:
         description: "Architecture for jobs=pilot only (leave x86_64 for other jobs)"
         required: false
@@ -87,21 +87,27 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
-      - name: Require a single pilot architecture and the official release pair
-        if: inputs.jobs == 'pilot' || (inputs.pilot_arch != '' && inputs.pilot_arch != 'x86_64')
+      - name: Require the official pair for pilot and full verification
+        if: inputs.jobs == 'pilot' || inputs.jobs == 'verify' || (inputs.pilot_arch != '' && inputs.pilot_arch != 'x86_64')
         env:
           JOBS: ${{ inputs.jobs }}
+          CASES: ${{ inputs.cases }}
           PILOT_ARCH: ${{ inputs.pilot_arch }}
           BUILD: ${{ inputs.run_id }}
           PREVIOUS: ${{ inputs.previous_release }}
           TARGET: ${{ inputs.release }}
         run: |
-          if [[ "$JOBS" != pilot || ( "$PILOT_ARCH" != x86_64 && "$PILOT_ARCH" != aarch64 ) ]]; then
+          if [[ "$JOBS" == verify ]]; then
+            if [[ "$PILOT_ARCH" != x86_64 || "$CASES" != all ]]; then
+              echo "Verification requires all cases and the default pilot_arch"
+              exit 1
+            fi
+          elif [[ "$JOBS" != pilot || ( "$PILOT_ARCH" != x86_64 && "$PILOT_ARCH" != aarch64 ) ]]; then
             echo "Only jobs=pilot accepts a pilot architecture of x86_64 or aarch64"
             exit 1
           fi
           if [[ -n "$BUILD" || "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha ]]; then
-            echo "The pilot requires v0.18.15-alpha to v0.18.16-alpha without a build run"
+            echo "Pilot and verification require v0.18.15-alpha to v0.18.16-alpha without a build run"
             exit 1
           fi
       - name: Resolve both architectures once
@@ -113,7 +119,7 @@ jobs:
           HARNESS_PREVIOUS: ${{ inputs.previous_release }}
           HARNESS_RELEASE: ${{ inputs.release }}
           HARNESS_CASES: ${{ inputs.cases }}
-          HARNESS_JOBS: ${{ inputs.jobs == 'pilot' && 'upgrade' || inputs.jobs }}
+          HARNESS_JOBS: ${{ inputs.jobs == 'pilot' && 'upgrade' || inputs.jobs == 'verify' && 'all' || inputs.jobs }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tests/harness/release_plan.py plan macos
 
@@ -231,7 +237,7 @@ jobs:
     if: inputs.jobs != 'harness'
     runs-on: ${{ matrix.arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
     # Pilot steps can use 85 minutes including uploads.
-    timeout-minutes: ${{ inputs.jobs == 'pilot' && 90 || 60 }}
+    timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 90 || 60 }}
     strategy:
       # A red architecture does not cancel the other.
       fail-fast: false
@@ -240,7 +246,8 @@ jobs:
 
     env:
       HARNESS_SYSTEM: macos
-      HARNESS_JOURNEYS: ${{ inputs.jobs == 'pilot' && '1' || '0' }}
+      HARNESS_JOURNEYS: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && '1' || '0' }}
+      HARNESS_F1: ${{ inputs.jobs == 'verify' && '1' || '0' }}
       HARNESS_MODE: ${{ needs.select.outputs.mode }}
       HARNESS_ARCH: ${{ matrix.arch }}
       HARNESS_MANIFEST: ${{ needs.select.outputs.manifest }}
@@ -249,7 +256,7 @@ jobs:
       PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
-        timeout-minutes: ${{ inputs.jobs == 'pilot' && 3 || 60 }}
+        timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 3 || 60 }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # The job runs an app built from another branch: leave no token in
@@ -257,10 +264,10 @@ jobs:
           persist-credentials: false
 
       - name: Record the selected pilot packages before download
-        if: inputs.jobs == 'pilot'
+        if: (inputs.jobs == 'pilot' || inputs.jobs == 'verify')
         timeout-minutes: 1
         env:
-          PILOT_ARCH: ${{ inputs.pilot_arch }}
+          PILOT_ARCH: ${{ inputs.jobs == 'verify' && matrix.arch || inputs.pilot_arch }}
         run: |
           test "$HARNESS_MODE/$HARNESS_ARCH" = "release/$PILOT_ARCH"
           case "$HARNESS_ARCH/$RUNNER_ARCH/$(uname -m)" in
@@ -270,7 +277,7 @@ jobs:
           printf '%s\n' "$HARNESS_MANIFEST" > "$RUNNER_TEMP/pilot-manifest.json"
 
       - name: Fetch the pinned release packages
-        timeout-minutes: ${{ inputs.jobs == 'pilot' && 6 || 60 }}
+        timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 6 || 60 }}
         id: official
         if: needs.select.outputs.mode == 'release'
         run: |
@@ -307,7 +314,7 @@ jobs:
         run: /bin/bash tests/harness/mac/install-tools.sh
 
       - name: Check the pilot without opening the app
-        if: inputs.jobs == 'pilot'
+        if: (inputs.jobs == 'pilot' || inputs.jobs == 'verify')
         timeout-minutes: 2
         run: |
           test -s tests/harness/test_journey_macos.py
@@ -331,7 +338,7 @@ jobs:
             --rounds "keep lose-recent lose-recover lose-setting" --out "$RUNNER_TEMP/upgrade"
 
       - name: Check official upgrade coverage and attach package identity
-        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 60 }}
+        timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 1 || 60 }}
         if: always() && needs.select.outputs.mode == 'release'
         env:
           HARNESS_SYSTEM: macos
@@ -339,7 +346,7 @@ jobs:
         run: python3 tests/harness/release_results.py upgrade
 
       - name: Verify all three journeys and run negative controls
-        if: inputs.jobs == 'pilot'
+        if: (inputs.jobs == 'pilot' || inputs.jobs == 'verify')
         timeout-minutes: 4
         shell: bash
         env:
@@ -351,7 +358,7 @@ jobs:
             tee "$RUNNER_TEMP/pilot-controls.log"
 
       - name: Upload pilot evidence for visual review
-        if: always() && inputs.jobs == 'pilot'
+        if: always() && (inputs.jobs == 'pilot' || inputs.jobs == 'verify')
         timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -362,6 +369,17 @@ jobs:
             ${{ runner.temp }}/official-target.json
             ${{ runner.temp }}/pilot-controls.log
             ${{ runner.temp }}/upgrade/keep/upgrade.json
+            ${{ runner.temp }}/upgrade/keep/f1/results.json
+            ${{ runner.temp }}/upgrade/keep/f1/carlito-*.docx
+            ${{ runner.temp }}/upgrade/keep/f1/open.pid
+            ${{ runner.temp }}/upgrade/keep/f1/open.status
+            ${{ runner.temp }}/upgrade/keep/f1/reopen.pid
+            ${{ runner.temp }}/upgrade/keep/f1/reopen.status
+            ${{ runner.temp }}/upgrade/keep/f1/window.txt
+            ${{ runner.temp }}/upgrade/keep/f1/reopened.png
+            ${{ runner.temp }}/upgrade/keep/f1/export.pdf
+            ${{ runner.temp }}/upgrade/keep/f1/export.png
+            ${{ runner.temp }}/upgrade/keep/f1/export.fonts
             ${{ runner.temp }}/upgrade/keep/journeys/results.json
             ${{ runner.temp }}/upgrade/keep/journeys/*/*.docx
             ${{ runner.temp }}/upgrade/keep/journeys/*/*.xlsx
@@ -379,7 +397,7 @@ jobs:
           retention-days: 30
 
       - name: Upload upgrade.json
-        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 60 }}
+        timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 1 || 60 }}
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -390,7 +408,7 @@ jobs:
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
-        timeout-minutes: ${{ inputs.jobs == 'pilot' && 2 || 60 }}
+        timeout-minutes: ${{ (inputs.jobs == 'pilot' || inputs.jobs == 'verify') && 2 || 60 }}
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
