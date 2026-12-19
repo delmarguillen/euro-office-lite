@@ -469,6 +469,10 @@ function Test-StartScreen($documents, [string]$settingSha) {
     Add-Check 'log-in-cache' (Test-InUserCache $run.Log) ('log of the new version: ' + $run.Log)
     [void](Save-Screenshot (Join-Path $Upgrade.RoundOut 'new-start.png'))
     Save-RunLog $run 'new-start.log'
+    if ($env:HARNESS_F1 -eq '1' -and (Split-Path -Leaf $Upgrade.RoundOut) -ceq 'keep') {
+        & $Upgrade.Python (Join-Path $HarnessDir 'font_journey.py') first $Upgrade.RoundOut $run.ProcessId | Out-Host
+        $Upgrade.FontError = $LASTEXITCODE -ne 0
+    }
     Dismiss-Dialogs $run.ProcessId
     Write-Log ('new version closed after the start screen: ' + (Close-App $run.ProcessId))
 }
@@ -523,6 +527,12 @@ function Invoke-Round($options, [string]$round) {
     Install-App $Upgrade.From 'previous'
     $Upgrade.Exe = Get-AppExe
     $Upgrade.OldSha = Get-InstalledSha256
+    $checkFonts = $env:HARNESS_F1 -eq '1' -and $round -ceq 'keep'
+    if ($checkFonts) {
+        if ($env:HARNESS_JOURNEYS -ne '1') { Stop-Harness 'F1 requires journeys' }
+        & $Upgrade.Python (Join-Path $HarnessDir 'font_journey.py') previous $Upgrade.RoundOut | Out-Host
+        if ($LASTEXITCODE -ne 0) { Stop-Harness 'incomplete F1 preparation' }
+    }
     Set-SeededSetting
     $settingSha = Get-Sha256 (Join-Path (Get-ConfigDirOf $Upgrade.FromId) $SettingFile)
     Add-RecentFile $documents['recent-a']
@@ -533,11 +543,17 @@ function Invoke-Round($options, [string]$round) {
     Install-App $Upgrade.To
     $Upgrade.Exe = Get-AppExe
     Test-BinaryIsNew
+    $Upgrade.FontError = $false
     Test-StartScreen $documents $settingSha
     Write-UpgradeResult $watch.Elapsed.TotalSeconds
+    if ($Upgrade.FontError) { Stop-Harness 'first upgraded font generation not verified' }
     if ($Upgrade.Unexpected -gt 0) { $Upgrade.FailedRounds += $round }
     if ($env:HARNESS_JOURNEYS -eq '1' -and $round -ceq 'keep') {
         if ($Upgrade.Unexpected -or @(Get-AppProcessIds).Count) { Stop-Harness 'journeys require a clean keep' }
+        if ($checkFonts) {
+            & $Upgrade.Python (Join-Path $HarnessDir 'font_journey.py') target $Upgrade.RoundOut | Out-Host
+            if ($LASTEXITCODE -ne 0) { Stop-Harness 'incomplete F1 export' }
+        }
         & $Upgrade.Python (Join-Path $HarnessDir 'journey_windows.py') $Upgrade.RoundOut $Upgrade.From $Upgrade.To | Out-Host
         if ($LASTEXITCODE -ne 0) { Stop-Harness 'incomplete Windows journeys' }
     }

@@ -108,6 +108,9 @@ def controls(root, previous, target, scratch):
     verify_replay(read(root / 'upgrade.json'), packages, previous, target,
                   local=local, system=packages['target']['system'])
     audit(directory, report, packages)
+    if os.environ.get('HARNESS_F1') == '1':
+        from font_journey import replay
+        replay(root / 'f1', packages, scratch, reject)
     reject('previous as target', 'unexpected package name', verify_package, previous, packages['target'])
     for i, kind in enumerate(EDITORS):
         folder = directory / kind

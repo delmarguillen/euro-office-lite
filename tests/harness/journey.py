@@ -91,7 +91,8 @@ def verify_pdf(kind, token, path):
     require(len(pages) == 1, 'expected one PDF page')
     page, = pages
     words = page.findall('.//{*}word')
-    expected = {'docx': ['Reference', token, 'Report', 'Edit' + token],
+    expected = {'carlito': ['Regular', token, 'Bold', token],
+                'docx': ['Reference', token, 'Report', 'Edit' + token],
                 'xlsx': ['47', str(47 * 3 + 7), 'Ref' + token],
                 'pptx': ['Title', 'Edit' + token]}[kind]
     actual = [word.text for word in words]
@@ -105,11 +106,11 @@ def verify_pdf(kind, token, path):
             require(.1*w <= x < right <= .9*w and .3*h <= y < bottom <= .7*h,
                     'title outside placeholder')
         boxes.append((x, y, right, bottom))
-    rows = [boxes[:2], boxes[2:]] if kind == 'docx' else [boxes]
+    rows = [boxes[:2], boxes[2:]] if kind in ('docx', 'carlito') else [boxes]
     for row in rows:
         for first, second in zip(row, row[1:]):
             require(first[2] <= second[0] and abs(first[1]-second[1]) < 3, 'wrong PDF layout')
-    if kind == 'docx':
+    if kind in ('docx', 'carlito'):
         require(abs(boxes[0][0]-boxes[2][0]) < 2 and boxes[0][1] < boxes[2][1], 'paragraph order')
     if kind == 'xlsx':
         require(all(abs((b[0]+b[2])/2 - center) < 25 for b, center in zip(boxes, (111, 233, 355))),

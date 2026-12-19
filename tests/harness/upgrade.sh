@@ -438,6 +438,9 @@ check_start_screen() {
   check_setting "$startup"
   check_log_place "$startup"
   screenshot "$dir/screen.png"
+  if [ "${HARNESS_F1:-}" = 1 ] && [ "${OUT##*/}" = keep ]; then
+    python3 "$HERE/font_journey.py" first "$OUT" "$pid" || font_error=1
+  fi
   dismiss_dialogs "$pid"
   closed=$(close_app "$pid" 5)
   log "new version closed after the start screen: $closed"
@@ -499,7 +502,7 @@ install_checked() {
 # run_round ROUND: the earlier version, the state, the new version over it
 # and the checks, in the folder of the round.
 run_round() {
-  local round=$1 started=$SECONDS
+  local round=$1 started=$SECONDS font_error=0
   LOSE=${round#lose-}
   [ "$round" = keep ] && LOSE=""
   OUT=$BASE_OUT/$round
@@ -515,6 +518,10 @@ run_round() {
   install_checked previous "$FROM"
   OLD_SHA=$(installed_sha256)
   log "earlier version: $(installed_version), binary sha256 $OLD_SHA"
+  if [ "$round" = keep ] && [ "${HARNESS_F1:-}" = 1 ]; then
+    [ "${HARNESS_JOURNEYS:-}" = 1 ] || die "F1 requires journeys"
+    python3 "$HERE/font_journey.py" previous "$OUT" || die "incomplete F1 preparation"
+  fi
   seed_setting
   seed_recent
   seed_recover
@@ -525,10 +532,14 @@ run_round() {
   check_binary
   check_start_screen
   write_upgrade_result "$started"
+  [ "$font_error" = 0 ] || die "first upgraded font generation not verified"
   [ "$UNEXPECTED" -eq 0 ] || FAILED_ROUNDS="$FAILED_ROUNDS $round"
   if [ "$round" = keep ] && [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
     [ "$UNEXPECTED" -eq 0 ] || die "editor journeys require a successful keep round"
     [ -z "$(app_pids)" ] || die "previous process still running"
+    if [ "${HARNESS_F1:-}" = 1 ]; then
+      python3 "$HERE/font_journey.py" target "$OUT" || die "incomplete F1 export"
+    fi
     if [ "$HARNESS_PLATFORM" = macos ]; then
       python3 "$HERE/journey_macos.py" "$OUT" "$FROM" "$TO" || die "editor journeys incomplete"
     else

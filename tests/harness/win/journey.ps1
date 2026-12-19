@@ -125,6 +125,11 @@ function Invoke-JourneyAction {
     $process = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
     if (-not $process) { Stop-Journey 'editor-exited' }
     Test-RunningBinary $process (Get-AppExe)
+    if ($Operation -eq 'unique') {
+        $owners = @(Get-AppProcessIds)
+        if ($owners.Count -ne 1 -or $owners[0] -ne $AppPid) { Stop-Journey 'app-unavailable' }
+        return
+    }
     if ($Operation -eq 'close') {
         $window = Get-MainWindow $AppPid
         if ([EolNative]::ProcessOf($window) -ne $AppPid) { Stop-Journey 'no-editor-window' }
