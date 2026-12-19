@@ -43,12 +43,18 @@ def verify_replay(result, packages, previous, target, *, local=False, system='li
     # An archived local run can be replayed on another machine without an installed app.
     arch = os.environ.get('HARNESS_ARCH', packages['target']['arch'])
     require(arch in ('x86_64', 'aarch64'), 'unsupported replay architecture')
-    require(system in ('linux', 'windows'), 'wrong replay system')
-    if system == 'windows':
-        verify_windows_arch(arch)
+    require(system in ('linux', 'windows', 'macos'), 'wrong replay system')
+    if system in ('windows', 'macos'):
+        if system == 'macos':
+            from mac.dmg import IDENTIFIER, check_host, check_image
+            check_host(arch, on_ci())
+            require(result['from_id'] == result['to_id'] == IDENTIFIER, 'wrong Mac app identity')
+        else:
+            verify_windows_arch(arch)
         require(packages['previous']['binary_sha256'] != packages['target']['binary_sha256'], 'unchanged binary')
         if on_ci():
-            require(os.environ.get('HARNESS_MANIFEST'), 'missing Windows manifest')
+            label = 'Windows' if system == 'windows' else 'Mac'
+            require(os.environ.get('HARNESS_MANIFEST'), f'missing {label} manifest')
         if 'HARNESS_MANIFEST' in os.environ:
             manifest = json.loads(os.environ['HARNESS_MANIFEST'])
             validate(system, TAGS, manifest)
@@ -72,18 +78,21 @@ def verify_replay(result, packages, previous, target, *, local=False, system='li
         # Matching reports alone do not prove that either PE came from the pinned NSIS.
         for role, path in [('previous', previous), ('target', target)]:
             require(nsis_binary_sha256(path, arch) == packages[role]['binary_sha256'], 'wrong NSIS executable')
+    if system == 'macos':
+        for role, path in [('previous', previous), ('target', target)]:
+            check_image(path, packages[role])
 
 
 def verify_origin(report):
     system = report['packages']['target']['system']
     local = report.get('run') == 'local'
     require(os.environ.get('HARNESS_SYSTEM', system) == system, 'wrong replay system')
-    if system == 'windows':
-        if report['source'] == 'local-validation':
+    if system in ('windows', 'macos'):
+        if system == 'windows' and report['source'] == 'local-validation':
             require(local and not on_ci(), 'local validation only')
             local = False  # Local validation takes a previously qualified keep.
         else:
-            require(report['source'] == 'upgrade', 'unknown Windows source')
+            require(report['source'] == 'upgrade', 'unknown upgrade source')
             if on_ci():
                 for key, variable in [('run', 'GITHUB_RUN_ID'), ('sha', 'GITHUB_SHA'), ('attempt', 'GITHUB_RUN_ATTEMPT')]:
                     require(os.environ.get(variable) and report.get(key) == os.environ[variable],
@@ -107,10 +116,18 @@ def controls(root, previous, target, scratch):
         # Keep the input, artifacts and the report read-only during negative controls.
         reason = {'docx': 'expected paragraph', 'xlsx': 'expected 47', 'pptx': 'expected title'}[kind]
         reject(kind + ' lost edit', reason, verify_document, folder / ('original.' + kind), token, True)
-        state = (folder / 'state.txt').read_text()
-        verify_state(kind, token, state)
-        stale = state.replace(token, 'old')
-        reject(kind + ' stale editor', 'wrong editor state', verify_state, kind, token, stale)
+        if packages['target']['system'] == 'macos':
+            altered = copy.deepcopy(report)
+            other_kind = EDITORS[(i + 1) % len(EDITORS)]
+            def capture(editor):
+                return next(s for s in altered['editors'][editor]['stages'] if s['step'] == 'read')
+            capture(kind)['screenshot'] = capture(other_kind)['screenshot']
+            reject(kind + ' foreign capture', 'wrong screenshot', audit, directory, altered, packages)
+        else:
+            state = (folder / 'state.txt').read_text()
+            verify_state(kind, token, state)
+            stale = state.replace(token, 'old')
+            reject(kind + ' stale editor', 'wrong editor state', verify_state, kind, token, stale)
         pdf = scratch / (kind + '.pdf')
         shutil.copyfile(folder / 'export.pdf', pdf)
         verify_pdf(kind, token, pdf)

@@ -32,10 +32,14 @@ install_from_conda_forge() {
   chmod +x "$TOOLS/micromamba"
   "$TOOLS/micromamba" create -y -q -r "$TOOLS/root" -p "$TOOLS/env" \
     --override-channels -c conda-forge bash=5 poppler=26
-  # Only these two: the rest of the environment would hide tools of the system.
+  # Only these tools: the rest of the environment would hide tools of the system.
   # run.sh and upgrade.sh look for bash in this folder.
   link_tool bash
   link_tool pdftotext
+  if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+    link_tool pdffonts
+    link_tool pdftoppm
+  fi
 }
 
 case $(uname -m) in
@@ -45,3 +49,7 @@ esac
 
 "$(command -v bash)" --version | head -1
 pdftotext -v 2>&1 | head -1
+if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+  pdffonts -v
+  pdftoppm -v
+fi

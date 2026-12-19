@@ -145,4 +145,16 @@ recovered_text() {
   [ "$OBSERVED" = saved-as-expected ] && OBSERVED=state-as-expected
 }
 
+mac_journey_preflight() {
+  local round keeps=0
+  for round in $ROUNDS; do
+    [ "$round" != keep ] || keeps=$(( keeps + 1 ))
+  done
+  [ "$keeps" -eq 1 ] && [ "$FROM_ID" = "$DEFAULT_ID" ] && [ "$TO_ID" = "$DEFAULT_ID" ] ||
+    die "Mac journeys require one keep and the default app identity"
+  [ -f "$FROM" ] && [ -f "$TO" ] && [ -z "$FROM_RELEASE" ] ||
+    die "Mac journeys require explicit --from and --to DMGs"
+  python3 "$HERE/journey_macos.py" --preflight "$FROM" "$TO" || die "Mac journey preflight failed"
+}
+
 upgrade_main "$@"

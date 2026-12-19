@@ -529,14 +529,20 @@ run_round() {
   if [ "$round" = keep ] && [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
     [ "$UNEXPECTED" -eq 0 ] || die "editor journeys require a successful keep round"
     [ -z "$(app_pids)" ] || die "previous process still running"
-    python3 "$HERE/journey.py" "$OUT" || die "editor journeys incomplete"
+    if [ "$HARNESS_PLATFORM" = macos ]; then
+      python3 "$HERE/journey_macos.py" "$OUT" "$FROM" "$TO" || die "editor journeys incomplete"
+    else
+      python3 "$HERE/journey.py" "$OUT" || die "editor journeys incomplete"
+    fi
   fi
 }
 
 upgrade_main() {
   local round
   parse_upgrade_args "$@"
-  if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+  if [ "${HARNESS_JOURNEYS:-}" = 1 ] && [ "$HARNESS_PLATFORM" = macos ]; then
+    mac_journey_preflight
+  elif [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
     case "$HARNESS_PLATFORM/${HARNESS_ARCH:-}/${HARNESS_MODE:-}" in
       linux/x86_64/release|linux/aarch64/release) ;;
       *) die "editor journeys require official Linux x64 or ARM64 packages" ;;
@@ -551,7 +557,7 @@ upgrade_main() {
   BASE_OUT=$(cd "$OUT" && pwd)
   [ -f "$TO" ] || die "no package at $TO"
   resolve_from
-  if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+  if [ "${HARNESS_JOURNEYS:-}" = 1 ] && [ "$HARNESS_PLATFORM" != macos ]; then
     python3 "$HERE/journey.py" --preflight "$FROM" "$TO" || die "pilot preflight failed"
   fi
   trap end_session EXIT

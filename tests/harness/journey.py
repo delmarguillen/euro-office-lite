@@ -1,4 +1,5 @@
 """Editor journeys on the upgraded keep profile, before the next state reset."""
+import hashlib
 import json
 import os
 import secrets
@@ -8,8 +9,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from itertools import groupby
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from xml.etree import ElementTree as ET
 
 from fetch_release import sha256_of
@@ -184,11 +186,70 @@ def binary_digest(pid, target):
     return digest
 
 
-def screenshot_digest(folder, pid):
-    owner, window = (folder / 'window.txt').read_text().split()
+def mac_png_digest(path):
+    """Validate a complete non-interlaced RGB(A) screencapture, with bounded inflation."""
+    limit = 64 << 20
+    with path.open('rb') as stream:
+        data = memoryview(stream.read(limit + 1))
+    require(len(data) <= limit, 'oversized PNG')
+    require(data[:8] == b'\x89PNG\r\n\x1a\n', 'not a PNG')
+    offset = 8
+    decoder = zlib.decompressobj()
+    stride = expected = decoded = 0
+    palette = started = ended = False
+    while True:
+        require(offset + 12 <= len(data), 'truncated PNG')
+        size, kind = struct.unpack_from('>I4s', data, offset)
+        end = offset + 8 + size
+        require(end + 4 <= len(data), 'truncated PNG')
+        crc, = struct.unpack_from('>I', data, end)
+        require(zlib.crc32(data[offset+4:end]) == crc, 'bad PNG checksum')
+        chunk = data[offset+8:end]
+        if offset == 8:
+            require(kind == b'IHDR' and size == 13, 'invalid PNG header')
+            w, h, depth, color, compression, filtering, interlace = struct.unpack('>IIBBBBB', chunk)
+            require(w >= 640 and h >= 400, 'small screenshot')
+            require(depth in (8, 16) and color in (2, 6) and not (compression or filtering or interlace),
+                    'unsupported Mac PNG format')
+            stride = 1 + w * (3 if color == 2 else 4) * (depth // 8)
+            expected = stride * h
+            require(expected <= 128 << 20, 'oversized PNG raster')
+        elif kind == b'PLTE':
+            require(not started and not palette and 0 < size <= 768 and size % 3 == 0, 'invalid PNG palette')
+            palette = True
+        elif kind == b'IDAT':
+            require(not ended, 'nonconsecutive PNG image data')
+            started = True
+            for start in range(0, size, 32768):
+                block = chunk[start:start+32768]
+                while block:
+                    try:
+                        pixels = decoder.decompress(block, min(1 << 20, expected - decoded + 1))
+                    except zlib.error:
+                        raise ValueError('invalid PNG compression') from None
+                    require(not decoder.unused_data and decoded + len(pixels) <= expected, 'excess PNG data')
+                    # For truecolor every byte is legal once the row filter is known.
+                    require(all(f <= 4 for f in pixels[(-decoded) % stride::stride]), 'invalid PNG row filter')
+                    decoded += len(pixels)
+                    block = decoder.unconsumed_tail
+        elif kind == b'IEND':
+            require(size == 0 and end + 4 == len(data), 'invalid PNG end')
+            require(decoder.eof and decoded == expected, 'incomplete PNG raster')
+            return hashlib.sha256(data).hexdigest()
+        else:
+            require(kind.isalpha() and kind[:1].islower() and kind[2:3].isupper(), 'unexpected PNG chunk')
+            ended = started
+        offset = end + 4
+
+
+def screenshot_digest(folder, pid, *, edited=False, mac=False):
+    owner, window = (folder / ('edited-window.txt' if edited else 'window.txt')).read_text().split()
     require(int(owner) == pid and int(window) > 0, 'wrong window owner')
-    path = folder / 'reopened.png'
-    header = path.read_bytes()[:24]
+    path = folder / ('edited.png' if edited else 'reopened.png')
+    if mac or edited:
+        return mac_png_digest(path)
+    with path.open('rb') as stream:
+        header = stream.read(24)
     require(len(header) == 24 and header.startswith(b'\x89PNG\r\n\x1a\n'), 'not a PNG')
     width, height = struct.unpack('>II', header[16:])
     require(width >= 640 and height >= 400, 'small screenshot')
@@ -246,6 +307,7 @@ def record_cleanup(gui, folder, launch):
 
 def exercise(folder, kind, token, target, rows, adapter=None):
     folder.mkdir()
+    mac = target.get('system') == 'macos'
     doc = folder / f'{kind}-{token}.{kind}'
     original = folder / ('original.' + kind)
     pid = None
@@ -293,7 +355,9 @@ def exercise(folder, kind, token, target, rows, adapter=None):
                         require(pid != first, 'same process on reopen')
                 if step == 'edit':
                     gui('edit')
-                    if kind == 'pptx':
+                    if mac and kind == 'pptx':
+                        row['edit_capture'] = screenshot_digest(folder, pid, edited=True)
+                    elif kind == 'pptx':
                         row['expected'] = 'edited title observed in the app before save'
                         title_state(gui, token, row)
                 if step == 'save':
@@ -311,7 +375,10 @@ def exercise(folder, kind, token, target, rows, adapter=None):
                     require(sha256_of(doc) == saved, 'saved file changed at close')
                     verify_document(doc, token, True)
                 if step == 'read':
-                    if kind == 'pptx':
+                    if mac:
+                        gui('read', '')
+                        row.update(observation='window-capture', visual_review='pending')
+                    elif kind == 'pptx':
                         state = title_state(gui, token)
                         (folder / 'state.txt').write_text(state)
                         gui('read', '')
@@ -322,7 +389,9 @@ def exercise(folder, kind, token, target, rows, adapter=None):
                         gui('read')
                         state = (folder / 'state.txt').read_text()
                         verify_state(kind, token, state)
-                    row.update(pid=pid, state=state, screenshot=screenshot_digest(folder, pid))
+                    if not mac:
+                        row['state'] = state
+                    row.update(pid=pid, screenshot=screenshot_digest(folder, pid, mac=mac))
                 if step == 'export':
                     pdf = folder / 'export.pdf'
                     require(not pdf.exists(), 'preexisting PDF')
@@ -377,6 +446,12 @@ def audit(directory, report, packages):
     require(report['round'] == 'keep' and report['packages'] == packages, 'wrong package evidence')
     require(set(report['editors']) == set(EDITORS), 'incomplete editor matrix')
     windows = packages['target'].get('system') == 'windows'
+    mac = packages['target'].get('system') == 'macos'
+    if mac:
+        require(report.get('format_version') == REPORT_VERSION and report.get('source') == 'upgrade'
+                and report.get('installed_exe') == packages['target']['path'], 'wrong Mac upgrade identity')
+        require(report.get('visual_review') == 'pending', 'unverified Mac review')
+        captures = set()
     if windows:
         require(report.get('format_version') == REPORT_VERSION, 'wrong Windows report version')
         require(report.get('source') in ('local-validation', 'upgrade'), 'unknown journey source')
@@ -396,16 +471,16 @@ def audit(directory, report, packages):
         saved = folder / f'{kind}-{token}.{kind}'
         require(all(steps[s]['path'] == steps['save']['path'] for s in ('input', 'open', 'reopen')),
                 'different document path')
-        path_type = PureWindowsPath if windows else Path
+        path_type = PureWindowsPath if windows else PurePosixPath if mac else Path
         require(path_type(steps['save']['path']).name == saved.name, 'wrong input file')
-        if windows:
+        if windows or mac:
             require(path_type(steps['save']['path']).is_absolute() and
                     path_type(steps['save']['path']).with_name('export.pdf') == path_type(steps['export']['path']),
                     'wrong export path')
         require(steps['open']['pid'] != steps['reopen']['pid'] == steps['read']['pid'] == steps['export']['pid'],
                 'wrong editor session')
         for launch, close in [('open', 'close'), ('reopen', 'finish')]:
-            if windows:
+            if windows or mac:
                 require(steps[launch]['executable'] == report['installed_exe'], 'wrong executable path')
             require(steps[launch]['binary_sha256'] == packages['target']['binary_sha256'], 'wrong binary')
             require(steps[launch]['pid'] == int((folder / (launch + '.pid')).read_text()), 'wrong process ID')
@@ -414,15 +489,31 @@ def audit(directory, report, packages):
         require(steps['save']['sha256'] == steps['reopen']['sha256'] == sha256_of(saved), 'wrong saved file')
         require(steps['export']['sha256'] == sha256_of(folder / 'export.pdf'), 'wrong PDF')
         require(steps['export']['render'] == sha256_of(folder / 'export.png'), 'wrong render')
-        require(steps['read']['screenshot'] == screenshot_digest(folder, steps['reopen']['pid']),
+        require(steps['read']['screenshot'] == screenshot_digest(folder, steps['reopen']['pid'], mac=mac),
                 'wrong screenshot')
-        require(steps['read']['state'] == (folder / 'state.txt').read_text(), 'wrong state')
         verify_document(original, token, False)
         verify_document(saved, token, True)
+        if mac:
+            observed = steps['read']
+            require(observed.get('observation') == 'window-capture' and observed.get('visual_review') == 'pending'
+                    and observed['expected'] == MAC_READ and 'state' not in observed and 'pre_save' not in steps['edit']
+                    and not (folder / 'state.txt').exists(), 'unexpected Mac state claim')
+            require(observed['screenshot'] not in captures, 'duplicate screenshot')
+            captures.add(observed['screenshot'])
+            if kind == 'pptx':
+                edited = screenshot_digest(folder, steps['open']['pid'], edited=True)
+                require(steps['edit'].get('edit_capture') == edited, 'wrong edited title screenshot')
+                require(edited not in captures, 'duplicate screenshot')
+                captures.add(edited)
+            continue
+        require(steps['read']['state'] == (folder / 'state.txt').read_text(), 'wrong state')
         if kind == 'pptx':
             audit_title(report, steps, token)
         else:
             verify_state(kind, token, steps['read']['state'])
+
+
+MAC_READ = 'reopened editor window captured for visual review'
 
 
 def run_journeys(root, packages, adapter=None):
@@ -433,9 +524,12 @@ def run_journeys(root, packages, adapter=None):
                   packages=packages, round='keep', visual_review='pending', editors={})
     if adapter:
         report.update(source=adapter.source, installed_exe=str(adapter.exe))
+    expected = dict(EXPECTED)
+    if packages['target'].get('system') == 'macos':
+        expected['read'] = MAC_READ
     for kind in EDITORS:
         report['editors'][kind] = dict(token=secrets.token_hex(4),
-                                       stages=[dict(step=s, expected=EXPECTED[s], outcome='not-run') for s in STEPS])
+                                       stages=[dict(step=s, expected=expected[s], outcome='not-run') for s in STEPS])
     path = directory / 'results.json'
     path.write_text(json.dumps(report, indent=2))
     for kind, item in report['editors'].items():
