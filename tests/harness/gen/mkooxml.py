@@ -189,8 +189,9 @@ def keep_first_half(path):
         f.write(data[:len(data) // 2])
 
 
-out, kind = sys.argv[1], sys.argv[2]
-family, main_type, truncated = KINDS[kind]
-write_package(out, FAMILIES[family](main_type))
-if truncated:
-    keep_first_half(out)
+if __name__ == '__main__':
+    out, kind = sys.argv[1], sys.argv[2]
+    family, main_type, truncated = KINDS[kind]
+    write_package(out, FAMILIES[family](main_type))
+    if truncated:
+        keep_first_half(out)

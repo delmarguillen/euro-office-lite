@@ -526,15 +526,31 @@ run_round() {
   check_start_screen
   write_upgrade_result "$started"
   [ "$UNEXPECTED" -eq 0 ] || FAILED_ROUNDS="$FAILED_ROUNDS $round"
+  if [ "$round" = keep ] && [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+    [ "$UNEXPECTED" -eq 0 ] || die "editor journeys require a successful keep round"
+    [ -z "$(app_pids)" ] || die "previous process still running"
+    python3 "$HERE/journey.py" "$OUT" || die "editor journeys incomplete"
+  fi
 }
 
 upgrade_main() {
   local round
   parse_upgrade_args "$@"
+  if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+    [ "$HARNESS_PLATFORM/${HARNESS_ARCH:-}/${HARNESS_MODE:-}" = linux/x86_64/release ] ||
+      die "editor journeys require official Linux x64 packages"
+    [[ " $ROUNDS " == *" keep "* ]] || die "editor journeys require keep"
+    for tool in pdftotext pdffonts pdftoppm import; do
+      command -v "$tool" >/dev/null || die "editor journeys need $tool"
+    done
+  fi
   mkdir -p "$OUT" || die "cannot create $OUT"
   BASE_OUT=$(cd "$OUT" && pwd)
   [ -f "$TO" ] || die "no package at $TO"
   resolve_from
+  if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
+    python3 "$HERE/journey.py" --preflight "$FROM" "$TO" || die "pilot preflight failed"
+  fi
   trap end_session EXIT
   begin_session
   for round in $ROUNDS; do

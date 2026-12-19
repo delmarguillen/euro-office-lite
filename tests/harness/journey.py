@@ -1,0 +1,323 @@
+"""Linux x64 pilot on the upgraded keep profile, before the next state reset."""
+import json
+import os
+import secrets
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from itertools import groupby
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from fetch_release import sha256_of
+from journey_files import make_document, verify_document, require
+from release_identity import verify_package
+from release_plan import validate
+from release_results import validate_round
+
+HERE = Path(__file__).resolve().parent
+EDITORS = ('docx', 'xlsx', 'pptx')
+STEPS = ('input', 'open', 'edit', 'save', 'close', 'reopen', 'read', 'export', 'finish')
+TAGS = {'previous': 'v0.18.15-alpha', 'target': 'v0.18.16-alpha'}
+EXPECTED = {
+    'input': 'original matches fixture',
+    'open': 'verified executable opens original',
+    'edit': 'edit submitted in the app',
+    'save': 'file changes and stabilizes',
+    'close': 'process exits and saved OOXML matches edit',
+    'reopen': 'new process opens same path and saved bytes',
+    'read': 'editor model matches edit and screenshot exists',
+    'export': 'same process produces new PDF with expected text and layout',
+    'finish': 'clean exit and saved document intact',
+}
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def verify_state(kind, token, state):
+    lines = state.splitlines()
+    if kind == 'docx':
+        expected = ['pages=1', 'text=Reference ' + token, 'text=Report Edit' + token]
+    elif kind == 'xlsx':
+        expected = ['47', 'A1*3+7', str(47 * 3 + 7), 'Ref' + token]
+    else:
+        require(len(lines) == 3 and lines[0].isdigit() and lines[0] == lines[1],
+                'expected a title placeholder in editor')
+        expected = lines[:2] + ['Title Edit' + token]
+    require(lines == expected, f'wrong editor state: {lines!r}')
+
+
+def check_lines(bitmap, rows, page_width, page_height):
+    # Font extents can overlap on adjacent lines. Look for actual white space in the render.
+    magic, size, pixels = bitmap.split(b'\n', 2)
+    width, height = map(int, size.split())
+    stride = (width + 7) // 8
+    require(magic == b'P4' and len(pixels) == height * stride, 'invalid monochrome render')
+    ink = [y for y in range(height) if any(pixels[y*stride:(y+1)*stride])]
+    bands = [[y for _, y in group] for _, group in groupby(enumerate(ink), lambda pair: pair[1]-pair[0])]
+    require(len(bands) == len(rows), 'missing, overlapping or extra lines of ink')
+    for band, row in zip(bands, rows):
+        center = (band[0] + band[-1]) * page_height / (2 * height)
+        require(all(top <= center <= bottom for _, top, _, bottom in row), 'ink outside text box')
+        for left, _, right, _ in row:
+            start = int(left * width / page_width)
+            end = min(width, int(right * width / page_width) + 1)
+            columns = [x for x in range(start, end)
+                       if any(pixels[y*stride + x//8] & (128 >> (x % 8)) for y in band)]
+            require(columns and columns[-1]-columns[0] >= .65*(end-start), 'missing visible PDF word')
+
+
+def verify_pdf(kind, token, path):
+    def poppler(command, *args):
+        return subprocess.check_output([command, *args], timeout=30)
+
+    xml = poppler('pdftotext', '-bbox', path, '-')
+    path.with_suffix('.html').write_bytes(xml)
+    pages = ET.fromstring(xml).findall('.//{*}page')
+    require(len(pages) == 1, 'expected one PDF page')
+    page, = pages
+    words = page.findall('.//{*}word')
+    expected = {'docx': ['Reference', token, 'Report', 'Edit' + token],
+                'xlsx': ['47', str(47 * 3 + 7), 'Ref' + token],
+                'pptx': ['Title', 'Edit' + token]}[kind]
+    actual = [word.text for word in words]
+    require(actual == expected, f'wrong PDF text: {actual!r}')
+    w, h = (float(page.get(k)) for k in ('width', 'height'))
+    boxes = []
+    for word in words:
+        x, y, right, bottom = (float(word.get(k)) for k in ('xMin', 'yMin', 'xMax', 'yMax'))
+        require(0 < x < right < w and 0 < y < bottom < h, 'clipped PDF word')
+        if kind == 'pptx':
+            require(.1*w <= x < right <= .9*w and .3*h <= y < bottom <= .7*h,
+                    'title outside placeholder')
+        boxes.append((x, y, right, bottom))
+    rows = [boxes[:2], boxes[2:]] if kind == 'docx' else [boxes]
+    for row in rows:
+        for first, second in zip(row, row[1:]):
+            require(first[2] <= second[0] and abs(first[1]-second[1]) < 3, 'wrong PDF layout')
+    if kind == 'docx':
+        require(abs(boxes[0][0]-boxes[2][0]) < 2 and boxes[0][1] < boxes[2][1], 'paragraph order')
+    if kind == 'xlsx':
+        require(all(abs((b[0]+b[2])/2 - center) < 25 for b, center in zip(boxes, (111, 233, 355))),
+                'unexpected spreadsheet columns')
+    bitmap = poppler('pdftoppm', '-singlefile', '-mono', '-r', '110', path)
+    check_lines(bitmap, rows, w, h)
+    fonts = poppler('pdffonts', path)
+    path.with_suffix('.fonts').write_bytes(fonts)
+    entries = fonts.decode().splitlines()[2:]
+    require(entries and all(line.split()[-5] == 'yes' for line in entries), 'font not embedded')
+    if kind == 'docx':
+        require(any('Bold' in font for font in entries), 'missing bold PDF font')
+    poppler('pdftoppm', '-singlefile', '-png', '-r', '110', path, path.with_suffix(''))
+    require(path.with_suffix('.png').stat().st_size > 0, 'no PDF render')
+
+
+def selection():
+    require(os.environ['HARNESS_MODE'] == 'release' and os.environ['HARNESS_ARCH'] == 'x86_64'
+            and sys.platform == 'linux' and os.uname().machine == 'x86_64', 'not the Linux x64 pilot')
+    manifest = json.loads(os.environ['HARNESS_MANIFEST'])
+    validate('linux', TAGS, manifest)
+    require(os.environ['HARNESS_RELEASE'] == TAGS['target'] and
+            os.environ['HARNESS_PREVIOUS'] == TAGS['previous'], 'wrong pilot release pair')
+    return manifest['x86_64']
+
+
+def preflight(previous, target):
+    selected = selection()
+    verify_package(previous, selected['previous'])
+    verify_package(target, selected['target'])
+
+
+def verify_keep(root):
+    result = read(root / 'upgrade.json')
+    validate_round('keep', result)
+    selected = selection()
+    packages = {}
+    for role, key in [('previous', 'from'), ('target', 'to')]:
+        tag = TAGS[role]
+        data = read(Path(os.environ['RUNNER_TEMP']) / f'official-{role}.json')
+        require(all(data.get(k) == v for k, v in selected[role].items()), 'manifest mismatch')
+        require(data['system'] == 'linux' and data['arch'] == 'x86_64' and data['role'] == role
+                and data['version'] == tag[1:] and data['path'] == '/usr/bin/euro-office-lite'
+                and data['tag'] == tag and result[key] == data['name']
+                and result[key + '_binary_sha256'] == data['binary_sha256'], 'wrong upgrade identity')
+        packages[role] = data
+    target = packages['target']
+    require(packages['previous']['binary_sha256'] != target['binary_sha256'], 'unchanged binary')
+    require(sha256_of(Path(target['path'])) == target['binary_sha256'], 'wrong installed executable')
+    return packages
+
+
+def process_matches(pid, doc, target):
+    proc = Path('/proc') / str(pid)
+    require((proc / 'exe').resolve() == Path(target['path']) and
+            (proc / 'exe').samefile(target['path']), 'wrong process executable')
+    require(os.fsencode(doc) in (proc / 'cmdline').read_bytes().split(b'\0'), 'wrong process file')
+
+
+def binary_digest(pid, target):
+    digest = sha256_of(Path('/proc') / str(pid) / 'exe')
+    require(digest == target['binary_sha256'], 'wrong running binary')
+    return digest
+
+
+def screenshot_digest(folder, pid):
+    owner, window = (folder / 'window.txt').read_text().split()
+    require(int(owner) == pid and int(window) > 0, 'wrong window owner')
+    path = folder / 'reopened.png'
+    header = path.read_bytes()[:24]
+    require(len(header) == 24 and header.startswith(b'\x89PNG\r\n\x1a\n'), 'not a PNG')
+    width, height = struct.unpack('>II', header[16:])
+    require(width >= 640 and height >= 400, 'small screenshot')
+    return sha256_of(path)
+
+
+def exit_status(folder, launch):
+    status = int((folder / (launch + '.status')).read_text())
+    require(status == 0, f'abnormal process exit: {status}')
+    return status
+
+
+def exercise(folder, kind, token, target, rows):
+    folder.mkdir()
+    doc = folder / f'{kind}-{token}.{kind}'
+    original = folder / ('original.' + kind)
+    pid = None
+
+    def gui(action, argument=token):
+        if pid:
+            process_matches(pid, doc, target)
+        with (folder / 'actions.log').open('a') as stream:
+            subprocess.run(['bash', HERE / 'journey.sh', action, doc, str(pid or ''), argument],
+                           stdout=stream, stderr=subprocess.STDOUT, timeout=230, check=True)
+
+    try:
+        for row in rows:
+            step = row['step']
+            started = time.monotonic()
+            row['outcome'] = 'blocked'
+            try:
+                if step == 'input':
+                    make_document(original, token)
+                    verify_document(original, token, False)
+                    shutil.copyfile(original, doc)
+                    initial = sha256_of(original)
+                    require(sha256_of(doc) == initial, 'wrong input copy')
+                    row.update(path=str(doc), sha256=initial)
+                if step in ('open', 'reopen'):
+                    before = initial if step == 'open' else saved
+                    require(sha256_of(doc) == before, 'file changed before launch')
+                    gui(step)
+                    pid = int((folder / (step + '.pid')).read_text())
+                    process_matches(pid, doc, target)
+                    row.update(pid=pid, path=str(doc), sha256=sha256_of(doc),
+                               binary_sha256=binary_digest(pid, target))
+                    require(row['sha256'] == before, 'changed while opening')
+                    if step == 'open':
+                        first = pid
+                    else:
+                        require(pid != first, 'same process on reopen')
+                if step == 'edit':
+                    gui('edit')
+                if step == 'save':
+                    gui('save', initial)
+                    saved = sha256_of(doc)
+                    require(initial != saved, 'unchanged after save')
+                    row.update(path=str(doc), sha256=saved)
+                if step in ('close', 'finish'):
+                    launch = 'open' if step == 'close' else 'reopen'
+                    gui('close', launch)
+                    row['exit'] = exit_status(folder, launch)
+                    require(not Path(f'/proc/{pid}').exists(), 'process still alive')
+                    pid = None
+                    require(sha256_of(doc) == saved, 'saved file changed at close')
+                    verify_document(doc, token, True)
+                if step == 'read':
+                    gui('read')
+                    state = (folder / 'state.txt').read_text()
+                    verify_state(kind, token, state)
+                    row.update(pid=pid, state=state, screenshot=screenshot_digest(folder, pid))
+                if step == 'export':
+                    pdf = folder / 'export.pdf'
+                    require(not pdf.exists(), 'preexisting PDF')
+                    gui('export')
+                    process_matches(pid, doc, target)
+                    verify_pdf(kind, token, pdf)
+                    row.update(pid=pid, path=str(pdf), sha256=sha256_of(pdf),
+                               render=sha256_of(folder / 'export.png'))
+                row['outcome'] = 'passed'
+            finally:
+                row['seconds'] = round(time.monotonic() - started, 3)
+    except (ValueError, OSError, subprocess.SubprocessError, ET.ParseError) as error:
+        row['error'] = str(error)
+        if isinstance(error, ValueError):
+            row['outcome'] = 'failed'
+        print(f'{kind} {step}: {error}', file=sys.stderr)
+        if pid and Path(f'/proc/{pid}').exists():
+            gui('close', 'reopen' if (folder / 'reopen.pid').exists() else 'open')
+
+
+def audit(directory, report, packages):
+    require(report['round'] == 'keep' and report['packages'] == packages, 'wrong package evidence')
+    require(set(report['editors']) == set(EDITORS), 'incomplete editor matrix')
+    for kind, item in report['editors'].items():
+        rows = item['stages']
+        require([row['step'] for row in rows] == list(STEPS), 'missing or duplicate stage')
+        require(all(row['outcome'] == 'passed' and row['seconds'] >= 0 for row in rows),
+                f'incomplete {kind} journey')
+        steps = {row['step']: row for row in rows}
+        folder = directory / kind
+        token = item['token']
+        original = folder / ('original.' + kind)
+        saved = folder / f'{kind}-{token}.{kind}'
+        require(all(steps[s]['path'] == steps['save']['path'] for s in ('input', 'open', 'reopen')),
+                'different document path')
+        require(Path(steps['save']['path']).name == saved.name, 'wrong input file')
+        require(steps['open']['pid'] != steps['reopen']['pid'] == steps['read']['pid'] == steps['export']['pid'],
+                'wrong editor session')
+        for launch, close in [('open', 'close'), ('reopen', 'finish')]:
+            require(steps[launch]['binary_sha256'] == packages['target']['binary_sha256'], 'wrong binary')
+            require(steps[launch]['pid'] == int((folder / (launch + '.pid')).read_text()), 'wrong process ID')
+            require(steps[close]['exit'] == exit_status(folder, launch), 'wrong exit status')
+        require(steps['input']['sha256'] == steps['open']['sha256'] == sha256_of(original), 'wrong original')
+        require(steps['save']['sha256'] == steps['reopen']['sha256'] == sha256_of(saved), 'wrong saved file')
+        require(steps['export']['sha256'] == sha256_of(folder / 'export.pdf'), 'wrong PDF')
+        require(steps['export']['render'] == sha256_of(folder / 'export.png'), 'wrong render')
+        require(steps['read']['screenshot'] == screenshot_digest(folder, steps['reopen']['pid']),
+                'wrong screenshot')
+        require(steps['read']['state'] == (folder / 'state.txt').read_text(), 'wrong state')
+        verify_document(original, token, False)
+        verify_document(saved, token, True)
+        verify_state(kind, token, steps['read']['state'])
+
+
+def main(root):
+    packages = verify_keep(root)
+    directory = root / 'journeys'
+    directory.mkdir()
+    report = dict(sha=os.environ.get('GITHUB_SHA') or os.environ['HARNESS_PILOT_SHA'],
+                  run=os.environ.get('GITHUB_RUN_ID', 'local'), attempt=os.environ.get('GITHUB_RUN_ATTEMPT', '1'),
+                  packages=packages, round='keep', visual_review='pending', editors={})
+    for kind in EDITORS:
+        report['editors'][kind] = dict(token=secrets.token_hex(4),
+                                       stages=[dict(step=s, expected=EXPECTED[s], outcome='not-run') for s in STEPS])
+    path = directory / 'results.json'
+    path.write_text(json.dumps(report, indent=2))
+    for kind, item in report['editors'].items():
+        print('journey', kind, flush=True)
+        try:
+            exercise(directory / kind, kind, item['token'], packages['target'], item['stages'])
+        finally:
+            path.write_text(json.dumps(report, indent=2))
+    audit(directory, read(path), packages)
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == '--preflight':
+        preflight(Path(sys.argv[2]), Path(sys.argv[3]))
+    else:
+        main(Path(sys.argv[1]).resolve())
