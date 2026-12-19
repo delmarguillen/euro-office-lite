@@ -144,12 +144,13 @@ class MacContract(unittest.TestCase):
         script = (journey.HERE / 'mac/click.js').read_text(encoding='utf-8')
         probe = """
 const assert = require('assert');
-const ObjC = {import() {}, deepUnwrap: value => value};
+// JXA returns an opaque CFArrayRef. Only a bridged NSArray can be unwrapped.
+const ObjC = {import() {}, castRefToObject: ref => ref.value, deepUnwrap: value => value};
 const box = {X: 0, Y: 0, Width: 100, Height: 100};
 const win = pid => ({kCGWindowOwnerPID: pid, kCGWindowBounds: box, kCGWindowLayer: 0, kCGWindowAlpha: 1});
 let events = [], windows = [win(11)];
 const $ = {CGEventCreateMouseEvent: (_, type) => type, CGEventPost: (_, event) => events.push(event),
-           CGWindowListCopyWindowInfo: () => windows};
+           CGWindowListCopyWindowInfo: () => ({value: windows})};
 let delay = () => {};
 // Load click.js
 run(['10', '20', '11']);

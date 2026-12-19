@@ -27,7 +27,7 @@ function post(type, point) {
 // Quartz lists visible windows front to back. Never look past an overlapping
 // window from another process, even when the editor is the frontmost app.
 function checkOwner(point, pid) {
-	var windows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(17, 0));
+	var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
 	for (var i = 0; i < windows.length; i++) {
 		var w = windows[i], box = w.kCGWindowBounds;
 		if (w.kCGWindowAlpha === 0 || point.x < box.X || point.x >= box.X + box.Width ||

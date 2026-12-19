@@ -3,7 +3,7 @@
 ObjC.import('CoreGraphics');
 
 function run(argv) {
-    var windows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(17, 0));
+    var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
     var owned = windows.filter(function (w) {
         return w.kCGWindowOwnerPID === Number(argv[0]) && w.kCGWindowLayer === 0 &&
                w.kCGWindowAlpha > 0 && w.kCGWindowBounds.Width >= 640 && w.kCGWindowBounds.Height >= 400;
