@@ -112,8 +112,13 @@ case $action in
     ;;
   save) key ctrl+s ;;
   read)
-    if [[ $doc == *.pptx ]]; then close_feature_tip "$pid"; fi
-    key Escape
+    if [[ $doc == *.pptx ]]; then
+      # The first edit handled the one-time tip. Capture the reopened slide
+      # as displayed, without scanning the entire AX tree or sending a key.
+      emit 'return true'
+    else
+      key Escape
+    fi
     sleep 1
     capture reopened.png window.txt
     ;;

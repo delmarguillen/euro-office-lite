@@ -112,6 +112,35 @@ class MacContract(unittest.TestCase):
             dmg.check_image(self.files[1], self.packages['target'])
         run.assert_called_once_with(['codesign', '--verify', '--strict', self.files[1]], check=True, timeout=60)
 
+    @unittest.skipUnless(Path('/bin/bash').is_file(), 'needs bash')
+    def test_reopened_slide_uses_capture_without_search_or_keys(self):
+        # The first open already handled the one-time tip. An absent label can
+        # take longer to search for than the entire read deadline.
+        script = self.root / 'journey.sh'
+        shutil.copyfile(journey.HERE / 'mac/journey.sh', script)
+        (self.root / 'lib.sh').write_text(r"""
+app_pids() { echo 51; }
+check_running_binary() { [[ $1 == 51 ]]; }
+window_lines() { printf 'AXStandardWindow\tslide.pptx\n'; }
+close_feature_tip() { exit 77; }
+chord_statements() { exit 78; }
+sleep() { :; }
+osascript() {
+    if [[ $1 == -l ]]; then echo 445; fi
+}
+screencapture() {
+    [[ $* == "-x -o -l 445 -t png "* ]] || return 1
+    printf 'test' > "${!#}"
+}
+""")
+        doc = self.root / 'slide.pptx'
+        command = ['/bin/bash', script, 'read', doc, '51', '']
+        subprocess.run(command, check=True, timeout=5)
+        self.assertEqual((self.root / 'window.txt').read_text(), '51 445\n')
+        self.assertEqual((self.root / 'reopened.png').read_bytes(), b'test')
+        self.assertEqual(subprocess.run(command, timeout=5).returncode, 6)
+        self.assertEqual(subprocess.run(command[:4] + ['99', ''], timeout=5).returncode, 9)
+
     def test_attach_timeout_after_mount_detaches_and_retains_failure(self):
         for detach_fails in (False, True):
             mount = self.root / str(detach_fails)
