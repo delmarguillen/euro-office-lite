@@ -72,11 +72,17 @@ on:
         default: all
         type: string
       jobs:
-        description: "Jobs to run (pilot: official .15 to .16 NSIS upgrade and editor journeys on Windows x64 with CDP)"
+        description: "Jobs to run (pilot: official .15 to .16 NSIS upgrade and editor journeys on the selected Windows architecture with CDP)"
         required: false
         default: all
         type: choice
         options: [all, harness, upgrade, msix, pilot]
+      pilot_arch:
+        description: "Architecture for jobs=pilot only (leave x86_64 for other jobs)"
+        required: false
+        default: x86_64
+        type: choice
+        options: [x86_64, aarch64]
       page_input:
         description: "How the cases type into the page: keys or cdp"
         required: false
@@ -120,14 +126,20 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
-      - name: Require the official x64 pilot inputs
-        if: inputs.jobs == 'pilot'
+      - name: Require a single pilot architecture and the official release pair
+        if: inputs.jobs == 'pilot' || (inputs.pilot_arch != '' && inputs.pilot_arch != 'x86_64')
         env:
+          JOBS: ${{ inputs.jobs }}
+          PILOT_ARCH: ${{ inputs.pilot_arch }}
           BUILD: ${{ inputs.run_id }}
           PREVIOUS: ${{ inputs.previous_release }}
           TARGET: ${{ inputs.release }}
           PAGE_INPUT: ${{ inputs.page_input }}
         run: |
+          if [[ "$JOBS" != pilot || ( "$PILOT_ARCH" != x86_64 && "$PILOT_ARCH" != aarch64 ) ]]; then
+            echo "Only jobs=pilot accepts a pilot architecture of x86_64 or aarch64"
+            exit 1
+          fi
           if [[ -n "$BUILD" || "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha || "$PAGE_INPUT" != cdp ]]; then
             echo "The pilot requires v0.18.15-alpha to v0.18.16-alpha with CDP and no build run"
             exit 1
@@ -358,7 +370,7 @@ jobs:
       # A red architecture does not cancel the other.
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(inputs.jobs == 'pilot' && '["x86_64"]' || '["x86_64","aarch64"]') }}
+        arch: ${{ fromJSON(inputs.jobs == 'pilot' && format('["{0}"]', inputs.pilot_arch) || '["x86_64","aarch64"]') }}
 
     env:
       HARNESS_MODE: ${{ needs.select.outputs.mode }}
@@ -376,12 +388,16 @@ jobs:
           # token in .git/config.
           persist-credentials: false
 
-      - name: Record the x64 pilot selection
+      - name: Record the selected pilot packages before download
         if: inputs.jobs == 'pilot'
         timeout-minutes: 1
+        env:
+          PILOT_ARCH: ${{ inputs.pilot_arch }}
         run: |
-          if ($env:RUNNER_ARCH -ne 'X64' -or $env:HARNESS_MODE -ne 'release' -or $env:HARNESS_ARCH -ne 'x86_64') {
-            throw 'Expected native x64 release packages'
+          $runner = @{ x86_64 = 'X64'; aarch64 = 'ARM64' }[$env:PILOT_ARCH]
+          if (-not $runner -or $env:RUNNER_ARCH -cne $runner -or
+              $env:HARNESS_MODE -cne 'release' -or $env:HARNESS_ARCH -cne $env:PILOT_ARCH) {
+            throw 'Expected native release packages for the selected pilot architecture'
           }
           Set-Content -LiteralPath "$env:RUNNER_TEMP/pilot-manifest.json" -Value $env:HARNESS_MANIFEST -Encoding utf8
 
