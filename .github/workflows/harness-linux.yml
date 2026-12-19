@@ -63,9 +63,8 @@ on:
         required: false
         type: string
       previous_release:
-        description: "Release the upgrade test starts from"
+        description: "Earlier published tag (required for release, defaults to v0.18.6-alpha for Dev Builds)"
         required: false
-        default: v0.18.6-alpha
         type: string
       cases:
         description: "Cases to run: all, or names separated by spaces"
@@ -100,16 +99,36 @@ concurrency:
   group: harness-linux-${{ github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: true
 
-env:
-  # The earlier version: the one the upgrade test starts from, and the one
-  # the cases that run two versions at once start next to the build.
-  PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
-
 jobs:
+  select:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.source.outputs.mode }}
+      run_id: ${{ steps.source.outputs.run_id }}
+      previous: ${{ steps.source.outputs.previous }}
+      manifest: ${{ steps.source.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Resolve both architectures once
+        id: source
+        env:
+          HARNESS_EVENT: ${{ github.event_name }}
+          HARNESS_BUILD_ID: ${{ github.event.workflow_run.id }}
+          HARNESS_RUN_ID: ${{ inputs.run_id }}
+          HARNESS_PREVIOUS: ${{ inputs.previous_release }}
+          HARNESS_RELEASE: ${{ inputs.release }}
+          HARNESS_CASES: ${{ inputs.cases }}
+          HARNESS_JOBS: ${{ inputs.jobs }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tests/harness/release_plan.py plan linux
+
   harness-linux:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'upgrade'
+    needs: select
+    if: inputs.jobs != 'upgrade'
     # The runner image each .deb is built on (see build-linux-dev.yml).
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -127,6 +146,13 @@ jobs:
             target: aarch64-unknown-linux-gnu
             deb_arch: arm64
 
+    env:
+      HARNESS_MODE: ${{ needs.select.outputs.mode }}
+      HARNESS_ARCH: ${{ matrix.arch }}
+      HARNESS_MANIFEST: ${{ needs.select.outputs.manifest }}
+      HARNESS_RELEASE: ${{ inputs.release }}
+      HARNESS_PREVIOUS: ${{ needs.select.outputs.previous }}
+      PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -135,29 +161,29 @@ jobs:
           # in .git/config.
           persist-credentials: false
 
+      - name: Fetch the pinned release packages
+        id: official
+        if: needs.select.outputs.mode == 'release'
+        run: |
+          python3 tests/harness/release_plan.py fetch linux "$HARNESS_ARCH" target deb
+          path=$(python3 tests/harness/release_plan.py fetch linux "$HARNESS_ARCH" previous "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
       - name: Download the .deb from the build run
-        if: ${{ !inputs.release }}
+        if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: deb-${{ matrix.target }}
           path: deb/
           repository: ${{ inputs.build_repository || github.repository }}
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          run-id: ${{ needs.select.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The token only reads the public release.
-      - name: Download the .deb of the release
-        if: ${{ inputs.release }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          RELEASE: ${{ inputs.release }}
-          DEB_ARCH: ${{ matrix.deb_arch }}
-        run: python3 tests/harness/fetch_release.py "$RELEASE" "_${DEB_ARCH}\.deb\$" deb
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py
       # prints, once the digest is checked, is used: when it fails there is none.
       - name: Download the earlier release
+        if: needs.select.outputs.mode == 'build'
         id: previous
         continue-on-error: true
         env:
@@ -191,14 +217,14 @@ jobs:
       # probes, the reading of a PDF, the validators and the fake portal. A failed check stops
       # the job here.
       - name: Harness self-test
-        run: bash tests/harness/selftest.sh
+        run: HARNESS_MODE=build bash tests/harness/selftest.sh
 
       - name: Run the harness
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         env:
           CASES: ${{ inputs.cases || 'all' }}
-          PREVIOUS: ${{ steps.previous.outputs.path }}
+          PREVIOUS: ${{ steps.official.outputs.path || steps.previous.outputs.path }}
         run: |
           DEB=$(find deb -maxdepth 2 -name '*.deb' -print -quit)
           if [ -z "$DEB" ]; then
@@ -263,6 +289,13 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: node scripts/check-budget.mjs open "harness-linux-$ARCH" "$RUNNER_TEMP/harness"
 
+      - name: Check official result coverage and attach package identity
+        if: always() && needs.select.outputs.mode == 'release'
+        env:
+          HARNESS_SYSTEM: linux
+          HARNESS_JOB_STATUS: ${{ job.status }}
+        run: python3 tests/harness/release_results.py harness
+
       - name: Upload result.json
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -270,7 +303,7 @@ jobs:
           name: harness-linux-${{ matrix.arch }}-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/harness/result.json
           # There is none when the harness could not run (exit 2).
-          if-no-files-found: warn
+          if-no-files-found: ${{ needs.select.outputs.mode == 'release' && 'error' || 'warn' }}
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
@@ -298,9 +331,8 @@ jobs:
           retention-days: 7
 
   upgrade-linux:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'harness'
+    needs: select
+    if: inputs.jobs != 'harness'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -317,6 +349,13 @@ jobs:
             target: aarch64-unknown-linux-gnu
             deb_arch: arm64
 
+    env:
+      HARNESS_MODE: ${{ needs.select.outputs.mode }}
+      HARNESS_ARCH: ${{ matrix.arch }}
+      HARNESS_MANIFEST: ${{ needs.select.outputs.manifest }}
+      HARNESS_RELEASE: ${{ inputs.release }}
+      HARNESS_PREVIOUS: ${{ needs.select.outputs.previous }}
+      PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -325,29 +364,29 @@ jobs:
           # in .git/config.
           persist-credentials: false
 
+      - name: Fetch the pinned release packages
+        id: official
+        if: needs.select.outputs.mode == 'release'
+        run: |
+          python3 tests/harness/release_plan.py fetch linux "$HARNESS_ARCH" target deb
+          path=$(python3 tests/harness/release_plan.py fetch linux "$HARNESS_ARCH" previous "$RUNNER_TEMP/previous")
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
       - name: Download the .deb from the build run
-        if: ${{ !inputs.release }}
+        if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: deb-${{ matrix.target }}
           path: deb/
           repository: ${{ inputs.build_repository || github.repository }}
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          run-id: ${{ needs.select.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The token only reads the public release.
-      - name: Download the .deb of the release
-        if: ${{ inputs.release }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          RELEASE: ${{ inputs.release }}
-          DEB_ARCH: ${{ matrix.deb_arch }}
-        run: python3 tests/harness/fetch_release.py "$RELEASE" "_${DEB_ARCH}\.deb\$" deb
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py
       # prints, once the digest is checked, is used.
       - name: Download the earlier release
+        if: needs.select.outputs.mode == 'build'
         id: previous
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -366,7 +405,7 @@ jobs:
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         env:
-          PREVIOUS: ${{ steps.previous.outputs.path }}
+          PREVIOUS: ${{ steps.official.outputs.path || steps.previous.outputs.path }}
         run: |
           DEB=$(find deb -maxdepth 2 -name '*.deb' -print -quit)
           if [ -z "$DEB" ] || [ -z "$PREVIOUS" ]; then
@@ -378,6 +417,13 @@ jobs:
           bash tests/harness/upgrade.sh --from "$PREVIOUS" --to "$DEB" --reset-state \
             --rounds "keep lose-recent lose-recover lose-setting" --out "$RUNNER_TEMP/upgrade"
 
+      - name: Check official upgrade coverage and attach package identity
+        if: always() && needs.select.outputs.mode == 'release'
+        env:
+          HARNESS_SYSTEM: linux
+          HARNESS_JOB_STATUS: ${{ job.status }}
+        run: python3 tests/harness/release_results.py upgrade
+
       - name: Upload upgrade.json
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -385,7 +431,7 @@ jobs:
           name: upgrade-linux-${{ matrix.arch }}-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/upgrade/*/upgrade.json
           # There is none when the test could not run (exit 2).
-          if-no-files-found: warn
+          if-no-files-found: ${{ needs.select.outputs.mode == 'release' && 'error' || 'warn' }}
           retention-days: 30
 
       - name: Upload logs and screenshots on failure

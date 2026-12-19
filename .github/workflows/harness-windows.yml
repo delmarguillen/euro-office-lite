@@ -52,16 +52,19 @@ on:
     inputs:
       run_id:
         description: "Windows Dev Build run id to take installer-<target> from"
-        required: true
+        required: false
+        type: string
+      release:
+        description: "Published tag to test instead of run_id (requires previous_release)"
+        required: false
         type: string
       build_repository:
         description: "Repository of that run (owner/name), when it is not this one"
         required: false
         type: string
       previous_release:
-        description: "Release the upgrade test starts from"
+        description: "Earlier published tag (required for release, defaults to v0.18.6-alpha for Dev Builds)"
         required: false
-        default: v0.18.6-alpha
         type: string
       cases:
         description: "Cases to run: all, or names separated by spaces"
@@ -104,10 +107,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  select:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.source.outputs.mode }}
+      run_id: ${{ steps.source.outputs.run_id }}
+      previous: ${{ steps.source.outputs.previous }}
+      manifest: ${{ steps.source.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Resolve both architectures once
+        id: source
+        env:
+          HARNESS_EVENT: ${{ github.event_name }}
+          HARNESS_BUILD_ID: ${{ github.event.workflow_run.id }}
+          HARNESS_RUN_ID: ${{ inputs.run_id }}
+          HARNESS_PREVIOUS: ${{ inputs.previous_release }}
+          HARNESS_RELEASE: ${{ inputs.release }}
+          HARNESS_CASES: ${{ inputs.cases }}
+          HARNESS_JOBS: ${{ inputs.jobs }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tests/harness/release_plan.py plan windows
+
   harness-windows:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'upgrade' && inputs.jobs != 'msix'
+    needs: select
+    if: inputs.jobs != 'upgrade' && inputs.jobs != 'msix'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -122,6 +150,13 @@ jobs:
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
 
+    env:
+      HARNESS_MODE: ${{ needs.select.outputs.mode }}
+      HARNESS_ARCH: ${{ matrix.arch }}
+      HARNESS_MANIFEST: ${{ needs.select.outputs.manifest }}
+      HARNESS_RELEASE: ${{ inputs.release }}
+      HARNESS_PREVIOUS: ${{ needs.select.outputs.previous }}
+      PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -130,13 +165,21 @@ jobs:
           # token in .git/config.
           persist-credentials: false
 
+      - name: Fetch the pinned release packages
+        id: official
+        if: needs.select.outputs.mode == 'release'
+        run: |
+          python tests/harness/release_plan.py fetch windows $env:HARNESS_ARCH target installer
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Download the installer from the build run
+        if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: installer-${{ matrix.target }}
           path: installer/
           repository: ${{ inputs.build_repository || github.repository }}
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          run-id: ${{ needs.select.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate the inputs
@@ -232,6 +275,13 @@ jobs:
           Write-Output ('run.ps1 exit status ' + $child.ExitCode)
           exit $child.ExitCode
 
+      - name: Check official result coverage and attach package identity
+        if: always() && needs.select.outputs.mode == 'release'
+        env:
+          HARNESS_SYSTEM: windows
+          HARNESS_JOB_STATUS: ${{ job.status }}
+        run: python tests/harness/release_results.py harness
+
       - name: Upload result.json
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -239,7 +289,7 @@ jobs:
           name: harness-windows-${{ matrix.arch }}-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/harness/result.json
           # There is none when the harness could not run (exit 2).
-          if-no-files-found: warn
+          if-no-files-found: ${{ needs.select.outputs.mode == 'release' && 'error' || 'warn' }}
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
@@ -262,9 +312,8 @@ jobs:
   # The parts of the Windows harness that need no window, with a stand-in for
   # the app (tests/harness/win/selftest.ps1), in Windows PowerShell as run.ps1.
   selftest-windows:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'upgrade'
+    needs: select
+    if: inputs.jobs != 'upgrade'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -288,9 +337,8 @@ jobs:
           exit $LASTEXITCODE
 
   upgrade-windows:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'harness' && inputs.jobs != 'msix'
+    needs: select
+    if: inputs.jobs != 'harness' && inputs.jobs != 'msix'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -307,6 +355,13 @@ jobs:
             target: aarch64-pc-windows-msvc
             setup_arch: arm64
 
+    env:
+      HARNESS_MODE: ${{ needs.select.outputs.mode }}
+      HARNESS_ARCH: ${{ matrix.arch }}
+      HARNESS_MANIFEST: ${{ needs.select.outputs.manifest }}
+      HARNESS_RELEASE: ${{ inputs.release }}
+      HARNESS_PREVIOUS: ${{ needs.select.outputs.previous }}
+      PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -315,24 +370,35 @@ jobs:
           # token in .git/config.
           persist-credentials: false
 
+      - name: Fetch the pinned release packages
+        id: official
+        if: needs.select.outputs.mode == 'release'
+        run: |
+          python tests/harness/release_plan.py fetch windows $env:HARNESS_ARCH target installer
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $path = python tests/harness/release_plan.py fetch windows $env:HARNESS_ARCH previous "$env:RUNNER_TEMP\previous"
+          if ($LASTEXITCODE -ne 0 -or -not $path) { exit 1 }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "path=$path"
+
       - name: Download the installer from the build run
+        if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: installer-${{ matrix.target }}
           path: installer/
           repository: ${{ inputs.build_repository || github.repository }}
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          run-id: ${{ needs.select.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The token only reads the public release, and only this step has it:
       # the app under test never runs with it. Only the path fetch_release.py
       # prints, once the digest is checked, is used.
       - name: Download the earlier release
+        if: needs.select.outputs.mode == 'build'
         id: previous
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PREVIOUS_RELEASE: ${{ inputs.previous_release || 'v0.18.6-alpha' }}
           SETUP_ARCH: ${{ matrix.setup_arch }}
         run: |
           $path = python tests/harness/fetch_release.py $env:PREVIOUS_RELEASE "_$($env:SETUP_ARCH)-setup\.exe$" "$env:RUNNER_TEMP\previous"
@@ -369,7 +435,7 @@ jobs:
         timeout-minutes: 50
         shell: pwsh
         env:
-          PREVIOUS: ${{ steps.previous.outputs.path }}
+          PREVIOUS: ${{ steps.official.outputs.path || steps.previous.outputs.path }}
           HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
           $new = @(Get-ChildItem -LiteralPath installer -Recurse -Filter '*.exe')
@@ -407,6 +473,13 @@ jobs:
           Write-Output ('upgrade.ps1 exit status ' + $child.ExitCode)
           exit $child.ExitCode
 
+      - name: Check official upgrade coverage and attach package identity
+        if: always() && needs.select.outputs.mode == 'release'
+        env:
+          HARNESS_SYSTEM: windows
+          HARNESS_JOB_STATUS: ${{ job.status }}
+        run: python tests/harness/release_results.py upgrade
+
       - name: Upload upgrade.json
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -414,7 +487,7 @@ jobs:
           name: upgrade-windows-${{ matrix.arch }}-result-${{ github.run_attempt }}
           path: ${{ runner.temp }}/upgrade/*/upgrade.json
           # There is none when the test could not run (exit 2).
-          if-no-files-found: warn
+          if-no-files-found: ${{ needs.select.outputs.mode == 'release' && 'error' || 'warn' }}
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
@@ -431,9 +504,8 @@ jobs:
           retention-days: 7
 
   msix-windows:
-    if: >-
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-      && inputs.jobs != 'harness' && inputs.jobs != 'upgrade'
+    needs: select
+    if: needs.select.outputs.mode == 'build' && inputs.jobs != 'harness' && inputs.jobs != 'upgrade'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -464,7 +536,7 @@ jobs:
           name: msix-sideload-test
           path: msix/
           repository: ${{ inputs.build_repository || github.repository }}
-          run-id: ${{ inputs.run_id || github.event.workflow_run.id }}
+          run-id: ${{ needs.select.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Generate the inputs
