@@ -288,6 +288,16 @@ inspector_env() {
 # nothing when LAUNCH_ENV names the bus of the fake portal.
 LAUNCH_BUS=(dbus-run-session --)
 
+process_binary() { readlink "/proc/$1/exe"; }
+
+check_running_binary() {
+  [ "${HARNESS_MODE:-}" = release ] || return 0
+  local actual
+  actual=$(process_binary "$1") || return 1
+  log "pid $1 executable: $actual"
+  [ -n "$actual" ] && [ "$APP_BIN" -ef "$actual" ]
+}
+
 # launch_app FILE LOG: starts the app on FILE and prints its pid once it has a window.
 # With an empty FILE the app starts on its start screen, with no document.
 # Its own session bus: the desktop portal of a systemd user session without
@@ -307,6 +317,7 @@ launch_app() {
   done
   [ -n "$pid" ] || return 1
   wait_for 60 has_main_window "$pid" || return 1
+  check_running_binary "$pid" || return 1
   echo "$pid"
 }
 

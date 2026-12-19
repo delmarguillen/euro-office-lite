@@ -47,6 +47,7 @@ check_app_installed() {
 install_from_dmg() {
   local dmg=$1 mnt app want
   [ -f "$dmg" ] || die "no disk image at $dmg"
+  check_release target "$dmg"
   mnt=$(dmg_attach "$dmg") || die "hdiutil could not mount $dmg"
   app=$(dmg_app "$mnt")
   [ -n "$app" ] && want=$(sha256_of "$(bundle_binary "$app")")
@@ -64,6 +65,7 @@ install_from_dmg() {
   dmg_detach "$mnt"
   APP_BIN=$(bundle_binary "$APP_DIR") || die "$APP_DIR has no Info.plist"
   [ "$want" = "$(installed_sha256)" ] || die "the installed binary is not the one in $dmg"
+  check_release target "$dmg" "$(installed_version)" "$APP_BIN" "$want"
   codesign --verify --deep --strict "$APP_DIR" >"$OUT/codesign.log" 2>&1 ||
     die "codesign --verify failed, see $OUT/codesign.log"
   log "codesign --verify: $APP_DIR is valid"

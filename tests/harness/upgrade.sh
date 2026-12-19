@@ -179,6 +179,7 @@ resolve_from() {
     [ -f "$FROM" ] || die "no package at $FROM"
     return
   fi
+  [ "${HARNESS_MODE:-}" != release ] || die "official upgrades require --from"
   FROM=$(python3 -I "$UPGRADE_DIR/fetch_release.py" "${FROM_RELEASE:-$DEFAULT_RELEASE}" "$(release_asset_pattern)" "$BASE_OUT/previous") ||
     die "the release ${FROM_RELEASE:-$DEFAULT_RELEASE} could not be downloaded"
 }
@@ -264,14 +265,30 @@ seed_recover() {
 # --- losing a part of the state, as a bad migration would ---------------------------
 
 lose_state() {
-  local dir
+  local dir path
   dir=$(config_dir_of "$FROM_ID")
+  if [ "${HARNESS_MODE:-}" = release ]; then
+    case $LOSE in
+      recent)
+        path=$dir/recent-files.json
+        python3 -I "$UPGRADE_DIR/recent_kept.py" "$path" "$DOC_A" "$DOC_B" "$DOC_KILLED" ||
+          die "recent files were not seeded"
+        ;;
+      recover) path=$dir/recover ;;
+      setting) path=$dir/$SETTING_FILE ;;
+      *) return 0 ;;
+    esac
+    [ -s "$path" ] || die "missing state before loss: $path"
+  fi
   case $LOSE in
     recent) rm -f -- "$dir/recent-files.json" ;;
     recover) rm -rf -- "$dir/recover" ;;
     setting) rm -f -- "$dir/$SETTING_FILE" ;;
     *) return 0 ;;
   esac
+  if [ "${HARNESS_MODE:-}" = release ] && [ -e "$path" ]; then
+    die "could not remove $path"
+  fi
   log "removed the $LOSE part of the state of $FROM_ID"
 }
 
@@ -387,9 +404,13 @@ record_start_failed() {
 # of the new version. Read on its first start, before Recover or an open adds
 # an entry that could stand in for a lost one.
 check_recent_kept() {
-  local store detail ok=false
+  local store detail status=0 ok=false
   store=$(config_dir_of "$TO_ID")/recent-files.json
-  detail=$(python3 -I "$UPGRADE_DIR/recent_kept.py" "$store" "$DOC_A" "$DOC_B" "$DOC_KILLED") && ok=true
+  detail=$(python3 -I "$UPGRADE_DIR/recent_kept.py" "$store" "$DOC_A" "$DOC_B" "$DOC_KILLED") || status=$?
+  [ "$status" -eq 0 ] && ok=true
+  if [ "${HARNESS_MODE:-}" = release ] && [ "$status" -gt 1 ]; then
+    die "recent files probe failed"
+  fi
   record_check recent-kept "$ok" "$detail"
 }
 
@@ -465,6 +486,16 @@ set_document_steps() {
 # The rounds whose checks did not go as expected.
 FAILED_ROUNDS=""
 
+install_checked() {
+  local role=$1 file=$2 digest
+  check_release "$role" "$file"
+  install_package "$file"
+  if [ "${HARNESS_MODE:-}" = release ]; then
+    digest=$(package_binary_sha256 "$file") || die "cannot read the package binary"
+    check_release "$role" "$file" "$(installed_version)" "$APP_BIN" "$digest"
+  fi
+}
+
 # run_round ROUND: the earlier version, the state, the new version over it
 # and the checks, in the folder of the round.
 run_round() {
@@ -481,7 +512,7 @@ run_round() {
   set_document_steps
   make_documents
 
-  install_package "$FROM"
+  install_checked previous "$FROM"
   OLD_SHA=$(installed_sha256)
   log "earlier version: $(installed_version), binary sha256 $OLD_SHA"
   seed_setting
@@ -489,7 +520,7 @@ run_round() {
   seed_recover
   lose_state
 
-  install_package "$TO"
+  install_checked target "$TO"
   log "new version: $(installed_version), binary sha256 $(installed_sha256)"
   check_binary
   check_start_screen

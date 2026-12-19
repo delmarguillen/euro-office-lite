@@ -150,9 +150,14 @@ function Test-MachineFree {
 }
 
 # Runs the NSIS installer silently (/S) and checks what it left installed.
-function Install-App([string]$installer) {
+function Install-App([string]$installer, [string]$role = 'target') {
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { Stop-Harness ('no installer at ' + $installer) }
     $path = (Get-Item -LiteralPath $installer).FullName
+    $identity = Join-Path $HarnessDir 'release_identity.py'
+    if ($env:HARNESS_MODE -eq 'release') {
+        & python $identity windows $role $path
+        if ($LASTEXITCODE -ne 0) { Stop-Harness 'release package verification failed' }
+    }
     Write-Log ('installing ' + (Split-Path -Leaf $path))
     $process = Start-Process -FilePath $path -ArgumentList '/S' -PassThru
     # Reading the handle now keeps the exit code readable after the process ends.
@@ -168,6 +173,10 @@ function Install-App([string]$installer) {
     $have = (Get-InstalledVersion).Trim()
     if ($want -and $have -and ($want -ne $have)) {
         Stop-Harness ('the installed version is ' + $have + ', the installer is ' + $want)
+    }
+    if ($env:HARNESS_MODE -eq 'release') {
+        & python $identity windows $role $path $have $exe | ForEach-Object { Write-Log $_ }
+        if ($LASTEXITCODE -ne 0) { Stop-Harness 'installed release verification failed' }
     }
     Write-Log ('installed version ' + $have + ', exe sha256 ' + (Get-InstalledSha256))
 }

@@ -133,6 +133,13 @@ check_machine_free() {
   [ -z "$(recover_entries)" ] || die "$CONFIG_DIR/recover is not empty: save it with backup.sh and empty it first"
 }
 
+# Official jobs bind the selected package to the installed binary before any launch.
+check_release() {
+  [ "${HARNESS_MODE:-}" = release ] || return 0
+  python3 "$HERE/release_identity.py" "$HARNESS_PLATFORM" "$@" ||
+    die "release identity check failed"
+}
+
 ensure_installed() {
   local deb want
   deb=$(readlink -f "$1")
@@ -160,9 +167,13 @@ unpack_previous() {
   local deb root=$OUT/previous/data
   deb=$(readlink -f "$1")
   [ -f "$deb" ] || die "no package at $1"
+  check_release previous "$deb"
   mkdir -p "$root"
   dpkg-deb -x "$deb" "$root" || die "dpkg-deb could not unpack $deb"
   PREVIOUS_BIN=$root$APP_BIN
+  if [ "${HARNESS_MODE:-}" = release ]; then
+    check_release previous "$deb" "$(dpkg-deb -f "$deb" Version)" "$PREVIOUS_BIN" "$(deb_binary_sha256 "$deb")"
+  fi
   [ -x "$PREVIOUS_BIN" ] || die "$deb has no $APP_BIN"
   log "previous version: $(dpkg-deb -f "$deb" Version), binary sha256 $(sha256_of "$PREVIOUS_BIN")"
 }
@@ -1859,7 +1870,13 @@ main() {
   parse_args "$@"
   mkdir -p "$OUT" || die "cannot create $OUT"
   check_machine_free
-  [ -n "$DEB" ] && ensure_installed "$DEB"
+  if [ -n "$DEB" ]; then
+    check_release target "$DEB"
+    ensure_installed "$DEB"
+    if [ "${HARNESS_MODE:-}" = release ]; then
+      check_release target "$DEB" "$(installed_version)" "$APP_BIN" "$(deb_binary_sha256 "$DEB")"
+    fi
+  fi
   check_app_installed
   [ -n "$PREVIOUS_DEB" ] && unpack_previous "$PREVIOUS_DEB"
   log_pdftotext

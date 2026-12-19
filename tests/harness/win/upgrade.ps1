@@ -177,6 +177,7 @@ function Resolve-From {
         $Upgrade.From = (Get-Item -LiteralPath $Upgrade.From).FullName
         return
     }
+    if ($env:HARNESS_MODE -eq 'release') { Stop-Harness 'official upgrades require -From' }
     # fetch_release.py says what it downloaded on standard error, which 5.1
     # turns into an error that stops the script.
     $ErrorActionPreference = 'Continue'
@@ -292,12 +293,21 @@ function Add-KilledDocument([string]$doc) {
 
 # --- losing a part of the state, as a bad migration would ---------------------------
 
-function Remove-LostState {
+function Remove-LostState($documents) {
     if (-not $Upgrade.Lose) { return }
     $dir = Get-ConfigDirOf $Upgrade.FromId
     $names = @{ recent = 'recent-files.json'; recover = 'recover'; setting = $SettingFile }
     $path = Join-Path $dir $names[$Upgrade.Lose]
+    if ($env:HARNESS_MODE -eq 'release') {
+        if (-not (Test-Path -LiteralPath $path)) { Stop-Harness 'state missing before loss' }
+        if ($Upgrade.Lose -eq 'recent') {
+            $script = Join-Path $HarnessDir 'recent_kept.py'
+            & $Upgrade.Python -I $script $path $documents['recent-a'] $documents['recent-b'] $documents['killed'] | Out-Null
+            if ($LASTEXITCODE -ne 0) { Stop-Harness 'recent files were not seeded' }
+        }
+    }
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    if (Test-Path -LiteralPath $path) { Stop-Harness 'state still present after removal' }
     Write-Log ('removed the ' + $Upgrade.Lose + ' part of the state of ' + $Upgrade.FromId)
 }
 
@@ -416,6 +426,9 @@ function Test-RecentKept($documents) {
     # Anything Python writes to standard error must not stop the script (5.1).
     $ErrorActionPreference = 'Continue'
     $detail = & $Upgrade.Python -I $script $store $documents['recent-a'] $documents['recent-b'] $documents['killed']
+    if ($env:HARNESS_MODE -eq 'release' -and $LASTEXITCODE -notin 0, 1) {
+        Stop-Harness 'recent files probe failed'
+    }
     $ok = ($LASTEXITCODE -eq 0)
     Add-Check 'recent-kept' $ok (@($detail) -join ' ')
 }
@@ -507,7 +520,7 @@ function Invoke-Round($options, [string]$round) {
     Test-StateFree
     $documents = New-Documents $options
 
-    Install-App $Upgrade.From
+    Install-App $Upgrade.From 'previous'
     $Upgrade.Exe = Get-AppExe
     $Upgrade.OldSha = Get-InstalledSha256
     Set-SeededSetting
@@ -515,7 +528,7 @@ function Invoke-Round($options, [string]$round) {
     Add-RecentFile $documents['recent-a']
     Add-RecentFile $documents['recent-b']
     Add-KilledDocument $documents['killed']
-    Remove-LostState
+    Remove-LostState $documents
 
     Install-App $Upgrade.To
     $Upgrade.Exe = Get-AppExe

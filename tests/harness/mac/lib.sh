@@ -360,6 +360,8 @@ OPEN_NEW_INSTANCE=false
 # another runs. Prints its pid.
 launch_second_app() { OPEN_NEW_INSTANCE=true launch_app "$1" "$2"; }
 
+process_binary() { ps -ww -p "$1" -o comm=; }
+
 # launch_app FILE LOG: opens FILE with open -a and prints the app's pid once
 # it has a window. With an empty FILE the app starts with no document.
 launch_app() {
@@ -378,6 +380,7 @@ launch_app() {
   [ -n "$pid" ] || return 1
   echo "$pid" > "$out.pid"
   wait_for 60 has_main_window "$pid" || return 1
+  check_running_binary "$pid" || return 1
   echo "$pid"
 }
 

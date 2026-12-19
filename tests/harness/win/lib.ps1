@@ -880,6 +880,13 @@ function Start-PackagedApp([string]$arguments) {
     return [int][EolActivation]::Activate($appUserModelId, $arguments)
 }
 
+function Test-RunningBinary($process, [string]$exe) {
+    if ($env:HARNESS_MODE -ne 'release') { return }
+    $actual = $process.Path
+    Write-Log ('pid ' + $process.Id + ' executable: ' + $actual)
+    if (-not $actual -or $actual -ne $exe) { Stop-Harness 'unexpected process executable' }
+}
+
 # Starts the app on FILE and returns its process id.
 function Start-App([string]$exe, [string]$file) {
     $argument = '"{0}"' -f $file
@@ -890,6 +897,7 @@ function Start-App([string]$exe, [string]$file) {
         return $packagedId
     }
     $process = Start-Process -FilePath $exe -ArgumentList $argument -WorkingDirectory (Split-Path -Parent $file) -PassThru
+    Test-RunningBinary $process $exe
     $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
@@ -903,6 +911,7 @@ function Start-AppEmpty([string]$exe, [string]$folder) {
         return $packagedId
     }
     $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    Test-RunningBinary $process $exe
     $LaunchedAt[$process.Id] = $started
     return $process.Id
 }
