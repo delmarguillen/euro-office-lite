@@ -72,11 +72,11 @@ on:
         default: all
         type: string
       jobs:
-        description: "Jobs to run"
+        description: "Jobs to run (pilot: official .15 to .16 NSIS upgrade and editor journeys on Windows x64 with CDP)"
         required: false
         default: all
         type: choice
-        options: [all, harness, upgrade, msix]
+        options: [all, harness, upgrade, msix, pilot]
       page_input:
         description: "How the cases type into the page: keys or cdp"
         required: false
@@ -120,6 +120,18 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
+      - name: Require the official x64 pilot inputs
+        if: inputs.jobs == 'pilot'
+        env:
+          BUILD: ${{ inputs.run_id }}
+          PREVIOUS: ${{ inputs.previous_release }}
+          TARGET: ${{ inputs.release }}
+          PAGE_INPUT: ${{ inputs.page_input }}
+        run: |
+          if [[ -n "$BUILD" || "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha || "$PAGE_INPUT" != cdp ]]; then
+            echo "The pilot requires v0.18.15-alpha to v0.18.16-alpha with CDP and no build run"
+            exit 1
+          fi
       - name: Resolve both architectures once
         id: source
         env:
@@ -129,13 +141,13 @@ jobs:
           HARNESS_PREVIOUS: ${{ inputs.previous_release }}
           HARNESS_RELEASE: ${{ inputs.release }}
           HARNESS_CASES: ${{ inputs.cases }}
-          HARNESS_JOBS: ${{ inputs.jobs }}
+          HARNESS_JOBS: ${{ inputs.jobs == 'pilot' && 'upgrade' || inputs.jobs }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tests/harness/release_plan.py plan windows
 
   harness-windows:
     needs: select
-    if: inputs.jobs != 'upgrade' && inputs.jobs != 'msix'
+    if: inputs.jobs != 'upgrade' && inputs.jobs != 'msix' && inputs.jobs != 'pilot'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -313,7 +325,7 @@ jobs:
   # the app (tests/harness/win/selftest.ps1), in Windows PowerShell as run.ps1.
   selftest-windows:
     needs: select
-    if: inputs.jobs != 'upgrade'
+    if: inputs.jobs != 'upgrade' && inputs.jobs != 'pilot'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -339,21 +351,14 @@ jobs:
   upgrade-windows:
     needs: select
     if: inputs.jobs != 'harness' && inputs.jobs != 'msix'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    runs-on: ${{ matrix.arch == 'x86_64' && 'windows-latest' || 'windows-11-arm' }}
+    # Up to 72 minutes before uploads, 6 for uploads and 2 for job overhead.
+    timeout-minutes: ${{ inputs.jobs == 'pilot' && 80 || 60 }}
     strategy:
       # A red architecture does not cancel the other.
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            setup_arch: x64
-          - arch: aarch64
-            runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            setup_arch: arm64
+        arch: ${{ fromJSON(inputs.jobs == 'pilot' && '["x86_64"]' || '["x86_64","aarch64"]') }}
 
     env:
       HARNESS_MODE: ${{ needs.select.outputs.mode }}
@@ -364,13 +369,24 @@ jobs:
       PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 3 || 60 }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # The job runs an installer built from another branch: leave no
           # token in .git/config.
           persist-credentials: false
 
+      - name: Record the x64 pilot selection
+        if: inputs.jobs == 'pilot'
+        timeout-minutes: 1
+        run: |
+          if ($env:RUNNER_ARCH -ne 'X64' -or $env:HARNESS_MODE -ne 'release' -or $env:HARNESS_ARCH -ne 'x86_64') {
+            throw 'Expected native x64 release packages'
+          }
+          Set-Content -LiteralPath "$env:RUNNER_TEMP/pilot-manifest.json" -Value $env:HARNESS_MANIFEST -Encoding utf8
+
       - name: Fetch the pinned release packages
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 6 || 60 }}
         id: official
         if: needs.select.outputs.mode == 'release'
         run: |
@@ -384,7 +400,7 @@ jobs:
         if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: installer-${{ matrix.target }}
+          name: installer-${{ matrix.arch }}-pc-windows-msvc
           path: installer/
           repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ needs.select.outputs.run_id }}
@@ -399,13 +415,39 @@ jobs:
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SETUP_ARCH: ${{ matrix.setup_arch }}
+          SETUP_ARCH: ${{ matrix.arch == 'x86_64' && 'x64' || 'arm64' }}
         run: |
           $path = python tests/harness/fetch_release.py $env:PREVIOUS_RELEASE "_$($env:SETUP_ARCH)-setup\.exe$" "$env:RUNNER_TEMP\previous"
           if ($LASTEXITCODE -ne 0 -or -not $path) { exit 1 }
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "path=$path"
 
+      - name: Prepare PDF tools and check the pilot without opening the app
+        if: inputs.jobs == 'pilot'
+        timeout-minutes: 5
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'poppler.zip'
+          $url = 'https://github.com/oschwartz10612/poppler-windows/releases/download/v26.09.0-0/Release-26.09.0-0.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip -TimeoutSec 120
+          $expected = '7a6f256a0ddf7536182246a5733331bf4677cbcc34f4663774947ad34556c8d0'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { throw 'Unexpected Poppler digest' }
+          $tools = Join-Path $env:RUNNER_TEMP 'pilot-tools'
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools
+          $bin = Join-Path $tools 'poppler-26.09.0/Library/bin'
+          $env:PATH = "$bin;$env:PATH"
+          foreach ($tool in 'pdftotext.exe', 'pdffonts.exe', 'pdftoppm.exe') {
+            $exe = Join-Path $bin $tool
+            if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $tool" }
+            & $exe -v
+            if ($LASTEXITCODE -ne 0) { throw "$tool failed to start (exit $LASTEXITCODE)" }
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
+          python -m unittest discover -s tests/harness -p 'test_journey_windows.py'
+          if ($LASTEXITCODE) { exit 1 }
+          & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/harness/win/journey-selftest.ps1
+          exit $LASTEXITCODE
+
       - name: Keep the privacy screen of a first sign-in from coming back
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 60 }}
         # As in harness-windows: the policy is for a second launch of the screen.
         shell: pwsh
         run: |
@@ -422,7 +464,7 @@ jobs:
         # The harness job finds that in this elevated process WebView2 takes
         # the debugging port only from the policy AdditionalBrowserArguments.
         # With it upgrade.ps1 presses Recover and Ctrl+Shift+S through the page.
-        continue-on-error: true
+        continue-on-error: ${{ inputs.jobs != 'pilot' }}
         timeout-minutes: 2
         shell: pwsh
         run: |
@@ -435,6 +477,7 @@ jobs:
         timeout-minutes: 50
         shell: pwsh
         env:
+          HARNESS_JOURNEYS: ${{ inputs.jobs == 'pilot' && '1' || '0' }}
           PREVIOUS: ${{ steps.official.outputs.path || steps.previous.outputs.path }}
           HARNESS_PAGE_INPUT: ${{ inputs.page_input || 'cdp' }}
         run: |
@@ -474,13 +517,56 @@ jobs:
           exit $child.ExitCode
 
       - name: Check official upgrade coverage and attach package identity
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 60 }}
         if: always() && needs.select.outputs.mode == 'release'
         env:
           HARNESS_SYSTEM: windows
           HARNESS_JOB_STATUS: ${{ job.status }}
         run: python tests/harness/release_results.py upgrade
 
+      - name: Verify all three journeys and run negative controls
+        if: inputs.jobs == 'pilot'
+        timeout-minutes: 3
+        env:
+          HARNESS_SYSTEM: windows
+          PREVIOUS: ${{ steps.official.outputs.path }}
+        run: |
+          $keep = Join-Path $env:RUNNER_TEMP 'upgrade/keep'
+          $target = @(Get-ChildItem -LiteralPath installer -Filter '*.exe')
+          if ($target.Count -ne 1) { throw 'Expected one target installer' }
+          python tests/harness/journey_controls.py $keep $env:PREVIOUS $target[0].FullName 2>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/pilot-controls.log"
+          exit $LASTEXITCODE
+
+      - name: Upload pilot evidence for visual review
+        if: always() && inputs.jobs == 'pilot'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pilot-windows-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pilot-manifest.json
+            ${{ runner.temp }}/official-previous.json
+            ${{ runner.temp }}/official-target.json
+            ${{ runner.temp }}/pilot-controls.log
+            ${{ runner.temp }}/upgrade/keep/upgrade.json
+            ${{ runner.temp }}/upgrade/keep/journeys/results.json
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.docx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.xlsx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.pptx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.pdf
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.png
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.fonts
+            ${{ runner.temp }}/upgrade/keep/journeys/*/reopened.png
+            ${{ runner.temp }}/upgrade/keep/journeys/*/state.txt
+            ${{ runner.temp }}/upgrade/keep/journeys/*/window.txt
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.pid
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.status
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload upgrade.json
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 60 }}
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -491,6 +577,7 @@ jobs:
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 2 || 60 }}
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -505,7 +592,7 @@ jobs:
 
   msix-windows:
     needs: select
-    if: needs.select.outputs.mode == 'build' && inputs.jobs != 'harness' && inputs.jobs != 'upgrade'
+    if: needs.select.outputs.mode == 'build' && inputs.jobs != 'harness' && inputs.jobs != 'upgrade' && inputs.jobs != 'pilot'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
