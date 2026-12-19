@@ -72,11 +72,17 @@ on:
         default: all
         type: string
       jobs:
-        description: "Jobs to run (pilot: official .15 to .16 upgrade and editor journeys on x64 only)"
+        description: "Jobs to run (pilot: official .15 to .16 upgrade and editor journeys on the selected pilot architecture)"
         required: false
         default: all
         type: choice
         options: [all, harness, upgrade, pilot]
+      pilot_arch:
+        description: "Architecture for jobs=pilot only (leave x86_64 for other jobs)"
+        required: false
+        default: x86_64
+        type: choice
+        options: [x86_64, aarch64]
 
   # After every Linux Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -113,13 +119,19 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
-      - name: Require the published pilot pair
-        if: inputs.jobs == 'pilot'
+      - name: Require a single pilot architecture and the published pair
+        if: inputs.jobs == 'pilot' || (inputs.pilot_arch != '' && inputs.pilot_arch != 'x86_64')
         env:
+          JOBS: ${{ inputs.jobs }}
+          PILOT_ARCH: ${{ inputs.pilot_arch }}
           PREVIOUS: ${{ inputs.previous_release }}
           TARGET: ${{ inputs.release }}
           BUILD: ${{ inputs.run_id }}
         run: |
+          if [[ "$JOBS" != pilot || ( "$PILOT_ARCH" != x86_64 && "$PILOT_ARCH" != aarch64 ) ]]; then
+            echo "Only jobs=pilot accepts a pilot architecture of x86_64 or aarch64"
+            exit 1
+          fi
           if [[ "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha || -n "$BUILD" ]]; then
             echo "The pilot requires v0.18.15-alpha to v0.18.16-alpha without a build run"
             exit 1
@@ -351,7 +363,7 @@ jobs:
       # A red architecture does not cancel the other.
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(inputs.jobs == 'pilot' && '["x86_64"]' || '["x86_64","aarch64"]') }}
+        arch: ${{ fromJSON(inputs.jobs == 'pilot' && format('["{0}"]', inputs.pilot_arch) || '["x86_64","aarch64"]') }}
 
     env:
       HARNESS_MODE: ${{ needs.select.outputs.mode }}
@@ -372,8 +384,10 @@ jobs:
       - name: Record the selected pilot packages before download
         timeout-minutes: 1
         if: inputs.jobs == 'pilot'
+        env:
+          PILOT_ARCH: ${{ inputs.pilot_arch }}
         run: |
-          test "$HARNESS_MODE/$HARNESS_ARCH" = release/x86_64
+          test "$HARNESS_MODE/$HARNESS_ARCH" = "release/$PILOT_ARCH"
           printf '%s\n' "$HARNESS_MANIFEST" > "$RUNNER_TEMP/pilot-manifest.json"
       - name: Fetch the pinned release packages
         timeout-minutes: ${{ inputs.jobs == 'pilot' && 6 || 45 }}
@@ -474,7 +488,7 @@ jobs:
         if: always() && inputs.jobs == 'pilot'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: pilot-linux-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          name: pilot-linux-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/pilot-manifest.json
             ${{ runner.temp }}/official-previous.json
