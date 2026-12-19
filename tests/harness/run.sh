@@ -290,13 +290,17 @@ markdown_save_logged() { [ -n "$(new_save_lines "$1" "$2")" ]; }
 # save_ended DOC SHA LOG COUNT: the file changed, or a .md save was logged.
 save_ended() { file_changed "$1" "$2" || markdown_save_logged "$3" "$4"; }
 
-# save_document PID DOC SHA LOG: Ctrl+S, then waits for the file to change or
+# save_document PID DOC SHA LOG [strict]: Ctrl+S, then waits for the file to change or
 # for a logged Markdown save. Returns 1, with OBSERVED set, when there are no
 # saved bytes to check: save-not-written, save-failed or saved-unchanged.
+# In strict mode a failed key dispatch stops the check with save-key-failed.
 save_document() {
   local pid=$1 doc=$2 sha_before=$3 log_file=$4 lines_before logged
   lines_before=$(wc -l < "$log_file")
-  send_keys_to "$pid" ctrl+s
+  if ! send_keys_to "$pid" ctrl+s && [ "${5:-}" = strict ]; then
+    OBSERVED=save-key-failed
+    return 1
+  fi
   if ! wait_for 30 save_ended "$doc" "$sha_before" "$log_file" "$lines_before"; then
     OBSERVED=save-not-written
     return 1

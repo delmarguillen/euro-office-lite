@@ -18,6 +18,7 @@ from release_plan import validate
 from release_results import validate_round
 
 HERE = Path(__file__).resolve().parent
+REPORT_VERSION = 2
 EDITORS = ('docx', 'xlsx', 'pptx')
 STEPS = ('input', 'open', 'edit', 'save', 'close', 'reopen', 'read', 'export', 'finish')
 TAGS = {'previous': 'v0.18.15-alpha', 'target': 'v0.18.16-alpha'}
@@ -47,7 +48,8 @@ def verify_state(kind, token, state):
     else:
         require(len(lines) == 3 and lines[0].isdigit() and lines[0] == lines[1],
                 'expected a title placeholder in editor')
-        expected = lines[:2] + ['Title Edit' + token]
+        require(lines[2] == 'Title Edit' + token, 'wrong editor state: unexpected title')
+        return
     require(lines == expected, f'wrong editor state: {lines!r}')
 
 
@@ -184,6 +186,49 @@ def exit_status(folder, launch):
     return status
 
 
+class JourneyBlocked(Exception):
+    """The harness could not establish a precondition for the next action."""
+
+
+def title_state(gui, token, edit=None):
+    try:
+        state = gui('title', '').decode('utf-8')
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        raise JourneyBlocked('title probe unavailable') from None
+    lines = state.splitlines()
+    if len(lines) != 3 or not all(t.isdecimal() and len(t) <= 4 for t in lines[:2]):
+        raise JourneyBlocked('invalid title probe response')
+    actual, title_type, text = lines
+    if edit is None:
+        verify_state('pptx', token, state)
+        return '\n'.join(lines) + '\n'
+    # Only the synthetic text belongs in the uploaded report, never inspector errors.
+    edit['pre_save'] = dict(placeholder=actual, title_type=title_type, length=len(text),
+                            title=text if text in ('Title', 'Title Edit' + token) else 'other')
+    if actual != title_type:
+        raise JourneyBlocked('wrong title placeholder before save')
+    try:
+        verify_state('pptx', token, state)
+    except ValueError:
+        raise JourneyBlocked('title edit not observed') from None
+
+
+def record_cleanup(gui, folder, launch):
+    cleanup = {}
+    try:
+        gui('close', launch)
+        cleanup['close'] = 'requested'
+    except subprocess.CalledProcessError as error:
+        cleanup['close'] = 'forced' if error.returncode == 3 else 'failed'
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        cleanup['close'] = type(error).__name__
+    try:
+        cleanup['exit'] = int((folder / (launch + '.status')).read_text())
+    except (ValueError, OSError):
+        cleanup['exit'] = None
+    return cleanup
+
+
 def exercise(folder, kind, token, target, rows):
     folder.mkdir()
     doc = folder / f'{kind}-{token}.{kind}'
@@ -194,8 +239,10 @@ def exercise(folder, kind, token, target, rows):
         if pid:
             process_matches(pid, doc, target)
         with (folder / 'actions.log').open('a') as stream:
-            subprocess.run(['bash', HERE / 'journey.sh', action, doc, str(pid or ''), argument],
-                           stdout=stream, stderr=subprocess.STDOUT, timeout=230, check=True)
+            output = subprocess.PIPE if action == 'title' else stream
+            errors = subprocess.DEVNULL if action == 'title' else subprocess.STDOUT
+            return subprocess.run(['bash', HERE / 'journey.sh', action, doc, str(pid or ''), argument],
+                                  stdout=output, stderr=errors, timeout=230, check=True).stdout
 
     try:
         for row in rows:
@@ -225,6 +272,9 @@ def exercise(folder, kind, token, target, rows):
                         require(pid != first, 'same process on reopen')
                 if step == 'edit':
                     gui('edit')
+                    if kind == 'pptx':
+                        row['expected'] = 'edited title observed in the app before save'
+                        title_state(gui, token, row)
                 if step == 'save':
                     gui('save', initial)
                     saved = sha256_of(doc)
@@ -239,9 +289,14 @@ def exercise(folder, kind, token, target, rows):
                     require(sha256_of(doc) == saved, 'saved file changed at close')
                     verify_document(doc, token, True)
                 if step == 'read':
-                    gui('read')
-                    state = (folder / 'state.txt').read_text()
-                    verify_state(kind, token, state)
+                    if kind == 'pptx':
+                        state = title_state(gui, token)
+                        (folder / 'state.txt').write_text(state)
+                        gui('read', '')
+                    else:
+                        gui('read')
+                        state = (folder / 'state.txt').read_text()
+                        verify_state(kind, token, state)
                     row.update(pid=pid, state=state, screenshot=screenshot_digest(folder, pid))
                 if step == 'export':
                     pdf = folder / 'export.pdf'
@@ -254,13 +309,38 @@ def exercise(folder, kind, token, target, rows):
                 row['outcome'] = 'passed'
             finally:
                 row['seconds'] = round(time.monotonic() - started, 3)
-    except (ValueError, OSError, subprocess.SubprocessError, ET.ParseError) as error:
+    except (JourneyBlocked, ValueError, OSError, subprocess.SubprocessError, ET.ParseError) as error:
         row['error'] = str(error)
+        if kind == 'pptx' and step == 'save' and isinstance(error, subprocess.CalledProcessError):
+            reasons = {4: 'save-key-failed', 5: 'save-not-written'}
+            row['error'] = reasons.get(error.returncode, 'save action failed')
         if isinstance(error, ValueError):
             row['outcome'] = 'failed'
-        print(f'{kind} {step}: {error}', file=sys.stderr)
+        print(f"{kind} {step}: {row['error']}", file=sys.stderr)
+        if kind == 'pptx' and step == 'save':
+            try:
+                digest = sha256_of(doc)
+                row.update(sha256=digest, changed=digest != initial)
+            except OSError:
+                row.update(sha256=None, changed=None)
         if pid and Path(f'/proc/{pid}').exists():
-            gui('close', 'reopen' if (folder / 'reopen.pid').exists() else 'open')
+            launch = 'reopen' if (folder / 'reopen.pid').exists() else 'open'
+            if kind == 'pptx':
+                row['cleanup'] = record_cleanup(gui, folder, launch)
+            else:
+                gui('close', launch)
+
+
+def audit_title(report, steps, token):
+    state = steps['read']['state']
+    verify_state('pptx', token, state)
+    if 'format_version' in report:
+        require(report['format_version'] == REPORT_VERSION, 'unknown journey report version')
+    elif 'pre_save' not in steps['edit'] and steps['edit'].get('expected') == EXPECTED['edit']:
+        return  # Original reports only probed the reopened title.
+    actual, title_type, text = state.splitlines()
+    expected = dict(placeholder=actual, title_type=title_type, length=len(text), title=text)
+    require(steps['edit'].get('pre_save') == expected, 'inconsistent pre-save title')
 
 
 def audit(directory, report, packages):
@@ -294,14 +374,17 @@ def audit(directory, report, packages):
         require(steps['read']['state'] == (folder / 'state.txt').read_text(), 'wrong state')
         verify_document(original, token, False)
         verify_document(saved, token, True)
-        verify_state(kind, token, steps['read']['state'])
+        if kind == 'pptx':
+            audit_title(report, steps, token)
+        else:
+            verify_state(kind, token, steps['read']['state'])
 
 
 def main(root):
     packages = verify_keep(root)
     directory = root / 'journeys'
     directory.mkdir()
-    report = dict(sha=os.environ.get('GITHUB_SHA') or os.environ['HARNESS_PILOT_SHA'],
+    report = dict(format_version=REPORT_VERSION, sha=os.environ.get('GITHUB_SHA') or os.environ['HARNESS_PILOT_SHA'],
                   run=os.environ.get('GITHUB_RUN_ID', 'local'), attempt=os.environ.get('GITHUB_RUN_ATTEMPT', '1'),
                   packages=packages, round='keep', visual_review='pending', editors={})
     for kind in EDITORS:

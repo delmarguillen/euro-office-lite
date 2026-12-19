@@ -1,0 +1,173 @@
+"""Exercise PPTX failures without an editor, display or inspector."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import journey
+
+TITLE = b'15\n15\nTitle Edit1234abcd\n'
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux procfs')
+class TitleDiagnostics(unittest.TestCase):
+    def simulate(self, answer, close_code=0, save_code=5, reopened=None):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        folder = root / 'journeys' / 'pptx'
+        self.state = folder / 'state.txt'
+        self.actions = []
+
+        def action(command, **kwargs):
+            name = command[2]
+            self.actions.append(name)
+            if name == 'open':
+                (folder / 'open.pid').write_text(str(os.getpid()) if save_code else '99999999')
+            elif name == 'reopen':
+                (folder / 'reopen.pid').write_text(str(os.getpid()))
+            elif name == 'title':
+                self.assertEqual(command[-1], '')
+                self.assertEqual(kwargs['stdout'], subprocess.PIPE)
+                self.assertEqual(kwargs['stderr'], subprocess.DEVNULL)
+                response = reopened if 'reopen' in self.actions else answer
+                if response is None:
+                    raise subprocess.CalledProcessError(2, command)
+                return subprocess.CompletedProcess(command, 0, stdout=response)
+            elif name == 'save':
+                if save_code:
+                    raise subprocess.CalledProcessError(save_code, command)
+                command[3].write_bytes(b'simulated save')
+            elif name == 'read':
+                # Stop after the validated state, before any screenshot or PDF check.
+                self.assertEqual(self.state.read_bytes(), TITLE)
+                raise subprocess.CalledProcessError(2, command)
+            elif name == 'close':
+                if close_code == 3:
+                    (folder / 'open.status').write_text('143')
+                if close_code:
+                    raise subprocess.CalledProcessError(close_code, command)
+                (folder / (command[-1] + '.status')).write_text('0')
+            else:
+                self.assertEqual(name, 'edit')
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(journey, 'EDITORS', ('pptx',)), patch.dict(os.environ, HARNESS_PILOT_SHA='test'), \
+                patch.object(journey, 'verify_keep', return_value={'target': {}}), \
+                patch.object(journey, 'verify_document', wraps=journey.verify_document if save_code else None), \
+                patch.object(journey, 'process_matches'), patch.object(journey, 'binary_digest', return_value='a'), \
+                patch('secrets.token_hex', return_value='1234abcd'), patch('subprocess.run', side_effect=action):
+            with self.assertRaisesRegex(ValueError, 'incomplete pptx journey'):
+                journey.main(root)
+        report = root / 'journeys' / 'results.json'
+        self.assertNotIn('private', report.read_text() + (folder / 'actions.log').read_text())
+        self.assertEqual(journey.read(report)['format_version'], 2)
+        rows = journey.read(report)['editors']['pptx']['stages']
+        return {row['step']: row for row in rows}
+
+    def test_missing_edit_blocks_save_even_if_cleanup_fails(self):
+        steps = self.simulate(b'15\n15\nTitle\n', close_code=2)
+        self.assertEqual(self.actions, ['open', 'edit', 'title', 'close'])
+        edit = steps['edit']
+        self.assertEqual(edit['pre_save']['title'], 'Title')
+        self.assertEqual(edit['outcome'], 'blocked')
+        self.assertEqual(edit['error'], 'title edit not observed')
+        self.assertEqual(edit['cleanup'], {'close': 'failed', 'exit': None})
+        self.assertEqual(steps['save']['outcome'], 'not-run')
+
+    def test_wrong_placeholder_blocks_save(self):
+        steps = self.simulate(b'1\n15\nTitle Edit1234abcd\n')
+        self.assertNotIn('save', self.actions)
+        self.assertEqual(steps['edit']['outcome'], 'blocked')
+        self.assertIn('wrong title placeholder', steps['edit']['error'])
+        self.assertEqual(steps['edit']['pre_save']['placeholder'], '1')
+
+    def test_unexpected_text_is_not_logged(self):
+        steps = self.simulate(b'15\n15\nprivate\n')
+        self.assertNotIn('save', self.actions)
+        self.assertEqual(steps['edit']['pre_save']['title'], 'other')
+        self.assertEqual(steps['edit']['pre_save']['length'], 7)
+
+    def test_probe_errors_are_not_missing_edits(self):
+        for answer in (None, b'PROBE-ERROR private', b'', b'invalid\ninvalid\nTitle Edit1234abcd'):
+            with self.subTest(answer=answer):
+                steps = self.simulate(answer)
+                self.assertEqual(self.actions, ['open', 'edit', 'title', 'close'])
+                self.assertEqual(steps['edit']['outcome'], 'blocked')
+                self.assertIn('title probe', steps['edit']['error'])
+                self.assertEqual(steps['save']['outcome'], 'not-run')
+
+    def test_unchanged_save_and_forced_close_are_distinct(self):
+        steps = self.simulate(b'15\n15\nTitle Edit1234abcd\n', close_code=3)
+        self.assertEqual(self.actions, ['open', 'edit', 'title', 'save', 'close'])
+        self.assertEqual(steps['edit']['outcome'], 'passed')
+        self.assertEqual(steps['edit']['pre_save']['title'], 'Title Edit1234abcd')
+        save = steps['save']
+        self.assertEqual(save['outcome'], 'blocked')
+        self.assertEqual(save['error'], 'save-not-written')
+        self.assertFalse(save['changed'])
+        self.assertEqual(save['sha256'], steps['input']['sha256'])
+        self.assertEqual(save['cleanup'], {'close': 'forced', 'exit': 143})
+        self.assertEqual(steps['close']['outcome'], 'not-run')
+
+    def test_save_key_failure_does_not_retry(self):
+        steps = self.simulate(TITLE, save_code=4)
+        self.assertEqual(self.actions.count('save'), 1)
+        self.assertEqual(steps['save']['error'], 'save-key-failed')
+        self.assertEqual(steps['save']['outcome'], 'blocked')
+
+    def test_save_key_strict_mode_is_opt_in(self):
+        script = """
+        . "$1"
+        shift
+        send_keys_to() { echo "$2"; return 1; }
+        wait_for() { echo waited; return 1; }
+        save_document 123 ignored ignored /dev/null "$@" && exit 1
+        echo "$OBSERVED"
+        """
+        for mode, expected in [(['strict'], ['ctrl+s', 'save-key-failed']),
+                               ([], ['ctrl+s', 'waited', 'save-not-written'])]:
+            command = ['bash', '-c', script, 'test', journey.HERE / 'run.sh', *mode]
+            self.assertEqual(subprocess.check_output(command, text=True).splitlines(), expected)
+
+    def test_reopened_probe_error_or_wrong_text_never_reaches_disk(self):
+        for response in (None, b'PROBE-ERROR private', b'15\n15\nprivate\n'):
+            with self.subTest(response=response):
+                steps = self.simulate(TITLE, save_code=0, reopened=response)
+                self.assertFalse(self.state.exists())
+                self.assertNotIn('read', self.actions)
+                self.assertNotEqual(steps['read']['outcome'], 'passed')
+
+    def test_valid_reopened_title_is_recorded_before_screenshot(self):
+        self.simulate(TITLE, save_code=0, reopened=TITLE)
+        self.assertIn('read', self.actions)
+        self.assertEqual(self.state.read_bytes(), TITLE)
+
+    def test_audit_requires_matching_pre_save_evidence_except_for_legacy_reports(self):
+        steps = {'read': {'state': TITLE.decode()}, 'edit': {'expected': 'edit submitted in the app'}}
+        current = {'format_version': 2}
+        token = '1234abcd'
+        journey.audit_title({}, steps, token)
+        for edit in ({'expected': 'edited title observed in the app before save'}, {}):
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, 'pre-save'):
+                journey.audit_title({}, dict(steps, edit=edit), token)
+        with self.assertRaisesRegex(ValueError, 'pre-save'):
+            journey.audit_title(current, steps, token)
+        good = dict(placeholder='15', title_type='15', length=18, title='Title Edit' + token)
+        steps['edit']['pre_save'] = good
+        journey.audit_title(current, steps, token)
+        with self.assertRaisesRegex(ValueError, 'version'):
+            journey.audit_title({'format_version': 3}, steps, token)
+        for field, value in [('title', 'Title Editdeadbeef'), ('length', 17),
+                             ('placeholder', '1'), ('title_type', '1')]:
+            steps['edit']['pre_save'] = dict(good, **{field: value})
+            for report in (current, {}):
+                with self.subTest(field=field, report=report), self.assertRaisesRegex(ValueError, 'pre-save'):
+                    journey.audit_title(report, steps, token)
+
+
+if __name__ == '__main__':
+    unittest.main()

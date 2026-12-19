@@ -34,12 +34,33 @@ case $action in
     sleep 5
     ;;
   edit) edit_document "$pid" ;;
-  save) save_document "$pid" "$doc" "$token" "$dir/open.log" || die "$OBSERVED $DETAIL" ;;
+  title)
+    [ -f "$HERE/probes/journey.js" ] || die "missing title probe"
+    probe_expression "$HERE/probes/journey.js" pptx | evaluate_js /dev/stdin 2>/dev/null ||
+      die "title inspector unavailable"
+    ;;
+  save)
+    if [[ $doc == *.pptx ]]; then
+      if ! save_document "$pid" "$doc" "$token" "$dir/open.log" strict; then
+        log "$OBSERVED"
+        case $OBSERVED in
+          save-key-failed) exit 4 ;;
+          save-not-written) exit 5 ;;
+          *) exit 2 ;;
+        esac
+      fi
+    else
+      save_document "$pid" "$doc" "$token" "$dir/open.log" || die "$OBSERVED $DETAIL"
+    fi
+    ;;
   read)
-    spec="journey.js ${doc##*.}"
-    if [[ $doc == *.docx ]]; then spec=word-text.js; fi
-    write_probe "$spec" "$dir/probe.js" || die "missing probe"
-    evaluate_js "$dir/probe.js" > "$dir/state.txt" || die "inspector unavailable"
+    # Python validates the title probe before requesting a PPTX screenshot.
+    if [[ $doc != *.pptx ]]; then
+      spec="journey.js ${doc##*.}"
+      if [[ $doc == *.docx ]]; then spec=word-text.js; fi
+      write_probe "$spec" "$dir/probe.js" || die "missing probe"
+      evaluate_js "$dir/probe.js" > "$dir/state.txt" || die "inspector unavailable"
+    fi
     send_keys_to "$pid" Escape
     sleep 1
     window=$(main_window "$pid") || die "missing editor window"
@@ -54,7 +75,15 @@ case $action in
   close)
     window=$(main_window "$pid") || die "no window to close"
     x wmctrl -i -c "$window" || die "close request failed"
-    wait_for 20 process_gone "$pid" || { end_process "$pid"; die "forced close"; }
+    if ! wait_for 20 process_gone "$pid"; then
+      end_process "$pid"
+      if [[ $doc == *.pptx ]]; then
+        log "forced close"
+        wait_for 5 has_content "$dir/$token.status"
+        exit 3
+      fi
+      die "forced close"
+    fi
     wait_for 5 has_content "$dir/$token.status" || die "missing exit status"
     ;;
   *) die "unknown action" ;;
