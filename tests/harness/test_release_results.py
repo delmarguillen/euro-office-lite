@@ -50,6 +50,33 @@ class CoverageTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'previous'):
                     results.main('harness')
 
+    def test_early_failure_preserves_only_verified_identities(self):
+        for system in ('linux', 'macos', 'windows'):
+            for kind in ('harness', 'upgrade'):
+                with self.subTest(system=system, kind=kind), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    roles = {'target': {'asset_id': 16}, 'previous': {'asset_id': 15}}
+                    env = dict(RUNNER_TEMP=folder, HARNESS_JOB_STATUS='failure', HARNESS_SYSTEM=system,
+                               HARNESS_ARCH='aarch64', HARNESS_MANIFEST=json.dumps({'aarch64': roles}))
+                    target = dict(roles['target'], role='target', system=system, arch='aarch64')
+                    (root / 'official-target.json').write_text(json.dumps(target))
+                    path = root / kind / ('result.json' if kind == 'harness' else 'incomplete/upgrade.json')
+                    with patch.dict(os.environ, env), self.assertRaisesRegex(ValueError, 'job status: failure'):
+                        results.main(kind)
+                    self.assertTrue(path.is_file())
+                    data = results.read(path)
+                    self.assertEqual(data['verdict'], 'incomplete')
+                    expected = {'target': target}
+                    if system == 'linux' or kind == 'upgrade':
+                        expected['previous'] = None
+                    self.assertEqual(data['official'], expected)
+                    self.assertIn('job status: failure', data['coverage_errors'])
+                    self.assertNotIn(folder, json.dumps(data['coverage_errors']))
+                    self.assertNotIn('checks', data)
+                    self.assertNotIn('cases', data)
+                    with self.assertRaises((KeyError, ValueError)):
+                        results.qualify(kind, path.parents[0 if kind == 'harness' else 1], expected)
+
     def test_incomplete_inventory(self):
         active = dict(case='edit', ok=True, expected='saved', observed='saved')
         other = dict(case='portal', skipped=True, observed='skipped')

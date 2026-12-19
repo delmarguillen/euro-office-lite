@@ -225,6 +225,42 @@ class ReleaseMatrixTest(unittest.TestCase):
         row = next(r for r in data['rows'] if r.get('source') == self.round.relative_to(self.root).as_posix())
         self.assertEqual((row['decision'], row['reason']), ('omitted', 'missing evidence file'))
 
+    def test_early_upgrade_diagnostic_has_no_round_credit(self):
+        archive(self.root, 'linux', 1)
+        base = self.base / 'upgrade-linux-x86_64-result-2'
+        for path in base.glob('*/upgrade.json'):
+            path.unlink()
+        write(base / 'incomplete/upgrade.json', dict(verdict='incomplete', coverage_errors=['job status: failure']))
+        index(self.base)
+        data = matrix.aggregate(self.root)
+        rows = [r for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64']
+        self.assertEqual(sum(r['credited'] for r in rows if r['group'] == 'functional'), 71)
+        self.assertTrue(all(r['decision'] == 'blocked' and not r['credited']
+                            for r in rows if r['group'] == 'upgrade'))
+        self.assertFalse(data['summary']['automated_complete'])
+
+    def test_early_upgrade_without_target_preserves_observations_without_credit(self):
+        archive(self.root, 'linux', 1)
+        pilot = self.keep.parent.parent
+        (pilot / 'official-target.json').unlink()
+        previous = matrix.read(pilot / 'official-previous.json')
+        base = self.base / 'upgrade-linux-x86_64-result-2'
+        for path in base.glob('*/upgrade.json'):
+            path.unlink()
+        write(base / 'incomplete/upgrade.json',
+              dict(verdict='incomplete', coverage_errors=['job status: failure'],
+                   official=dict(previous=previous, target=None)))
+        index(self.base)
+        data = matrix.aggregate(self.root)
+        rows = [r for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64']
+        self.assertFalse(any(r['credited'] for r in rows))
+        self.assertTrue(all(r['observed'] == r['expected'] and r['seconds'] == 1
+                            for r in rows if r['group'] == 'functional'))
+        for row in rows:
+            if row['group'] == 'upgrade':
+                self.assertEqual(row['decision'], 'blocked')
+                self.assertEqual(row['verified_roles'], {'previous': previous['binary_sha256']})
+
     def test_duplicate_report(self):
         archive(self.root, 'linux', 1)
         write(self.round.parent.parent / 'copy/upgrade.json', matrix.read(self.round))

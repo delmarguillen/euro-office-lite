@@ -97,7 +97,10 @@ def main(kind):
                 require(evidence[key] == value, f'wrong {key}')
             packages[role] = evidence
         except (OSError, ValueError, KeyError, TypeError) as error:
-            problems.append(f'{role}: {error}')
+            # Do not publish exception text, including runner paths, in an artifact.
+            reason = next((f'wrong {key}' for key in selected[role] if str(error) == f'wrong {key}'),
+                          'missing or invalid identity')
+            problems.append(f'{role}: {reason}')
             packages[role] = None
 
     directory = root / kind
@@ -107,11 +110,20 @@ def main(kind):
         try:
             qualify(kind, directory, packages)
         except (OSError, ValueError, KeyError, TypeError) as error:
-            problems.append(str(error))
+            problems.append('incomplete or invalid coverage')
 
     # Keep existing diagnostics even when a check failed or some rounds never ran.
     pattern = 'result.json' if kind == 'harness' else '*/upgrade.json'
-    for path in directory.glob(pattern):
+    paths = list(directory.glob(pattern))
+    if problems and not paths:
+        # Keep the identity in the existing upload paths even if no test started.
+        # A diagnostic has no cases, round or checks and cannot qualify as coverage.
+        path = directory / ('result.json' if kind == 'harness' else 'incomplete/upgrade.json')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('x', encoding='utf-8') as stream:
+            json.dump(dict(verdict='incomplete', official=packages, coverage_errors=problems), stream, indent=2)
+            stream.write('\n')
+    for path in paths:
         try:
             data = read(path)
         except ValueError:

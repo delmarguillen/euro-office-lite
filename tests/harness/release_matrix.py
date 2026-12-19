@@ -99,6 +99,7 @@ class Inventory:
         self.verify(path)
         data = read(path)
         if path.name in ('result.json', 'upgrade.json'):
+            check(data.get('verdict') != 'incomplete', 'job ended before first report', 'blocked')
             check('date' in data, 'missing report date')
             date = timestamp(data['date'])
             check(date.tzinfo and timestamp(self.run['startedAt']) <= date <= timestamp(self.run['updatedAt']),
@@ -224,11 +225,12 @@ def run_info(folder, system, rows, errors):
     return dict(run, wall_seconds=(updated - started).total_seconds(), queue_seconds=(started - created).total_seconds())
 
 
-def identity(pilot, system, arch, inventory):
+def identity(pilot, system, arch, inventory, roles=TAGS):
     manifest = inventory.read(pilot / 'pilot-manifest.json')
     release_plan.validate(system, TAGS, manifest)
     packages = {}
-    for role, tag in TAGS.items():
+    for role in roles:
+        tag = TAGS[role]
         package = inventory.read(pilot / f'official-{role}.json')
         check(all(package[k] == v for k, v in manifest[arch][role].items()), 'package manifest mismatch')
         path = (PureWindowsPath if system == 'windows' else PurePosixPath)(package['path'])
@@ -244,7 +246,8 @@ def identity(pilot, system, arch, inventory):
         signature = 'Developer ID' if system == 'macos' else 'not required'
         check(package['signature'] == signature, 'wrong signature policy')
         packages[role] = package
-    check(packages['previous']['binary_sha256'] != packages['target']['binary_sha256'], 'unchanged binary')
+    if len(packages) == 2:
+        check(packages['previous']['binary_sha256'] != packages['target']['binary_sha256'], 'unchanged binary')
     return manifest, packages
 
 
@@ -471,8 +474,10 @@ def layout(base, system, arch, run):
                             (pilot, {'pilot-manifest.json', 'official-previous.json', 'official-target.json',
                                      'upgrade/keep/upgrade.json', 'upgrade/keep/journeys/results.json',
                                      'upgrade/keep/f1/results.json'})]:
-        check(all(p.relative_to(folder).as_posix() in allowed for p in folder.rglob('*.json')),
-              'duplicate or unexpected JSON evidence')
+        files = {p.relative_to(folder).as_posix() for p in folder.rglob('*.json')}
+        if folder == upgrade_dir and files == {'incomplete/upgrade.json'}:
+            continue
+        check(files <= allowed, 'duplicate or unexpected JSON evidence')
     return harness, upgrade_dir, pilot
 
 
@@ -487,12 +492,37 @@ def inspect_scope(base, system, arch, inventory, cases, rows):
     keep = pilot / 'upgrade/keep'
     sources = {'functional': harness / 'result.json', 'control': pilot / 'pilot-controls.log',
                'journey': keep / 'journeys/results.json', 'f1': keep / 'f1/results.json'}
+    diagnostic = upgrade_dir / 'incomplete/upgrade.json'
+    if diagnostic.is_file():
+        sources['upgrade'] = diagnostic
     for row in rows:
         source = sources.get(row['group'], upgrade_dir / row['stage'] / 'upgrade.json')
         row.update(source=source.relative_to(base.parent).as_posix(),
                    manifest=(pilot / 'pilot-manifest.json').relative_to(base.parent).as_posix())
     evidence = evaluate(rows, identity, pilot, system, arch, inventory)
     if not evidence:
+        if diagnostic.is_file():
+            # Keep observations from the other job, but never award credit without the pair.
+            data = evaluate([], inventory.read, harness / 'result.json')
+            if data:
+                def index_cases():
+                    return unique((r['case'], r) for r in data['cases'])
+                by_id = evaluate([], index_cases) or {}
+                for row in group('functional'):
+                    evaluate([], case_result, row, by_id)
+            def early_identity():
+                inventory.verify(diagnostic)
+                info = read(diagnostic)
+                check(info['verdict'] == 'incomplete' and info['coverage_errors'], 'invalid upgrade diagnostic')
+                verified = {}
+                for role in TAGS:
+                    result = evaluate([], identity, pilot, system, arch, inventory, [role])
+                    if result and result[1][role] == info['official'].get(role):
+                        verified[role] = result[1][role]['binary_sha256']
+                for row in group('upgrade'):
+                    row['verified_roles'] = verified
+                raise Problem('job ended before first report', 'blocked')
+            evaluate(group('upgrade'), early_identity)
         return
     manifest, packages = evidence
     for row in rows:
@@ -500,6 +530,15 @@ def inspect_scope(base, system, arch, inventory, cases, rows):
         row.update(binary_sha256=package['binary_sha256'], package_sha256=package['sha256'])
     evaluate(group('functional'), functional, harness, packages, cases, group('functional'), inventory)
     validated = {}
+    if diagnostic.is_file():
+        def check_diagnostic():
+            inventory.read(diagnostic)
+            raise Problem('invalid upgrade diagnostic')
+        evaluate(group('upgrade'), check_diagnostic)
+        for label in ('control', 'journey', 'f1'):
+            for row in group(label):
+                row.update(decision='omitted', reason='no upgrade report')
+        return manifest, packages
     for row in group('upgrade'):
         name = row['stage']
         validated[name] = evaluate([row], upgrade, upgrade_dir / name / 'upgrade.json', packages, row, keep, inventory)
