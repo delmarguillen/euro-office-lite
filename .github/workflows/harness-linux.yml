@@ -72,11 +72,11 @@ on:
         default: all
         type: string
       jobs:
-        description: "Jobs to run"
+        description: "Jobs to run (pilot: official .15 to .16 upgrade and editor journeys on x64 only)"
         required: false
         default: all
         type: choice
-        options: [all, harness, upgrade]
+        options: [all, harness, upgrade, pilot]
 
   # After every Linux Dev Build; the job skips builds that did not succeed.
   # The build succeeds only when every target does: a failed target skips
@@ -113,6 +113,17 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
+      - name: Require the published pilot pair
+        if: inputs.jobs == 'pilot'
+        env:
+          PREVIOUS: ${{ inputs.previous_release }}
+          TARGET: ${{ inputs.release }}
+          BUILD: ${{ inputs.run_id }}
+        run: |
+          if [[ "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha || -n "$BUILD" ]]; then
+            echo "The pilot requires v0.18.15-alpha to v0.18.16-alpha without a build run"
+            exit 1
+          fi
       - name: Resolve both architectures once
         id: source
         env:
@@ -122,13 +133,13 @@ jobs:
           HARNESS_PREVIOUS: ${{ inputs.previous_release }}
           HARNESS_RELEASE: ${{ inputs.release }}
           HARNESS_CASES: ${{ inputs.cases }}
-          HARNESS_JOBS: ${{ inputs.jobs }}
+          HARNESS_JOBS: ${{ inputs.jobs == 'pilot' && 'upgrade' || inputs.jobs }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tests/harness/release_plan.py plan linux
 
   harness-linux:
     needs: select
-    if: inputs.jobs != 'upgrade'
+    if: inputs.jobs != 'upgrade' && inputs.jobs != 'pilot'
     # The runner image each .deb is built on (see build-linux-dev.yml).
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -333,21 +344,14 @@ jobs:
   upgrade-linux:
     needs: select
     if: inputs.jobs != 'harness'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-22.04' || 'ubuntu-22.04-arm' }}
+    # Pilot step limits allow 57 minutes before uploads, then 6 for uploads and 2 for overhead.
+    timeout-minutes: ${{ inputs.jobs == 'pilot' && 65 || 45 }}
     strategy:
       # A red architecture does not cancel the other.
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            deb_arch: amd64
-          - arch: aarch64
-            runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            deb_arch: arm64
+        arch: ${{ fromJSON(inputs.jobs == 'pilot' && '["x86_64"]' || '["x86_64","aarch64"]') }}
 
     env:
       HARNESS_MODE: ${{ needs.select.outputs.mode }}
@@ -358,13 +362,21 @@ jobs:
       PREVIOUS_RELEASE: ${{ needs.select.outputs.previous }}
     steps:
       - name: Checkout
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 3 || 45 }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           # The job runs a package built from another branch: leave no token
           # in .git/config.
           persist-credentials: false
 
+      - name: Record the selected pilot packages before download
+        timeout-minutes: 1
+        if: inputs.jobs == 'pilot'
+        run: |
+          test "$HARNESS_MODE/$HARNESS_ARCH" = release/x86_64
+          printf '%s\n' "$HARNESS_MANIFEST" > "$RUNNER_TEMP/pilot-manifest.json"
       - name: Fetch the pinned release packages
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 6 || 45 }}
         id: official
         if: needs.select.outputs.mode == 'release'
         run: |
@@ -376,7 +388,7 @@ jobs:
         if: needs.select.outputs.mode == 'build'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: deb-${{ matrix.target }}
+          name: deb-${{ matrix.arch }}-unknown-linux-gnu
           path: deb/
           repository: ${{ inputs.build_repository || github.repository }}
           run-id: ${{ needs.select.outputs.run_id }}
@@ -390,21 +402,30 @@ jobs:
         id: previous
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          DEB_ARCH: ${{ matrix.deb_arch }}
+          DEB_ARCH: ${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}
         run: |
           path=$(python3 tests/harness/fetch_release.py "$PREVIOUS_RELEASE" "_${DEB_ARCH}\.deb\$" "$RUNNER_TEMP/previous")
           echo "path=$path" >> "$GITHUB_OUTPUT"
 
       - name: Install harness dependencies
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 5 || 45 }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb openbox xdotool wmctrl x11-utils imagemagick unzip python3 dbus
 
+      - name: Prepare the editor pilot
+        timeout-minutes: 3
+        if: inputs.jobs == 'pilot'
+        run: |
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          python3 -m unittest discover -s tests/harness -p 'test_journey*.py'
+
       - name: Run the upgrade test
         # Below the job timeout, so the upload steps still run.
         timeout-minutes: 35
         env:
+          HARNESS_JOURNEYS: ${{ inputs.jobs == 'pilot' && '1' || '0' }}
           PREVIOUS: ${{ steps.official.outputs.path || steps.previous.outputs.path }}
         run: |
           DEB=$(find deb -maxdepth 2 -name '*.deb' -print -quit)
@@ -418,13 +439,66 @@ jobs:
             --rounds "keep lose-recent lose-recover lose-setting" --out "$RUNNER_TEMP/upgrade"
 
       - name: Check official upgrade coverage and attach package identity
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 45 }}
         if: always() && needs.select.outputs.mode == 'release'
         env:
           HARNESS_SYSTEM: linux
           HARNESS_JOB_STATUS: ${{ job.status }}
         run: python3 tests/harness/release_results.py upgrade
 
+      - name: Verify the pilot report and run the negative controls
+        timeout-minutes: 3
+        if: inputs.jobs == 'pilot'
+        env:
+          PREVIOUS: ${{ steps.official.outputs.path }}
+        run: |
+          set -eo pipefail
+          keep="$RUNNER_TEMP/upgrade/keep"
+          python3 - "$keep" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          report = json.loads((root / 'journeys/results.json').read_text())
+          upgrade = json.loads((root / 'upgrade.json').read_text())
+          for key, name in [('sha', 'GITHUB_SHA'), ('run', 'GITHUB_RUN_ID'), ('attempt', 'GITHUB_RUN_ATTEMPT')]:
+              if report[key] != os.environ[name]:
+                  raise SystemExit('wrong pilot ' + key)
+          if report['packages'] != upgrade['official'] or upgrade['coverage_errors']:
+              raise SystemExit('pilot does not match the verified upgrade')
+          PY
+          python3 tests/harness/journey_controls.py "$keep" "$PREVIOUS" deb/*.deb \
+            2>&1 | tee "$RUNNER_TEMP/pilot-controls.log"
+
+      - name: Upload pilot evidence for visual review
+        timeout-minutes: 3
+        if: always() && inputs.jobs == 'pilot'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pilot-linux-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pilot-manifest.json
+            ${{ runner.temp }}/official-previous.json
+            ${{ runner.temp }}/official-target.json
+            ${{ runner.temp }}/pilot-controls.log
+            ${{ runner.temp }}/upgrade/keep/upgrade.json
+            ${{ runner.temp }}/upgrade/keep/journeys/results.json
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.docx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.xlsx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.pptx
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.pdf
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.png
+            ${{ runner.temp }}/upgrade/keep/journeys/*/export.fonts
+            ${{ runner.temp }}/upgrade/keep/journeys/*/reopened.png
+            ${{ runner.temp }}/upgrade/keep/journeys/*/state.txt
+            ${{ runner.temp }}/upgrade/keep/journeys/*/window.txt
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.pid
+            ${{ runner.temp }}/upgrade/keep/journeys/*/*.status
+            ${{ runner.temp }}/upgrade/keep/journeys/*/actions.log
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Upload upgrade.json
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 1 || 45 }}
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -435,6 +509,7 @@ jobs:
           retention-days: 30
 
       - name: Upload logs and screenshots on failure
+        timeout-minutes: ${{ inputs.jobs == 'pilot' && 2 || 45 }}
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
