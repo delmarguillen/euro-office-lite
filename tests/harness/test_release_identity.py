@@ -76,6 +76,20 @@ class IdentityTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 identity.nsis_binary_sha256(self.file)
 
+    def test_literal_codesign_requirement(self):
+        bundle = self.file.parent / 'Euro Office Lite.app'
+        binary = bundle / 'Contents' / 'MacOS' / 'euro-office-lite'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(image('macos', 'x86_64'))
+        requirement = ('=anchor apple generic and identifier "org.euro-office.lite" '
+                       'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists')
+        with patch('subprocess.run') as run:
+            identity.verify_binary(binary, 'macos', 'x86_64', self.version,
+                                   self.entry, identity.sha256_of(binary))
+        run.assert_called_once_with(
+            ['codesign', '--verify', '--deep', '--strict', '-R', requirement, str(bundle)],
+            check=True)
+
     def test_invalid_signature(self):
         self.file.write_bytes(image('macos', 'aarch64'))
         with patch('subprocess.run', side_effect=subprocess.CalledProcessError(1, 'codesign')):

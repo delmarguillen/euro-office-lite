@@ -56,7 +56,7 @@ def verify_binary(binary, system, arch, version, entry, expected):
     if system == 'macos':
         bundle = binary.parents[2]
         subprocess.run(['codesign', '--verify', '--deep', '--strict', '-R',
-                        'anchor apple generic and identifier "org.euro-office.lite" '
+                        '=anchor apple generic and identifier "org.euro-office.lite" '
                         'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',
                         str(bundle)], check=True)
 
