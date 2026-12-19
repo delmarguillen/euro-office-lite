@@ -84,6 +84,31 @@ function Test-Scripts {
     Assert-Equal 'the user32 declarations compile' ($null -ne ('EolNative' -as [type])) $true
 }
 
+function Test-ProcessImage {
+    if ($env:OS -ne 'Windows_NT') { return }
+    $mode = $env:HARNESS_MODE
+    $current = [System.Diagnostics.Process]::GetCurrentProcess()
+    try {
+        $env:HARNESS_MODE = 'release'
+        $exe = $current.MainModule.FileName
+        $wrong = Join-Path $env:SystemRoot 'System32\ntdll.dll'
+        $started = [pscustomobject]@{ Id = $current.Id; Handle = $current.Handle; HasExited = $false; Path = '' }
+        Test-RunningBinary $started $exe
+        $started.Path = $wrong
+        Test-RunningBinary $started $exe
+        $message = ''
+        try { Test-RunningBinary $started $wrong } catch { $message = $_.Exception.Message }
+        Assert-Equal 'reject a different process image' $message 'stopped: unexpected process executable'
+        $started.HasExited = $true
+        $message = ''
+        try { Test-RunningBinary $started $exe } catch { $message = $_.Exception.Message }
+        Assert-Equal 'reject an exited process' $message 'stopped: process exited before executable verification'
+    } finally {
+        $current.Dispose()
+        $env:HARNESS_MODE = $mode
+    }
+}
+
 # What the case files say, read without run.ps1: the cases that run on Windows
 # are those without a platforms line or with windows in it, and none that needs
 # an earlier version next to the installed one.
@@ -1031,6 +1056,7 @@ New-Item -ItemType Directory -Force -Path (Get-ConfigDir) | Out-Null
 $TestInputs = Get-TestInputs $GivenInputs
 
 Test-Scripts
+Test-ProcessImage
 Test-CaseFiles
 Test-Keys
 Test-FirstRunScreens

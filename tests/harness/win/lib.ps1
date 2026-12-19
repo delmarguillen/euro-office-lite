@@ -297,6 +297,19 @@ public static class EolNative
     public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder path, ref uint size);
+
+    // Process.Path can report a DLL or nothing while the loader is starting.
+    public static string ImagePath(IntPtr process)
+    {
+        var path = new StringBuilder(32768);
+        uint size = (uint)path.Capacity;
+        if (!QueryFullProcessImageName(process, 0, path, ref size))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return path.ToString();
+    }
+
     // The visible top-level windows of a process.
     public static IntPtr[] WindowsOf(uint processId)
     {
@@ -882,8 +895,9 @@ function Start-PackagedApp([string]$arguments) {
 
 function Test-RunningBinary($process, [string]$exe) {
     if ($env:HARNESS_MODE -ne 'release') { return }
-    $actual = $process.Path
+    $actual = [EolNative]::ImagePath($process.Handle)
     Write-Log ('pid ' + $process.Id + ' executable: ' + $actual)
+    if ($process.HasExited) { Stop-Harness 'process exited before executable verification' }
     if (-not $actual -or $actual -ne $exe) { Stop-Harness 'unexpected process executable' }
 }
 
