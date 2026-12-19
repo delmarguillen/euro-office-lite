@@ -101,6 +101,24 @@ mac_main() {
   FOLLOWERS_FILE=$OUT/.log-followers
   trap stop_log_followers EXIT
   check_machine_free
+  # Select the published disk image before installing anything.
+  if [ "$SELECTION" = all-release-0.18.16 ]; then
+    local pattern digest
+    case $(uname -m) in
+      arm64)
+        pattern='_aarch64\.dmg$'
+        digest=49cbabf925bf707da4aaac1662d4d7452f4f65200db74371de749bde3133679e ;;
+      x86_64)
+        pattern='_x86_64\.dmg$'
+        digest=bfe88bbb92608dd83dcd903d28aecae9226a06a5ee1aa0976c7a7f792353272d ;;
+      *) die "unsupported architecture" ;;
+    esac
+    DMG=$(python3 -I "$HERE/fetch_release.py" v0.18.16-alpha "$pattern" "$OUT/official" --sha256 "$digest") ||
+      die "could not verify the official disk image"
+    [ -s "$DMG" ] || die "missing verified disk image"
+    SELECTION=all
+    CONTROL=false
+  fi
   [ -n "$DMG" ] && install_from_dmg "$DMG"
   check_app_installed
   log "app: $APP_DIR $(installed_version), binary sha256 $(installed_sha256)"
