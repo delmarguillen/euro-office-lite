@@ -536,18 +536,34 @@ function Invoke-Round($options, [string]$round) {
     Test-StartScreen $documents $settingSha
     Write-UpgradeResult $watch.Elapsed.TotalSeconds
     if ($Upgrade.Unexpected -gt 0) { $Upgrade.FailedRounds += $round }
+    if ($env:HARNESS_JOURNEYS -eq '1' -and $round -ceq 'keep') {
+        if ($Upgrade.Unexpected -or @(Get-AppProcessIds).Count) { Stop-Harness 'journeys require a clean keep' }
+        & $Upgrade.Python (Join-Path $HarnessDir 'journey_windows.py') $Upgrade.RoundOut $Upgrade.From $Upgrade.To | Out-Host
+        if ($LASTEXITCODE -ne 0) { Stop-Harness 'incomplete Windows journeys' }
+    }
 }
 
 # Runs the rounds and returns the exit status.
 function Invoke-Upgrade {
     if (-not (Test-Windows)) { Stop-Harness 'upgrade.ps1 drives the Windows app: run it on Windows' }
     Confirm-Arguments
+    if ($env:HARNESS_JOURNEYS -eq '1') {
+        if (-not $Upgrade.From -or $Upgrade.FromId -cne 'org.euro-office.lite' -or
+            $Upgrade.ToId -cne $Upgrade.FromId -or $Upgrade.Rounds -cnotcontains 'keep' -or
+            @($Upgrade.Rounds | Where-Object { $_ -eq 'keep' }).Count -ne 1) {
+            Stop-Harness 'journeys require explicit NSIS installers and one keep round'
+        }
+    }
     New-Item -ItemType Directory -Force -Path $Upgrade.Out | Out-Null
     Resolve-From
     $options = New-Options 'upgrade' '' '' $false $false $Upgrade.Out $Upgrade.ClearDesktop
     $options.Python = Find-Python
     if (-not $options.Python) { Stop-Harness 'no Python to make the documents' }
     $Upgrade.Python = $options.Python
+    if ($env:HARNESS_JOURNEYS -eq '1') {
+        & $Upgrade.Python (Join-Path $HarnessDir 'journey_windows.py') --preflight $Upgrade.From $Upgrade.To | Out-Host
+        if ($LASTEXITCODE -ne 0) { Stop-Harness 'Windows journey preflight failed' }
+    }
     Initialize-Native
     Enable-CdpForApps
     if ($Upgrade.ClearDesktop) {

@@ -24,16 +24,21 @@ def reject(label, expected, check, *args):
     raise ValueError(f'negative control unexpectedly passed: {label}')
 
 
-def verify_replay(result, packages, previous, target, *, local=False):
+def on_ci():
+    return any(k in os.environ for k in ('CI', 'GITHUB_ACTIONS', 'GITHUB_RUN_ID', 'GITHUB_SHA', 'GITHUB_RUN_ATTEMPT'))
+
+
+def verify_replay(result, packages, previous, target, *, local=False, system='linux'):
     validate_round('keep', result)
     # An archived local run can be replayed on another machine without an installed app.
     arch = os.environ.get('HARNESS_ARCH', packages['target']['arch'])
     require(arch in ('x86_64', 'aarch64'), 'unsupported replay architecture')
+    require(system == 'linux' or (system == 'windows' and arch == 'x86_64'), 'wrong replay system')
     for role, key, path in [('previous', 'from', previous), ('target', 'to', target)]:
         entry = packages[role]
-        require(entry['system'] == 'linux' and entry['arch'] == arch, 'wrong replay architecture')
+        require(entry['system'] == system and entry['arch'] == arch, 'wrong replay architecture')
         require(entry['role'] == role and entry['tag'] == TAGS[role], 'unexpected release')
-        require(result[key] == entry['name'] == filename('linux', arch, TAGS[role]), 'wrong keep package')
+        require(result[key] == entry['name'] == filename(system, arch, TAGS[role]), 'wrong keep package')
         require(result[key + '_binary_sha256'] == entry['binary_sha256'], 'wrong keep binary')
         verify_package(path, entry)
     if not local or 'official' in result or 'coverage_errors' in result:
@@ -41,12 +46,30 @@ def verify_replay(result, packages, previous, target, *, local=False):
         require(result.get('coverage_errors') == [], 'incomplete official coverage')
 
 
+def verify_origin(report):
+    system = report['packages']['target']['system']
+    local = report.get('run') == 'local'
+    require(os.environ.get('HARNESS_SYSTEM', system) == system, 'wrong replay system')
+    if system == 'windows':
+        if report['source'] == 'local-validation':
+            require(local and not on_ci(), 'local validation only')
+            local = False  # Local validation takes a previously qualified keep.
+        else:
+            require(report['source'] == 'upgrade', 'unknown Windows source')
+            if on_ci():
+                for key, variable in [('run', 'GITHUB_RUN_ID'), ('sha', 'GITHUB_SHA'), ('attempt', 'GITHUB_RUN_ATTEMPT')]:
+                    require(os.environ.get(variable) and report.get(key) == os.environ[variable],
+                            'wrong Actions ' + key)
+    return local
+
+
 def controls(root, previous, target, scratch):
     directory = root / 'journeys'
     report = read(directory / 'results.json')
     packages = report['packages']
+    local = verify_origin(report)
     verify_replay(read(root / 'upgrade.json'), packages, previous, target,
-                  local=report.get('run') == 'local')
+                  local=local, system=packages['target']['system'])
     audit(directory, report, packages)
     reject('previous as target', 'unexpected package name', verify_package, previous, packages['target'])
     for i, kind in enumerate(EDITORS):
@@ -92,6 +115,6 @@ def controls(root, previous, target, scratch):
 
 if __name__ == '__main__':
     if len(sys.argv) != 4:
-        sys.exit('usage: journey_controls.py KEEP_DIR PREVIOUS_DEB TARGET_DEB')
+        sys.exit('usage: journey_controls.py KEEP_DIR PREVIOUS_PACKAGE TARGET_PACKAGE')
     with tempfile.TemporaryDirectory() as work:
         controls(*(Path(arg) for arg in sys.argv[1:]), Path(work))

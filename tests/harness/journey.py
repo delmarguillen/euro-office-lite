@@ -1,4 +1,4 @@
-"""Linux editor journeys on the upgraded keep profile, before the next state reset."""
+"""Editor journeys on the upgraded keep profile, before the next state reset."""
 import json
 import os
 import secrets
@@ -6,9 +6,10 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from itertools import groupby
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
 
 from fetch_release import sha256_of
@@ -36,7 +37,7 @@ EXPECTED = {
 
 
 def read(path):
-    return json.loads(path.read_text(encoding='utf-8'))
+    return json.loads(path.read_text(encoding='utf-8-sig'))
 
 
 def verify_state(kind, token, state):
@@ -58,7 +59,7 @@ def check_lines(bitmap, rows, page_width, page_height):
     magic, size, pixels = bitmap.split(b'\n', 2)
     width, height = map(int, size.split())
     stride = (width + 7) // 8
-    require(magic == b'P4' and len(pixels) == height * stride, 'invalid monochrome render')
+    require(magic.rstrip(b'\r') == b'P4' and len(pixels) == height * stride, 'invalid monochrome render')
     ink = [y for y in range(height) if any(pixels[y*stride:(y+1)*stride])]
     bands = [[y for _, y in group] for _, group in groupby(enumerate(ink), lambda pair: pair[1]-pair[0])]
     require(len(bands) == len(rows), 'missing, overlapping or extra lines of ink')
@@ -75,10 +76,15 @@ def check_lines(bitmap, rows, page_width, page_height):
 
 def verify_pdf(kind, token, path):
     def poppler(command, *args):
-        return subprocess.check_output([command, *args], timeout=30)
+        return subprocess.check_output([command, *args], timeout=30, stderr=subprocess.DEVNULL)
+
+    def number(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise ValueError('invalid PDF coordinates') from None
 
     xml = poppler('pdftotext', '-bbox', path, '-')
-    path.with_suffix('.html').write_bytes(xml)
     pages = ET.fromstring(xml).findall('.//{*}page')
     require(len(pages) == 1, 'expected one PDF page')
     page, = pages
@@ -87,11 +93,11 @@ def verify_pdf(kind, token, path):
                 'xlsx': ['47', str(47 * 3 + 7), 'Ref' + token],
                 'pptx': ['Title', 'Edit' + token]}[kind]
     actual = [word.text for word in words]
-    require(actual == expected, f'wrong PDF text: {actual!r}')
-    w, h = (float(page.get(k)) for k in ('width', 'height'))
+    require(actual == expected, 'wrong PDF text')
+    w, h = (number(page.get(k)) for k in ('width', 'height'))
     boxes = []
     for word in words:
-        x, y, right, bottom = (float(word.get(k)) for k in ('xMin', 'yMin', 'xMax', 'yMax'))
+        x, y, right, bottom = (number(word.get(k)) for k in ('xMin', 'yMin', 'xMax', 'yMax'))
         require(0 < x < right < w and 0 < y < bottom < h, 'clipped PDF word')
         if kind == 'pptx':
             require(.1*w <= x < right <= .9*w and .3*h <= y < bottom <= .7*h,
@@ -106,16 +112,25 @@ def verify_pdf(kind, token, path):
     if kind == 'xlsx':
         require(all(abs((b[0]+b[2])/2 - center) < 25 for b, center in zip(boxes, (111, 233, 355))),
                 'unexpected spreadsheet columns')
-    bitmap = poppler('pdftoppm', '-singlefile', '-mono', '-r', '110', path)
+    mono = ('-singlefile', '-mono', '-r', '110', path)
+    if sys.platform == 'win32':
+        # Keep binary pixels out of the Windows text-mode stdout path.
+        with tempfile.TemporaryDirectory() as temp:
+            poppler('pdftoppm', *mono, Path(temp) / 'page')
+            bitmap = (Path(temp) / 'page.pbm').read_bytes()
+    else:
+        bitmap = poppler('pdftoppm', *mono)
     check_lines(bitmap, rows, w, h)
     fonts = poppler('pdffonts', path)
-    path.with_suffix('.fonts').write_bytes(fonts)
-    entries = fonts.decode().splitlines()[2:]
-    require(entries and all(line.split()[-5] == 'yes' for line in entries), 'font not embedded')
+    entries = fonts.splitlines()[2:]
+    require(entries and all(len(line.split()) >= 5 and line.split()[-5] == b'yes' for line in entries),
+            'font not embedded')
     if kind == 'docx':
-        require(any('Bold' in font for font in entries), 'missing bold PDF font')
+        require(any(b'Bold' in font for font in entries), 'missing bold PDF font')
     poppler('pdftoppm', '-singlefile', '-png', '-r', '110', path, path.with_suffix(''))
     require(path.with_suffix('.png').stat().st_size > 0, 'no PDF render')
+    path.with_suffix('.html').write_bytes(xml)
+    path.with_suffix('.fonts').write_bytes(fonts)
 
 
 def selection():
@@ -229,13 +244,15 @@ def record_cleanup(gui, folder, launch):
     return cleanup
 
 
-def exercise(folder, kind, token, target, rows):
+def exercise(folder, kind, token, target, rows, adapter=None):
     folder.mkdir()
     doc = folder / f'{kind}-{token}.{kind}'
     original = folder / ('original.' + kind)
     pid = None
 
     def gui(action, argument=token):
+        if adapter:
+            return adapter.action(action, doc, argument)
         if pid:
             process_matches(pid, doc, target)
         with (folder / 'actions.log').open('a') as stream:
@@ -262,9 +279,13 @@ def exercise(folder, kind, token, target, rows):
                     require(sha256_of(doc) == before, 'file changed before launch')
                     gui(step)
                     pid = int((folder / (step + '.pid')).read_text())
-                    process_matches(pid, doc, target)
-                    row.update(pid=pid, path=str(doc), sha256=sha256_of(doc),
-                               binary_sha256=binary_digest(pid, target))
+                    if adapter:
+                        digest = adapter.verify(pid, doc)
+                        row['executable'] = str(adapter.exe)
+                    else:
+                        process_matches(pid, doc, target)
+                        digest = binary_digest(pid, target)
+                    row.update(pid=pid, path=str(doc), sha256=sha256_of(doc), binary_sha256=digest)
                     require(row['sha256'] == before, 'changed while opening')
                     if step == 'open':
                         first = pid
@@ -284,7 +305,8 @@ def exercise(folder, kind, token, target, rows):
                     launch = 'open' if step == 'close' else 'reopen'
                     gui('close', launch)
                     row['exit'] = exit_status(folder, launch)
-                    require(not Path(f'/proc/{pid}').exists(), 'process still alive')
+                    if not adapter:
+                        require(not Path(f'/proc/{pid}').exists(), 'process still alive')
                     pid = None
                     require(sha256_of(doc) == saved, 'saved file changed at close')
                     verify_document(doc, token, True)
@@ -292,6 +314,9 @@ def exercise(folder, kind, token, target, rows):
                     if kind == 'pptx':
                         state = title_state(gui, token)
                         (folder / 'state.txt').write_text(state)
+                        gui('read', '')
+                    elif adapter:
+                        state = adapter.read_state(doc, kind, token)
                         gui('read', '')
                     else:
                         gui('read')
@@ -302,7 +327,10 @@ def exercise(folder, kind, token, target, rows):
                     pdf = folder / 'export.pdf'
                     require(not pdf.exists(), 'preexisting PDF')
                     gui('export')
-                    process_matches(pid, doc, target)
+                    if adapter:
+                        adapter.verify(pid, doc)
+                    else:
+                        process_matches(pid, doc, target)
                     verify_pdf(kind, token, pdf)
                     row.update(pid=pid, path=str(pdf), sha256=sha256_of(pdf),
                                render=sha256_of(folder / 'export.png'))
@@ -323,7 +351,9 @@ def exercise(folder, kind, token, target, rows):
                 row.update(sha256=digest, changed=digest != initial)
             except OSError:
                 row.update(sha256=None, changed=None)
-        if pid and Path(f'/proc/{pid}').exists():
+        if adapter:
+            row['cleanup'] = adapter.cleanup()
+        elif pid and Path(f'/proc/{pid}').exists():
             launch = 'reopen' if (folder / 'reopen.pid').exists() else 'open'
             if kind == 'pptx':
                 row['cleanup'] = record_cleanup(gui, folder, launch)
@@ -346,6 +376,14 @@ def audit_title(report, steps, token):
 def audit(directory, report, packages):
     require(report['round'] == 'keep' and report['packages'] == packages, 'wrong package evidence')
     require(set(report['editors']) == set(EDITORS), 'incomplete editor matrix')
+    windows = packages['target'].get('system') == 'windows'
+    if windows:
+        require(report.get('format_version') == REPORT_VERSION, 'wrong Windows report version')
+        require(report.get('source') in ('local-validation', 'upgrade'), 'unknown journey source')
+        if report['source'] == 'local-validation':
+            require(report['run'] == 'local', 'expected local validation')
+        else:
+            require(report['installed_exe'] == packages['target']['path'], 'wrong installed executable')
     for kind, item in report['editors'].items():
         rows = item['stages']
         require([row['step'] for row in rows] == list(STEPS), 'missing or duplicate stage')
@@ -358,10 +396,17 @@ def audit(directory, report, packages):
         saved = folder / f'{kind}-{token}.{kind}'
         require(all(steps[s]['path'] == steps['save']['path'] for s in ('input', 'open', 'reopen')),
                 'different document path')
-        require(Path(steps['save']['path']).name == saved.name, 'wrong input file')
+        path_type = PureWindowsPath if windows else Path
+        require(path_type(steps['save']['path']).name == saved.name, 'wrong input file')
+        if windows:
+            require(path_type(steps['save']['path']).is_absolute() and
+                    path_type(steps['save']['path']).with_name('export.pdf') == path_type(steps['export']['path']),
+                    'wrong export path')
         require(steps['open']['pid'] != steps['reopen']['pid'] == steps['read']['pid'] == steps['export']['pid'],
                 'wrong editor session')
         for launch, close in [('open', 'close'), ('reopen', 'finish')]:
+            if windows:
+                require(steps[launch]['executable'] == report['installed_exe'], 'wrong executable path')
             require(steps[launch]['binary_sha256'] == packages['target']['binary_sha256'], 'wrong binary')
             require(steps[launch]['pid'] == int((folder / (launch + '.pid')).read_text()), 'wrong process ID')
             require(steps[close]['exit'] == exit_status(folder, launch), 'wrong exit status')
@@ -380,13 +425,14 @@ def audit(directory, report, packages):
             verify_state(kind, token, steps['read']['state'])
 
 
-def main(root):
-    packages = verify_keep(root)
+def run_journeys(root, packages, adapter=None):
     directory = root / 'journeys'
     directory.mkdir()
     report = dict(format_version=REPORT_VERSION, sha=os.environ.get('GITHUB_SHA') or os.environ['HARNESS_PILOT_SHA'],
                   run=os.environ.get('GITHUB_RUN_ID', 'local'), attempt=os.environ.get('GITHUB_RUN_ATTEMPT', '1'),
                   packages=packages, round='keep', visual_review='pending', editors={})
+    if adapter:
+        report.update(source=adapter.source, installed_exe=str(adapter.exe))
     for kind in EDITORS:
         report['editors'][kind] = dict(token=secrets.token_hex(4),
                                        stages=[dict(step=s, expected=EXPECTED[s], outcome='not-run') for s in STEPS])
@@ -395,10 +441,14 @@ def main(root):
     for kind, item in report['editors'].items():
         print('journey', kind, flush=True)
         try:
-            exercise(directory / kind, kind, item['token'], packages['target'], item['stages'])
+            exercise(directory / kind, kind, item['token'], packages['target'], item['stages'], adapter)
         finally:
             path.write_text(json.dumps(report, indent=2))
     audit(directory, read(path), packages)
+
+
+def main(root):
+    run_journeys(root, verify_keep(root))
 
 
 if __name__ == '__main__':

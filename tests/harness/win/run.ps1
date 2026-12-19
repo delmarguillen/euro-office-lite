@@ -436,12 +436,17 @@ function Wait-StableFile([string]$path) {
 # Ctrl+S, then waits for the file to change or for a logged Markdown save.
 # Returns saved, save-not-written, save-failed, saved-unchanged or
 # not-in-foreground.
-function Save-Document($options, $run) {
+function Save-Document($options, $run, [switch]$StrictKeys) {
     if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
     Close-FeatureTip $run
     $run.LogLinesBefore = Get-LogLineCount $run.Log
     Start-InputWatch $run
-    Send-PageKeys $run 'ctrl+s'
+    try {
+        Send-PageKeys $run 'ctrl+s'
+    } catch {
+        if ($StrictKeys) { return 'save-key-failed' }
+        throw
+    }
     Stop-InputWatch $run 'save'
     $written = Wait-Until $options.SaveWait { Test-SaveWritten $run }
     if (-not $written) { return 'save-not-written' }
@@ -605,8 +610,11 @@ function Test-ExportEnded($run, [string]$pdf) {
 # format, Return opens the native Save As dialog with it, and the app takes
 # the format from the extension of the name typed there. Returns exported, or
 # the outcome of a case whose PDF was not written.
-function Save-AsPdf($run, [string]$pdf) {
-    if (Test-Path -LiteralPath $pdf) { Remove-Item -LiteralPath $pdf -Force }
+function Save-AsPdf($run, [string]$pdf, [switch]$Fresh) {
+    if (Test-Path -LiteralPath $pdf) {
+        if ($Fresh) { return 'export-existing' }
+        Remove-Item -LiteralPath $pdf -Force
+    }
     if (-not (Test-InputReady (Get-MainWindow $run.ProcessId))) { return 'not-in-foreground' }
     Send-PageKeys $run 'ctrl+shift+s'
     Start-Sleep -Seconds 1
