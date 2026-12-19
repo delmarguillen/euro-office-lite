@@ -11,8 +11,9 @@ function run(argv) {
     if (owned.length !== 1) throw new Error('expected one visible editor window');
     var box = owned[0].kCGWindowBounds;
     if (argv[1] === 'title') {
-        // The left slide strip and top toolbar offset the slide from the window center.
-        return Math.round(box.X + box.Width * 0.60) + ' ' + Math.round(box.Y + box.Height * 0.55);
+        // The toolbars and slide strip are fixed in points. Center the real title
+        // for both the 1024x684 and 1280x800 editor windows.
+        return Math.round(box.X + box.Width / 2 + 122) + ' ' + Math.round(box.Y + box.Height / 2 + 44);
     }
     return String(owned[0].kCGWindowNumber);
 }

@@ -1,4 +1,4 @@
-// click.js X Y [PID]: a left click at the point X Y of the screen, in
+// click.js X Y [PID [canvas]]: a left click at the point X Y of the screen, in
 // the coordinates center.applescript prints. Run with osascript -l JavaScript.
 //
 // The pointer moves there, then the button goes down and up, as events of the
@@ -19,20 +19,33 @@ var LEFT_BUTTON = 0;
 // kCGHIDEventTap
 var HID_TAP = 0;
 
-function post(type, point, pid) {
+function post(type, point, target) {
 	var event = $.CGEventCreateMouseEvent(null, type, point, LEFT_BUTTON);
-	if (pid) $.CGEventPostToPid(pid, event);
+	if (target) $.CGEventPostToPid(target, event);
 	else $.CGEventPost(HID_TAP, event);
 }
 
-// Quartz can list a full-screen overlay above every app window. Check the
-// foreground process and the first normal window under the point. With a PID
-// all events go directly to that process, never to a different overlay.
-function checkOwner(point, pid) {
+// Quartz lists noninteractive screen overlays above the slide. Check the
+// actual accessibility hit target as well as the frontmost app and window.
+function checkOwner(point, pid, canvas) {
 	ObjC.import('AppKit');
 	if ($.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !== pid) {
 		throw new Error('click point not owned by frontmost editor');
 	}
+	if (canvas) checkHitTarget(point, pid);
+	checkWindow(point, pid);
+}
+
+function checkHitTarget(point, pid) {
+	ObjC.import('ApplicationServices');
+	var element = Ref(), owner = Ref();
+	if ($.AXUIElementCopyElementAtPosition($.AXUIElementCreateSystemWide(), point.x, point.y, element) !== 0 ||
+		$.AXUIElementGetPid(element[0], owner) !== 0 || owner[0] !== pid) {
+		throw new Error('click point not owned by editor');
+	}
+}
+
+function checkWindow(point, pid) {
 	var windows = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(17, 0)));
 	for (var i = 0; i < windows.length; i++) {
 		var w = windows[i], box = w.kCGWindowBounds;
@@ -46,17 +59,20 @@ function checkOwner(point, pid) {
 
 function run(argv) {
 	var point = { x: Number(argv[0]), y: Number(argv[1]) };
-	if ((argv.length !== 2 && argv.length !== 3) || isNaN(point.x) || isNaN(point.y) ||
-		(argv.length === 3 && !/^[1-9][0-9]*$/.test(argv[2]))) {
-		throw new Error('usage: click.js X Y [PID]');
+	var canvas = argv.length === 4 && argv[3] === 'canvas';
+	if ((argv.length !== 2 && argv.length !== 3 && !canvas) || isNaN(point.x) || isNaN(point.y) ||
+		(argv.length >= 3 && !/^[1-9][0-9]*$/.test(argv[2]))) {
+		throw new Error('usage: click.js X Y [PID [canvas]]');
 	}
-	var pid = argv.length === 3 ? Number(argv[2]) : 0;
-	if (pid) checkOwner(point, pid);
-	post(MOUSE_MOVED, point, pid);
+	var pid = argv.length >= 3 ? Number(argv[2]) : 0;
+	// A process-only event does not put the caret inside the slide title.
+	var target = canvas ? 0 : pid;
+	if (pid) checkOwner(point, pid, canvas);
+	post(MOUSE_MOVED, point, target);
 	delay(0.2);
-	if (pid) checkOwner(point, pid);
-	post(LEFT_MOUSE_DOWN, point, pid);
+	if (pid) checkOwner(point, pid, canvas);
+	post(LEFT_MOUSE_DOWN, point, target);
 	delay(0.1);
-	post(LEFT_MOUSE_UP, point, pid);
+	post(LEFT_MOUSE_UP, point, target);
 	return 'clicked at ' + point.x + ' ' + point.y;
 }

@@ -149,15 +149,32 @@ const ObjC = {import() {}, castRefToObject: ref => ref.value, deepUnwrap: value 
 const box = {X: 0, Y: 0, Width: 100, Height: 100};
 const win = pid => ({kCGWindowOwnerPID: pid, kCGWindowBounds: box, kCGWindowLayer: 0, kCGWindowAlpha: 1});
 let overlay = {...win(22), kCGWindowLayer: 20};
+const Ref = () => [];
+let hitPid = 11, axError = 0;
+const hitElement = {};
 let events = [], windows = [overlay, win(11)];
 const $ = {CGEventCreateMouseEvent: (_, type) => type, CGEventPost: (_, event) => events.push(-event),
            CGEventPostToPid: (pid, event) => {assert.strictEqual(pid, 11); events.push(event);},
+           AXUIElementCreateSystemWide: () => ({}),
+           AXUIElementCopyElementAtPosition: (_, x, y, out) => {out[0] = hitElement; return axError;},
+           AXUIElementGetPid: (e, out) => {assert.strictEqual(e, hitElement); out[0] = hitPid; return 0;},
            NSWorkspace: {sharedWorkspace: {frontmostApplication: {processIdentifier: 11}}},
            CGWindowListCopyWindowInfo: () => ({value: windows})};
 let delay = () => {};
 // Load click.js
 run(['10', '20', '11']);
 assert.deepStrictEqual(events, [5, 1, 2]);
+events = [];
+run(['10', '20', '11', 'canvas']);
+assert.deepStrictEqual(events, [-5, -1, -2]);
+events = [];
+axError = -25200;
+assert.throws(() => run(['10', '20', '11', 'canvas']), /not owned/);
+assert.deepStrictEqual(events, []);
+axError = 0;
+delay = () => { hitPid = 22; };
+assert.throws(() => run(['10', '20', '11', 'canvas']), /not owned/);
+assert.deepStrictEqual(events, [-5]);
 events = [];
 delay = () => { windows = [win(22), win(11)]; };
 assert.throws(() => run(['10', '20', '11']), /not owned/);

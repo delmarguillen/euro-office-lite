@@ -93,7 +93,11 @@ case $action in
       point=$(osascript "$MAC_DIR/center.applescript" "$pid") || exit 10
     fi
     emit 'return true'
-    osascript -l JavaScript "$MAC_DIR/click.js" $point "$pid" >/dev/null || exit 10
+    if [[ $doc == *.pptx ]]; then
+      osascript -l JavaScript "$MAC_DIR/click.js" $point "$pid" canvas >/dev/null || exit 10
+    else
+      osascript -l JavaScript "$MAC_DIR/click.js" $point "$pid" >/dev/null || exit 10
+    fi
     sleep 0.5
     if [[ $doc == *.xlsx ]]; then
       key ctrl+Home
