@@ -1,4 +1,4 @@
-"""Linux x64 pilot on the upgraded keep profile, before the next state reset."""
+"""Linux editor journeys on the upgraded keep profile, before the next state reset."""
 import json
 import os
 import secrets
@@ -117,13 +117,15 @@ def verify_pdf(kind, token, path):
 
 
 def selection():
-    require(os.environ['HARNESS_MODE'] == 'release' and os.environ['HARNESS_ARCH'] == 'x86_64'
-            and sys.platform == 'linux' and os.uname().machine == 'x86_64', 'not the Linux x64 pilot')
+    arch = os.environ['HARNESS_ARCH']
+    require(os.environ['HARNESS_MODE'] == 'release' and sys.platform == 'linux'
+            and arch in ('x86_64', 'aarch64') and os.uname().machine == arch,
+            'editor journeys require native Linux release packages')
     manifest = json.loads(os.environ['HARNESS_MANIFEST'])
     validate('linux', TAGS, manifest)
     require(os.environ['HARNESS_RELEASE'] == TAGS['target'] and
             os.environ['HARNESS_PREVIOUS'] == TAGS['previous'], 'wrong pilot release pair')
-    return manifest['x86_64']
+    return manifest[arch]
 
 
 def preflight(previous, target):
@@ -141,7 +143,7 @@ def verify_keep(root):
         tag = TAGS[role]
         data = read(Path(os.environ['RUNNER_TEMP']) / f'official-{role}.json')
         require(all(data.get(k) == v for k, v in selected[role].items()), 'manifest mismatch')
-        require(data['system'] == 'linux' and data['arch'] == 'x86_64' and data['role'] == role
+        require(data['system'] == 'linux' and data['arch'] == os.environ['HARNESS_ARCH'] and data['role'] == role
                 and data['version'] == tag[1:] and data['path'] == '/usr/bin/euro-office-lite'
                 and data['tag'] == tag and result[key] == data['name']
                 and result[key + '_binary_sha256'] == data['binary_sha256'], 'wrong upgrade identity')

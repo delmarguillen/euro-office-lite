@@ -537,8 +537,11 @@ upgrade_main() {
   local round
   parse_upgrade_args "$@"
   if [ "${HARNESS_JOURNEYS:-}" = 1 ]; then
-    [ "$HARNESS_PLATFORM/${HARNESS_ARCH:-}/${HARNESS_MODE:-}" = linux/x86_64/release ] ||
-      die "editor journeys require official Linux x64 packages"
+    case "$HARNESS_PLATFORM/${HARNESS_ARCH:-}/${HARNESS_MODE:-}" in
+      linux/x86_64/release|linux/aarch64/release) ;;
+      *) die "editor journeys require official Linux x64 or ARM64 packages" ;;
+    esac
+    [ "$(uname -m)" = "$HARNESS_ARCH" ] || die "editor journeys require the native architecture"
     [[ " $ROUNDS " == *" keep "* ]] || die "editor journeys require keep"
     for tool in pdftotext pdffonts pdftoppm import; do
       command -v "$tool" >/dev/null || die "editor journeys need $tool"

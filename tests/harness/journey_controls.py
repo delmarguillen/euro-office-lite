@@ -1,13 +1,15 @@
 """Replay a successful keep report and exercise negative controls on isolated copies."""
 import copy
+import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from journey import EDITORS, audit, read, verify_document, verify_pdf, verify_state
+from journey import EDITORS, TAGS, audit, read, verify_document, verify_pdf, verify_state
 from journey_files import require
 from release_identity import verify_package
+from release_plan import filename
 from release_results import validate_round
 
 
@@ -22,15 +24,29 @@ def reject(label, expected, check, *args):
     raise ValueError(f'negative control unexpectedly passed: {label}')
 
 
+def verify_replay(result, packages, previous, target, *, local=False):
+    validate_round('keep', result)
+    # An archived local run can be replayed on another machine without an installed app.
+    arch = os.environ.get('HARNESS_ARCH', packages['target']['arch'])
+    require(arch in ('x86_64', 'aarch64'), 'unsupported replay architecture')
+    for role, key, path in [('previous', 'from', previous), ('target', 'to', target)]:
+        entry = packages[role]
+        require(entry['system'] == 'linux' and entry['arch'] == arch, 'wrong replay architecture')
+        require(entry['role'] == role and entry['tag'] == TAGS[role], 'unexpected release')
+        require(result[key] == entry['name'] == filename('linux', arch, TAGS[role]), 'wrong keep package')
+        require(result[key + '_binary_sha256'] == entry['binary_sha256'], 'wrong keep binary')
+        verify_package(path, entry)
+    if not local or 'official' in result or 'coverage_errors' in result:
+        require(result.get('official') == packages, 'wrong official packages')
+        require(result.get('coverage_errors') == [], 'incomplete official coverage')
+
+
 def controls(root, previous, target, scratch):
     directory = root / 'journeys'
     report = read(directory / 'results.json')
     packages = report['packages']
-    validate_round('keep', read(root / 'upgrade.json'))
-    verify_package(previous, packages['previous'])
-    verify_package(target, packages['target'])
-    require(packages['previous']['tag'] == 'v0.18.15-alpha' and
-            packages['target']['tag'] == 'v0.18.16-alpha', 'unexpected releases')
+    verify_replay(read(root / 'upgrade.json'), packages, previous, target,
+                  local=report.get('run') == 'local')
     audit(directory, report, packages)
     reject('previous as target', 'unexpected package name', verify_package, previous, packages['target'])
     for i, kind in enumerate(EDITORS):
