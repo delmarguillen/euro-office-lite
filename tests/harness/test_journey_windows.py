@@ -23,6 +23,8 @@ DIGESTS = {'x86_64': {'previous': 'a'*64, 'target': 'b'*64},
 
 class WindowsJourneyTest(unittest.TestCase):
     def setUp(self):
+        major = int(journey.TAGS['target'][1:].split('.')[0])
+        self.other_target = f'v{major + 1}.0.0-alpha'
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -37,7 +39,7 @@ class WindowsJourneyTest(unittest.TestCase):
                                             sha256=sha256_of(path))
         self.manifest = manifest
         env = dict(HARNESS_JOURNEYS='1', HARNESS_MODE='release',
-                   HARNESS_PAGE_INPUT='cdp', HARNESS_RELEASE='v0.18.16-alpha', HARNESS_PREVIOUS='v0.18.15-alpha',
+                   HARNESS_PAGE_INPUT='cdp', HARNESS_RELEASE=journey.TAGS['target'], HARNESS_PREVIOUS=journey.TAGS['previous'],
                    HARNESS_MANIFEST=json.dumps(manifest), RUNNER_TEMP=temp.name)
         kernel = Mock()
         kernel.IsWow64Process2.side_effect = self.wow64
@@ -128,7 +130,7 @@ class WindowsJourneyTest(unittest.TestCase):
     def test_preflight_requires_native_release_cdp_and_opt_in(self):
         for key, value in [('HARNESS_MODE', 'build'), ('HARNESS_ARCH', 'aarch64'), ('RUNNER_ARCH', 'ARM64'),
                            ('HARNESS_PAGE_INPUT', 'keys'), ('HARNESS_JOURNEYS', '0'), ('HARNESS_PACKAGE', 'msix'),
-                           ('HARNESS_PREVIOUS', 'v0.18.6-alpha'), ('HARNESS_RELEASE', 'v0.18.17-alpha')]:
+                           ('HARNESS_PREVIOUS', journey.TAGS['target']), ('HARNESS_RELEASE', self.other_target)]:
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                 win.preflight(*self.files)
         with patch('journey_windows.sys', platform='linux'), self.assertRaisesRegex(ValueError, 'native'):

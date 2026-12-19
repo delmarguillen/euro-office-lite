@@ -6,6 +6,8 @@ run.json (gh run view with jobs, identity, status and timestamps), artifacts.jso
 named after its artifact. Check the ZIP size and SHA-256 against the API before
 unpacking. Record hashes.json as an array of {name, sha256, bytes} for extracted
 files, with slash paths relative to the system directory and lowercase digests.
+Set HARNESS_PREVIOUS and HARNESS_RELEASE to the expected published tags before
+replay. Without either variable only the original .15 to .16 archive is supported.
 The replay needs Poppler on PATH. A zero exit still requires visual review.
 Require a common revision by default. For independently reviewed platform-only
 changes, supply the trusted expected full SHA for each system as a JSON object.

@@ -43,6 +43,36 @@ def release(repo, tag):
 
 
 class ReleasePlanTest(unittest.TestCase):
+    def test_verification_requires_two_ordered_official_inputs(self):
+        for env in ({"HARNESS_MODE": "release"}, {"HARNESS_JOBS": "verify"}, {"HARNESS_MANIFEST": "{}"},
+                    {"HARNESS_JOURNEYS": "1"}, {"HARNESS_PREVIOUS": PREVIOUS},
+                    {"HARNESS_RELEASE": TARGET}, dict(OFFICIAL, HARNESS_RELEASE=PREVIOUS),
+                    dict(OFFICIAL, HARNESS_PREVIOUS="v0.19.0-alpha"),
+                    dict(OFFICIAL, HARNESS_RELEASE="v0.19.0-rc1")):
+            with self.subTest(env=env), self.assertRaises(ValueError):
+                selector.verification_tags(env)
+
+    def test_standalone_replay_under_ci(self):
+        import subprocess
+        import sys
+        env = {k: v for k, v in os.environ.items() if not k.startswith("HARNESS_")}
+        env.update(CI="true", GITHUB_ACTIONS="true")
+        probe = ("import release_matrix as m; "
+                 "assert m.TAGS == dict(previous='v0.18.15-alpha', target='v0.18.16-alpha'); "
+                 "assert m.font_generation.VERSIONS == ('0.18.15-alpha', '0.18.16-alpha')")
+        subprocess.run([sys.executable, '-B', '-c', probe], env=env, cwd=Path(__file__).parent,
+                       check=True, timeout=10)
+
+    def test_future_verification_and_f1_share_the_selected_tags(self):
+        import subprocess
+        import sys
+        probe = ("import journey, font_generation; "
+                 "assert journey.TAGS == dict(previous='v0.18.16-alpha', target='v0.19.0-alpha'); "
+                 "assert font_generation.VERSIONS == ('0.18.16-alpha', '0.19.0-alpha')")
+        env = dict(os.environ, HARNESS_PREVIOUS=TARGET, HARNESS_RELEASE='v0.19.0-alpha')
+        subprocess.run([sys.executable, '-B', '-c', probe], env=env, cwd=Path(__file__).parent,
+                       check=True, timeout=10)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

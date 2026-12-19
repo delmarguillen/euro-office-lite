@@ -17,14 +17,14 @@ from xml.etree import ElementTree as ET
 from fetch_release import sha256_of
 from journey_files import make_document, verify_document, require
 from release_identity import verify_package
-from release_plan import validate
+from release_plan import validate, verification_tags
 from release_results import validate_round
 
 HERE = Path(__file__).resolve().parent
 REPORT_VERSION = 2
 EDITORS = ('docx', 'xlsx', 'pptx')
 STEPS = ('input', 'open', 'edit', 'save', 'close', 'reopen', 'read', 'export', 'finish')
-TAGS = {'previous': 'v0.18.15-alpha', 'target': 'v0.18.16-alpha'}
+TAGS = verification_tags(os.environ)
 EXPECTED = {
     'input': 'original matches fixture',
     'open': 'verified executable opens original',

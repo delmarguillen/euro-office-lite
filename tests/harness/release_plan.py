@@ -36,6 +36,16 @@ def release_tags(env):
     return {"previous": previous, "target": target}
 
 
+def verification_tags(env):
+    """Pin the requested pair independently of the downloaded artifacts."""
+    official = (env.get("HARNESS_MODE") == "release" or env.get("HARNESS_JOURNEYS") == "1"
+                or env.get("HARNESS_JOBS") in ("pilot", "verify") or bool(env.get("HARNESS_MANIFEST")))
+    if official or "HARNESS_PREVIOUS" in env or "HARNESS_RELEASE" in env:
+        return release_tags(env)
+    # CI alone can run standalone tests or replay the original offline archive.
+    return {"previous": "v0.18.15-alpha", "target": "v0.18.16-alpha"}
+
+
 def filename(system, arch, tag):
     return f"Euro-Office-Lite_{tag[1:]}_{SUFFIXES[system][arch]}"
 

@@ -14,14 +14,16 @@ from release_results import CHECKS
 
 class JourneyArchTest(unittest.TestCase):
     def setUp(self):
+        major = int(journey.TAGS['target'][1:].split('.')[0])
+        self.other_target = f'v{major + 1}.0.0-alpha'
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.manifest = {}
         for index, (arch, deb) in enumerate([('x86_64', 'amd64'), ('aarch64', 'arm64')]):
             self.manifest[arch] = {}
-            for role, number in [('previous', 15), ('target', 16)]:
-                version = f'0.18.{number}-alpha'
+            for number, (role, tag) in enumerate(journey.TAGS.items(), 15):
+                version = tag[1:]
                 path = self.root / f'Euro-Office-Lite_{version}_{deb}.deb'
                 path.write_bytes(path.name.encode())
                 self.manifest[arch][role] = dict(
@@ -29,7 +31,7 @@ class JourneyArchTest(unittest.TestCase):
                     release_id=number, asset_id=10 * number + index,
                     size=path.stat().st_size, sha256=sha256_of(path))
         env = dict(HARNESS_MODE='release', HARNESS_ARCH='aarch64', RUNNER_TEMP=folder.name,
-                   HARNESS_PREVIOUS='v0.18.15-alpha', HARNESS_RELEASE='v0.18.16-alpha',
+                   HARNESS_PREVIOUS=journey.TAGS['previous'], HARNESS_RELEASE=journey.TAGS['target'],
                    HARNESS_MANIFEST=json.dumps(self.manifest))
         for change in (patch.dict(os.environ, env), patch('journey.sys.platform', 'linux')):
             change.start()
@@ -79,8 +81,8 @@ class JourneyArchTest(unittest.TestCase):
                 journey.selection()
 
     def test_wrong_mode_or_release(self):
-        for key, value in [('HARNESS_MODE', 'build'), ('HARNESS_PREVIOUS', 'v0.18.6-alpha'),
-                           ('HARNESS_RELEASE', 'v0.18.17-alpha')]:
+        for key, value in [('HARNESS_MODE', 'build'), ('HARNESS_PREVIOUS', journey.TAGS['target']),
+                           ('HARNESS_RELEASE', self.other_target)]:
             with self.subTest(key=key), patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
                 journey.selection()
 

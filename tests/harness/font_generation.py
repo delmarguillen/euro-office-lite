@@ -8,9 +8,10 @@ import subprocess
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from journey_files import require
+from release_plan import verification_tags
 
 APP_ID = 'org.euro-office.lite'
-VERSIONS = ('0.18.15-alpha', '0.18.16-alpha')
+VERSIONS = tuple(tag[1:] for tag in verification_tags(os.environ).values())
 PROOFS = {'linux': 'flock+proc-fdinfo', 'macos': 'flock+lsof', 'windows': 'sharing-violation+restart-manager'}
 # fallback_fonts.rs::ALL, in marker order, pinned to the fonts bundled in both releases.
 FALLBACK = {'EOLiteSigns.ttf': (170404, '17f4b6f02c63be10'), 'EOLiteEmoji.ttf': (730908, '04e6a225fefbf197')}

@@ -37,6 +37,8 @@ def png(value=0, *, width=900, height=600, rows=600, mode=0):
 
 class MacContract(unittest.TestCase):
     def setUp(self):
+        major = int(journey.TAGS['target'][1:].split('.')[0])
+        self.other_target = f'v{major + 1}.0.0-alpha'
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
@@ -50,7 +52,7 @@ class MacContract(unittest.TestCase):
                                                   asset_id=10*number+i, size=path.stat().st_size,
                                                   sha256=sha256_of(path))
         env = dict(HARNESS_MODE='release', HARNESS_SYSTEM='macos', HARNESS_JOURNEYS='1',
-                   HARNESS_PREVIOUS='v0.18.15-alpha', HARNESS_RELEASE='v0.18.16-alpha',
+                   HARNESS_PREVIOUS=journey.TAGS['previous'], HARNESS_RELEASE=journey.TAGS['target'],
                    HARNESS_MANIFEST=json.dumps(self.manifest), RUNNER_TEMP=work.name,
                    GITHUB_SHA='a'*40, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1')
         context = patch.dict(os.environ, env, clear=True)
@@ -98,7 +100,8 @@ class MacContract(unittest.TestCase):
                     mac.preflight(*reversed(self.files))
                 signed.assert_not_called()
                 for key, wrong in [('HARNESS_JOURNEYS', '0'), ('RUNNER_ARCH', 'other'), ('HARNESS_MODE', 'build'),
-                                   ('HARNESS_PREVIOUS', 'v0.18.6-alpha'), ('HARNESS_MAC_APP', '/tmp/other')]:
+                                   ('HARNESS_PREVIOUS', journey.TAGS['target']), ('HARNESS_RELEASE', self.other_target),
+                                   ('HARNESS_MAC_APP', '/tmp/other')]:
                     with patch.dict(os.environ, {key: wrong}), self.assertRaises(ValueError):
                         mac.preflight(*self.files)
                 self.files[1].write_bytes(b'x' * self.files[1].stat().st_size)
@@ -222,7 +225,7 @@ assert.deepStrictEqual(events, [-5, -1, -2]);
         app = self.root / 'Lite.app'
         exe = app / 'Contents/MacOS/euro-office-lite'
         exe.parent.mkdir(parents=True)
-        info = dict(CFBundleIdentifier=dmg.IDENTIFIER, CFBundleShortVersionString='0.18.16-alpha',
+        info = dict(CFBundleIdentifier=dmg.IDENTIFIER, CFBundleShortVersionString=journey.TAGS['target'][1:],
                     CFBundleExecutable=exe.name)
         (app / 'Contents/Info.plist').write_bytes(plistlib.dumps(info))
         for arch, (_, code) in ARCHES.items():
@@ -236,7 +239,7 @@ assert.deepStrictEqual(events, [-5, -1, -2]);
                 self.assertTrue(verify.call_args.kwargs['check'])
             other = 'aarch64' if arch == 'x86_64' else 'x86_64'
             for key, wrong in [('arch', other), ('binary_sha256', '0'*64), ('signature', 'unsigned'),
-                               ('path', '/tmp/' + exe.name), ('version', '0.18.15-alpha')]:
+                               ('path', '/tmp/' + exe.name), ('version', journey.TAGS['previous'][1:])]:
                 with self.subTest(key=key), self.assertRaises(ValueError):
                     dmg.check_bundle(app, dict(entry, **{key: wrong}))
 

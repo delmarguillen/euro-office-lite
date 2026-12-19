@@ -44,7 +44,7 @@ on:
         default: all
         type: string
       jobs:
-        description: "Official .15 to .16: pilot upgrades one architecture with editor journeys. Verify runs all cases, upgrades, journeys and Carlito on both."
+        description: "For two published releases, pilot upgrades one architecture with editor journeys. Verify runs all cases, upgrades, journeys and Carlito on both."
         required: false
         default: all
         type: choice
@@ -106,8 +106,8 @@ jobs:
             echo "Only jobs=pilot accepts a pilot architecture of x86_64 or aarch64"
             exit 1
           fi
-          if [[ -n "$BUILD" || "$PREVIOUS" != v0.18.15-alpha || "$TARGET" != v0.18.16-alpha ]]; then
-            echo "Pilot and verification require v0.18.15-alpha to v0.18.16-alpha without a build run"
+          if [[ -n "$BUILD" || -z "$PREVIOUS" || -z "$TARGET" ]]; then
+            echo "Pilot and verification require previous_release and release without a build run"
             exit 1
           fi
       - name: Resolve both architectures once
