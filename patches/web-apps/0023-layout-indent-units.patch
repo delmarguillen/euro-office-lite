@@ -1,0 +1,23 @@
+Origin: own (use paragraph measurements for Layout indents at startup and after changing units)
+diff --git a/apps/documenteditor/main/app/controller/PageLayout.js b/apps/documenteditor/main/app/controller/PageLayout.js
+index ae6855b..03787e2 100644
+--- a/apps/documenteditor/main/app/controller/PageLayout.js
++++ b/apps/documenteditor/main/app/controller/PageLayout.js
+@@ -328,9 +328,17 @@ define([
+                 }
+                 this.toolbar.numSpacingBefore.setValue(display(this._state.LineSpacingBefore), true);
+                 this.toolbar.numSpacingAfter.setValue(display(this._state.LineSpacingAfter), true);
++                function indent(value) {
++                    return value == null ? '' : Common.Utils.Metric.fnRecalcFromMM(value);
++                }
++                this.toolbar.numIndentsLeft.setValue(indent(this._state.LeftIndent), true);
++                this.toolbar.numIndentsRight.setValue(indent(this._state.RightIndent), true);
+             },
+             ChangeSettingsPara: function(prop) {
+                 // Selection can arrive before the toolbar initializes its units.
++                var indentUnit = Common.Utils.Metric.getCurrentMetricName();
++                this.toolbar.numIndentsLeft.setDefaultUnit(indentUnit);
++                this.toolbar.numIndentsRight.setDefaultUnit(indentUnit);
+                 var spacingUnit = Common.Utils.Metric.getSpacingMetricName();
+                 this.toolbar.numSpacingBefore.setDefaultUnit(spacingUnit);
+                 this.toolbar.numSpacingAfter.setDefaultUnit(spacingUnit);
