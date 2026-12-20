@@ -1173,6 +1173,42 @@ probe_document() {
   probe_page "$dir"
 }
 
+# Only the disposable Linux layout profile is allowed to persist units.
+probe_layout_on_reopen() {
+  local first_pid=$1 doc=$2 before=$3 dir log_file window closed
+  dir=$(dirname "$doc")
+  log_file=$dir/reopen.log
+  OBSERVED=layout-focus-lost
+  window=$(main_window "$first_pid") || return 0
+  [ -n "$window" ] && [ "$(x xdotool getactivewindow)" = "$window" ] || return 0
+  run_do do "$dir" || return 0
+  OBSERVED=layout-close-failed
+  closed=$(close_app "$first_pid")
+  # Do not close the original pid again if the second launch fails.
+  layout_first_closed=true
+  [ "$closed" = closed ] || return 0
+  OBSERVED=layout-file-changed
+  file_changed "$doc" "$before" && return 0
+  OBSERVED=layout-reopen-failed
+  if ! RESTARTED_PID=$(launch_app "$doc" "$log_file"); then
+    RESTARTED_PID=$(app_pids | head -1)
+    return 0
+  fi
+  [ "$(wait_open "$log_file" 120)" = ready ] || return 0
+  sleep 3
+  OBSERVED=layout-focus-lost
+  window=$(main_window "$RESTARTED_PID") || return 0
+  [ -n "$window" ] && [ "$(x xdotool getactivewindow)" = "$window" ] || return 0
+  run_do do_after_restart "$dir" || return 0
+  probe_page "$dir"
+  [ "$OBSERVED" != probe-failed ] || OBSERVED=layout-controls-unavailable
+  if [ "$(x xdotool getactivewindow)" != "$window" ]; then
+    OBSERVED=layout-focus-lost
+  elif file_changed "$doc" "$before"; then
+    OBSERVED=layout-file-changed
+  fi
+}
+
 # refused-probe: the open was refused with its dialog and the file is as it
 # was. With the dialog closed, the probe says what the page shows.
 probe_after_rejection() {
@@ -1727,6 +1763,10 @@ observe_open_document() {
     print_document "$pid" "$(dirname "$doc")" "$log_file"
     return
   fi
+  if [ "$action" = layout-on-reopen ]; then
+    probe_layout_on_reopen "$pid" "$doc" "$sha_before"
+    return
+  fi
   if [ "$action" = open-probe ]; then
     probe_document "$pid" "$(dirname "$doc")"
     return
@@ -1801,7 +1841,7 @@ record_skipped() {
 
 run_case() {
   local name=$1 started=$SECONDS expected dir source doc sha_before pid state ok shot="" reason
-  local launch_file app_log
+  local launch_file app_log profile="" layout_first_closed=false
   OBSERVED=""
   DETAIL=""
   RESTARTED_PID=""
@@ -1842,6 +1882,15 @@ run_case() {
   # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
   wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
+  if [ "$(case_value action)" = layout-on-reopen ]; then
+    if [ "$HARNESS_PLATFORM" != linux ] || ! profile=$(mktemp -d "${TMPDIR:-/tmp}/eol-layout.XXXXXXXX"); then
+      OBSERVED=layout-profile-unavailable
+      record_case "$name" false "$expected" "" $(( SECONDS - started ))
+      return
+    fi
+    LAUNCH_ENV+=("HOME=$profile" "XDG_DATA_HOME=$profile/data" "XDG_CONFIG_HOME=$profile/config"
+                 "XDG_CACHE_HOME=$profile/cache" "XDG_STATE_HOME=$profile/state")
+  fi
   # A case with the fake portal starts the app on the bus of that portal.
   LAUNCH_BUS=(dbus-run-session --)
   if case_uses_portal; then
@@ -1891,6 +1940,7 @@ run_case() {
     esac
   fi
   # A case that started the app again leaves that one to close.
+  $layout_first_closed && pid=""
   [ -n "$RESTARTED_PID" ] && pid=$RESTARTED_PID
   ok=false
   [ "$OBSERVED" = "$expected" ] && ok=true
@@ -1911,7 +1961,21 @@ run_case() {
   if case_uses_portal || case_sets_user_files; then
     put_back_user_files "$dir"
   fi
-  clear_new_recovery
+  if [ -n "$profile" ]; then
+    if file_changed "$doc" "$sha_before"; then
+      OBSERVED=layout-file-changed
+      ok=false
+    elif [ "$ok" = true ] && [ "${closed:-}" != closed ]; then
+      OBSERVED=layout-close-failed
+      ok=false
+    elif [ "$ok" = true ] && { [ -z "$shot" ] || [ ! -s "$OUT/$shot" ]; }; then
+      OBSERVED=layout-screenshot-unavailable
+      ok=false
+    fi
+    rm -rf -- "$profile"
+  else
+    clear_new_recovery
+  fi
   record_case "$name" "$ok" "$expected" "$shot" $(( SECONDS - started ))
 }
 

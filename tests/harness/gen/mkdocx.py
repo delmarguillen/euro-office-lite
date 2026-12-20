@@ -1,6 +1,5 @@
-# mkdocx.py OUT PARAGRAPHS [DAMAGE]: a minimal DOCX whose paragraph i reads
-# "Paragraph i: ...". DAMAGE leaves the package whole and word/document.xml
-# cut (it ends inside paragraph 1), text (plain text, no XML) or missing.
+# mkdocx.py OUT PARAGRAPHS [VARIANT]: a minimal DOCX, optionally with
+# layout measurements or a cut, non-XML or missing main part.
 import sys
 import zipfile
 
@@ -20,13 +19,17 @@ RELS = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </Relationships>'''
 
 
-def paragraph(i):
+def paragraph(i, variant):
     text = f'Paragraph {i}: the quick brown fox jumps over the lazy dog.'
-    return f'<w:p><w:r><w:t>{text}</w:t></w:r></w:p>'
+    props = ''
+    if variant == 'layout':
+        props = ('<w:pPr><w:spacing w:before="120" w:after="240" w:line="240" w:lineRule="atLeast"/>'
+                 '<w:ind w:left="720" w:right="360" w:firstLine="0"/></w:pPr>')
+    return f'<w:p>{props}<w:r><w:t>{text}</w:t></w:r></w:p>'
 
 
-def document(count):
-    body = ''.join(paragraph(i) for i in range(count))
+def document(count, variant):
+    body = ''.join(paragraph(i, variant) for i in range(count))
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             f'<w:body>{body}<w:sectPr/></w:body></w:document>')
@@ -48,8 +51,8 @@ def add(z, name, text):
 
 
 out, count = sys.argv[1], int(sys.argv[2])
-damage = sys.argv[3] if len(sys.argv) > 3 else ''
-main_part = damaged(document(count), damage)
+variant = sys.argv[3] if len(sys.argv) > 3 else ''
+main_part = damaged(document(count, variant), variant)
 with zipfile.ZipFile(out, 'w') as z:
     add(z, '[Content_Types].xml', CONTENT_TYPES)
     add(z, '_rels/.rels', RELS)

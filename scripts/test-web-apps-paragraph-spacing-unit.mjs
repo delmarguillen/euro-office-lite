@@ -593,6 +593,8 @@ function selectUnit(unit) {
   same('preference retained', patched('stored["de-settings-spacing-pt"]'), '1');
 }
 selectUnit(PT);
+same('Layout converts indents from the paragraph, not rounded centimeters',
+  patched('[toolbar.numIndentsLeft.getValue(), toolbar.numIndentsRight.getValue()]'), ['36 pt', '18 pt']);
 selectUnit(INCH);
 same('spacing stays in pt, indents in inches', patched('fieldsOf(panel)'), SPLITS[1].shown);
 applySetting('settings.chSpacingPt.setValue(false)');
@@ -610,6 +612,21 @@ patched(`
 `);
 const reopened = patched('fieldsOf(toolbar)');
 same('Layout handles a selection before delayed unit setup', [reopened.before, reopened.after], ['6 pt', '12 pt']);
+
+for (const [unit, expected] of [[INCH, ['0.5 "', '0.25 "']], [PT, ['36 pt', '18 pt']]]) {
+  startIn(patched, { 'de-settings-unit': String(unit), 'de-settings-spacing-pt': '1' });
+  patched(`
+    toolbar.numIndentsLeft.setDefaultUnit('cm');
+    toolbar.numIndentsRight.setDefaultUnit('cm');
+    newParagraph(${JSON.stringify(PARAGRAPH)});
+    refresh();
+    toolbar.updateMetricUnit();
+  `);
+  const shown = patched('fieldsOf(toolbar)');
+  same('Layout indents before delayed setup in ' + UNIT_NAMES[unit], [shown.left, shown.right], expected);
+  same('Delayed setup keeps the paragraph intact in ' + UNIT_NAMES[unit],
+    twipsOf(patched('save()')), { ...PARAGRAPH, rule: EXACT });
+}
 
 for (const unit of [CM, INCH]) {
   startIn(patched, { 'de-settings-unit': String(unit) });
@@ -637,6 +654,7 @@ for (const rule of [LEAST, EXACT]) {
   for (const points of [6, 9.15, 12, 14, 14.5, 15, 18.75, 24, 36]) {
     const saved = editIn(patched, 'panel', { line: String(points) }, rule).twips;
     same(`rule ${rule}, ${points} pt in Editor.bin`, saved.line, Math.round(points * 20));
+    same(`stored line rule for ${points} pt, expected ${rule}`, saved.rule, rule);
   }
 }
 
@@ -646,6 +664,7 @@ if (process.argv[4]) {
   for (const rule of [LEAST, EXACT]) {
     const saved = legacy(`newParagraph(${JSON.stringify(PARAGRAPH)}, ${rule}); refresh(); save()`);
     const initial = twipsOf(saved);
+    same('legacy binary keeps its input rule ' + rule, initial.rule, rule);
     startIn(patched, { 'de-settings-unit': String(CM) });
     patched(`
       doc.RemoveFromContent(0, doc.GetElementsCount(), false);

@@ -1,0 +1,16 @@
+description = "DOCX: reopen with point indents and point spacing, then read the Layout fields"
+generate = "mkdocx.py 1 layout"
+input = "layout.docx"
+input_sha256 = "796df25f93ff64fcfd0945a00ddeee073a910a1284952f6e077ca4f6153177a0"
+platforms = "linux"
+action = "layout-on-reopen"
+do = "word-layout.js seed pt"
+do_after_restart = "word-layout.js show pt"
+probe = "word-layout.js read pt"
+probe_seconds = "5"
+match_1 = '^numIndentsLeft=36$'
+match_2 = '^numIndentsRight=18$'
+match_3 = '^numSpacingBefore=6$'
+match_4 = '^numSpacingAfter=12$'
+expect = "state-as-expected"
+screenshot = "always"
