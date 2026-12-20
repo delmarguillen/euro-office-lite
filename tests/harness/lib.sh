@@ -178,10 +178,10 @@ close_feature_tip() {
   log "no Got it tip in the window"
 }
 
-# focus_document PID: brings the editor window up and clicks in its middle.
+# focus_document PID [WINDOW]: brings the editor window up and clicks in its middle.
 focus_document() {
-  local w
-  w=$(main_window "$1")
+  local w=${2:-}
+  [ -n "$w" ] || w=$(main_window "$1") || return 1
   x xdotool windowactivate --sync "$w"
   sleep 0.5
   close_feature_tip "$1"

@@ -277,6 +277,63 @@ edit_document() {
   sleep 1
 }
 
+# Keep an inspector timeout separate from a missing or unexpected edit.
+pptx_probe() {
+  probe_expression "$HERE/probes/pptx-save.js" "$1" "$(case_value type)" |
+    python3 -I "$HERE/evaluate.py" --bounded "$HARNESS_INSPECT" "$HARNESS_INSPECT_PORT" /dev/stdin
+}
+
+pptx_state() {
+  local value status=0
+  value=$(pptx_probe "$1" 2>/dev/null) || status=$?
+  if [ "$status" = 124 ]; then
+    echo timeout
+  elif [ "$status" = 0 ] && [[ $value =~ ^(complete|partial|unchanged|other)\ (focused|blurred)\ (armed|seen|missing)$ ]]; then
+    echo "$value"
+  else
+    echo unavailable
+  fi
+}
+
+pptx_focused() {
+  local pid=$1 window=$2
+  [[ $window =~ ^[1-9][0-9]*$ ]] &&
+    [ "$(x xdotool getwindowpid "$window")" = "$pid" ] &&
+    [ "$(x xdotool getactivewindow)" = "$window" ]
+}
+
+# Only the Linux text-box fixture. Never retry a key or save a partial edit.
+pptx_edit_save() {
+  local pid=$1 doc=$2 source=$3 before=$4 app_log=$5 state started=no status=0 window
+  OBSERVED=edit-focus-lost
+  window=$(main_window "$pid") || return 1
+  [[ $window =~ ^[1-9][0-9]*$ ]] || return 1
+  focus_document "$pid" "$window" && pptx_focused "$pid" "$window" || return 1
+  OBSERVED=edit-key-failed
+  send_keys "$(case_value keys_before)" && send_text "$(case_value type)" || return 1
+  sleep 1
+  state=$(pptx_state before)
+  note "before=$state"
+  case $state in
+    timeout) OBSERVED=edit-probe-timeout ;;
+    unavailable|*" missing") OBSERVED=edit-probe-unavailable ;;
+    *" blurred "*) OBSERVED=edit-focus-lost ;;
+    "complete focused armed") OBSERVED="" ;;
+    *) OBSERVED=edit-incomplete ;;
+  esac
+  [ -z "$OBSERVED" ] || return 1
+  save_document "$pid" "$doc" "$before" "$app_log" strict "$window" || status=$?
+  grep -Fq '[SAVE] docType=slide ' "$app_log" && started=yes
+  note "after=$(pptx_state after) save-log=$started"
+  if file_changed "$doc" "$before"; then
+    note "hash=changed"
+  else
+    note "hash=unchanged"
+  fi
+  [ "$status" = 0 ] || return 1
+  check_saved "$doc" "$source"
+}
+
 file_changed() { [ "$(sha256_of "$1")" != "$2" ]; }
 
 # new_save_lines LOG COUNT: the [SAVE] markdown lines LOG got after its first
@@ -290,14 +347,29 @@ markdown_save_logged() { [ -n "$(new_save_lines "$1" "$2")" ]; }
 # save_ended DOC SHA LOG COUNT: the file changed, or a .md save was logged.
 save_ended() { file_changed "$1" "$2" || markdown_save_logged "$3" "$4"; }
 
-# save_document PID DOC SHA LOG [strict]: Ctrl+S, then waits for the file to change or
+# save_document PID DOC SHA LOG [strict [WINDOW]]: Ctrl+S, then waits for the file to change or
 # for a logged Markdown save. Returns 1, with OBSERVED set, when there are no
 # saved bytes to check: save-not-written, save-failed or saved-unchanged.
 # In strict mode a failed key dispatch stops the check with save-key-failed.
 save_document() {
   local pid=$1 doc=$2 sha_before=$3 log_file=$4 lines_before logged
   lines_before=$(wc -l < "$log_file")
-  if ! send_keys_to "$pid" ctrl+s && [ "${5:-}" = strict ]; then
+  if [ "$#" -ge 6 ]; then
+    # Never switch windows between verifying the live edit and sending Save.
+    if ! pptx_focused "$pid" "$6"; then
+      OBSERVED=save-focus-lost
+      return 1
+    fi
+    local key_status=0
+    x timeout -k 1 3 python3 -I "$HERE/pptx_save_key.py" "$pid" "$6" || key_status=$?
+    if [ "$key_status" = 3 ]; then
+      OBSERVED=save-focus-lost
+      return 1
+    elif [ "$key_status" != 0 ]; then
+      OBSERVED=save-key-failed
+      return 1
+    fi
+  elif ! send_keys_to "$pid" ctrl+s && [ "${5:-}" = strict ]; then
     OBSERVED=save-key-failed
     return 1
   fi
@@ -1667,6 +1739,10 @@ observe_open_document() {
     kill_and_recover "$pid" "$(dirname "$doc")" "$log_file"
     return
   fi
+  if [ "$HARNESS_PLATFORM" = linux ] && [ "${6:-}" = pptx-edit-save ]; then
+    pptx_edit_save "$pid" "$doc" "$source" "$sha_before" "$log_file"
+    return
+  fi
   [ "$action" = open-edit-save ] && edit_document "$pid"
   save_document "$pid" "$doc" "$sha_before" "$log_file" || return
   check_saved "$doc" "$source"
@@ -1810,7 +1886,7 @@ run_case() {
         observe_rejection "$pid" "$doc" "$sha_before" "$app_log"
         probe_after_rejection "$pid" "$dir"
         ;;
-      ready) observe_open_document "$pid" "$doc" "$source" "$sha_before" "$app_log" ;;
+      ready) observe_open_document "$pid" "$doc" "$source" "$sha_before" "$app_log" "$name" ;;
       *) OBSERVED=open-timeout ;;
     esac
   fi

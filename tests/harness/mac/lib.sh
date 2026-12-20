@@ -206,7 +206,7 @@ send_keys_to() {
 
 # press_named PID LABEL: one try of press.applescript; its error, if any, goes
 # to the harness log.
-press_named() { osascript "$MAC_DIR/press.applescript" "$1" "$2" >/dev/null; }
+press_named() { osascript "$MAC_DIR/press.applescript" "$@" >/dev/null; }
 
 # press_button PID LABEL: clicks the element of the window whose accessible
 # name is LABEL. A few tries: the web view may still be filling its tree.
@@ -214,7 +214,7 @@ press_button() {
   local i
   activate_app
   for (( i = 0; i < 3; i++ )); do
-    press_named "$1" "$2" && return 0
+    press_named "$@" && return 0
     sleep 2
   done
   return 1
@@ -229,8 +229,8 @@ is_presentation_window() {
 # closed with its own button, not Escape, which the editor may take as a command.
 close_feature_tip() {
   is_presentation_window "$1" || return 0
-  if press_button "$1" "Got it"; then
-    log "closed the tip with Got it"
+  if press_button "$1" "Got it" presentation-tip; then
+    log "closed the presentation tip"
     return 0
   fi
   log "no Got it tip in the window"

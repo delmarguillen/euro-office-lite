@@ -349,6 +349,55 @@ assert.deepStrictEqual(events, [-5, -1, -2]);
                 with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                     journey.audit(directory, report, self.packages)
 
+    @unittest.skipUnless(Path('/bin/bash').is_file(), 'needs bash')
+    def test_window_diagnostics_are_bounded_and_keep_the_guard(self):
+        script = self.root / 'journey.sh'
+        shutil.copyfile(journey.HERE / 'mac/journey.sh', script)
+        (self.root / 'lib.sh').write_text(r"""
+app_pids() { echo 51; }
+check_running_binary() { return 0; }
+sleep() { :; }
+window_lines() {
+  case "$MODE-$stage" in
+    initial-start) return 17 ;;
+    title-start) printf 'AXStandardWindow\tprivate\n'; return ;;
+    sheet-tip) printf 'AXStandardWindow\tslide.pptx\nAXSheet\tprivate\n'; return ;;
+    empty-typed) return 0 ;;
+  esac
+  printf 'AXStandardWindow\tslide.pptx\n'
+}
+stage=start
+close_feature_tip() { stage=tip; }
+chord_statements() { echo typed; }
+osascript() {
+  if [[ $MODE = activate ]]; then return 1; fi
+  if [[ $1 = -l ]]; then echo '100 200'; fi
+  if [[ "$*" = *' Edit1234abcd'* ]]; then stage=typed; fi
+}
+""")
+        for mode, label in [('activate', 'activate'), ('initial', 'initial ax=17'),
+                            ('title', 'initial ax=0'), ('sheet', 'after-tip ax=0'),
+                            ('empty', 'before-capture ax=0')]:
+            with self.subTest(mode=mode), patch.dict(os.environ, MODE=mode):
+                run = subprocess.run(['/bin/bash', script, 'edit', self.root / 'slide.pptx',
+                                      '51', '1234abcd'], capture_output=True, timeout=5)
+                self.assertEqual(run.returncode, 3)
+                with patch('subprocess.run', return_value=run), self.assertRaises(journey.JourneyBlocked) as exc:
+                    mac.gui('edit', self.root / 'slide.pptx', 51, '1234abcd')
+                self.assertIn(label, str(exc.exception))
+                self.assertNotIn('private', str(exc.exception))
+                if mode == 'sheet':
+                    self.assertIn('sheets=1', str(exc.exception))
+                    self.assertIn('id=unknown', str(exc.exception))
+
+    def test_untrusted_window_output_stays_out_of_the_report(self):
+        message = b'initial ax=1 pid=51 windows=0 sheets=0 other=0 match=no id=55'
+        for output in (message + b' private', message + b'\nprivate', b'\xff'):
+            run = subprocess.CompletedProcess([], 3, stdout=output, stderr=b'private')
+            with patch('subprocess.run', return_value=run), self.assertRaises(journey.JourneyBlocked) as exc:
+                mac.gui('edit', self.root / 'slide.pptx', 51)
+            self.assertEqual(str(exc.exception), 'edit: wrong editor window')
+
 
 if __name__ == '__main__':
     unittest.main()

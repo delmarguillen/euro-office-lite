@@ -1,6 +1,7 @@
 """Native Mac editor journeys on the installation left by a successful keep."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,7 +61,16 @@ def gui(action, doc, pid, value=''):
         reasons = {3: 'wrong editor window', 4: 'key dispatch failed', 5: 'document not ready',
                    6: 'capture unavailable', 7: 'missing Save dialog', 8: 'save panel rejected path',
                    9: 'wrong process', 10: 'click failed', 11: 'preexisting PDF'}
-        raise JourneyBlocked(action + ': ' + reasons.get(result.returncode, 'Mac automation failed'))
+        reason = reasons.get(result.returncode, 'Mac automation failed')
+        # No stderr, titles, file names or arbitrary output in the published report.
+        if result.returncode in (3, 6) and isinstance(result.stdout, bytes):
+            diagnostic = result.stdout.strip()
+            if re.fullmatch(rb'(activate|(?:initial|after-tip|before-capture|after-capture) ax=[0-9]{1,3})'
+                            rb' pid=[0-9]{1,10}(?: windows=[0-9]{1,4} sheets=[0-9]{1,4} other=[0-9]{1,4}'
+                            rb' match=(?:yes|no) id=(?:unknown|[0-9]{1,10}))?',
+                            diagnostic):
+                reason += ' (' + diagnostic.decode('ascii') + ')'
+        raise JourneyBlocked(action + ': ' + reason)
 
 
 def wait_written(path, before, seconds):

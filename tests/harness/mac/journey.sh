@@ -17,7 +17,10 @@ fi
 activate_app() {
   osascript -e 'tell application "System Events"' \
     -e "set frontmost of (first application process whose unix id is $pid) to true" \
-    -e 'end tell' >/dev/null || exit 3
+    -e 'end tell' >/dev/null || {
+      echo "activate pid=$pid"
+      exit 3
+    }
 }
 
 # Check the frontmost process in the same AppleScript as each keystroke.
@@ -36,10 +39,27 @@ key() {
 
 type_literal() { emit 'keystroke (item 1 of argv)' "$1"; }
 
+# Never emit AX titles or dialog text on stdout.
 editor_window() {
-  local lines
-  lines=$(window_lines "$pid") || return 1
-  [[ $lines == AXStandardWindow$'\t'*"${doc##*/}"* && $lines != *$'\n'* ]]
+  local lines line id status=0 windows=0 sheets=0 others=0 match=no
+  lines=$(window_lines "$pid") || status=$?
+  if [ "$status" = 0 ] && [[ $lines == AXStandardWindow$'\t'*"${doc##*/}"* && $lines != *$'\n'* ]]; then
+    return 0
+  fi
+  while IFS= read -r line; do
+    case "$line" in
+      AXSheet$'\t'*) sheets=$((sheets + 1)) ;;
+      AXStandardWindow$'\t'*)
+        windows=$((windows + 1))
+        if [[ $line == *"${doc##*/}"* ]]; then match=yes; fi
+        ;;
+      ?*) others=$((others + 1)) ;;
+    esac
+  done <<< "$lines"
+  id=$(window_id 2>/dev/null) || id=unknown
+  [[ $id =~ ^[1-9][0-9]*$ ]] || id=unknown
+  echo "$1 ax=$status pid=$pid windows=$windows sheets=$sheets other=$others match=$match id=$id"
+  return 1
 }
 
 ready() {
@@ -59,11 +79,11 @@ window_id() { osascript -l JavaScript "$MAC_DIR/journey-window.js" "$pid" window
 
 capture() {
   local id image=$dir/$1 record=$dir/$2
-  editor_window || exit 3
+  editor_window before-capture || exit 3
   id=$(window_id) || exit 6
   [[ $id =~ ^[1-9][0-9]*$ ]] && [ ! -e "$image" ] || exit 6
   screencapture -x -o -l "$id" -t png "$image" || exit 6
-  [ -s "$image" ] && [ "$(window_id)" = "$id" ] && editor_window || exit 6
+  [ -s "$image" ] && [ "$(window_id)" = "$id" ] && editor_window after-capture || exit 6
   printf '%s %s\n' "$pid" "$id" > "$record" || exit 6
 }
 
@@ -79,14 +99,14 @@ if [ "$action" = ready ]; then
 fi
 activate_app
 sleep 0.4
-editor_window || exit 3
+editor_window initial || exit 3
 case $action in
   ready) ;;
   edit)
     [[ $token =~ ^[0-9a-f]{8}$ ]] || exit 4
     if [[ $doc == *.pptx ]]; then
       close_feature_tip "$pid"
-      editor_window || exit 3
+      editor_window after-tip || exit 3
       point=$(osascript -l JavaScript "$MAC_DIR/journey-window.js" "$pid" title) || exit 10
       [[ $point =~ ^-?[0-9]+\ -?[0-9]+$ ]] || exit 10
     else

@@ -329,7 +329,7 @@ test_markdown_presses_edit() {
 test_presentation_closes_tip() {
   FAKE_TITLE='Euro-Office Lite - slide.pptx' edit_case pptx-edit-save || return 1
   local tip click
-  tip=$(grep -n 'press\.applescript [0-9]* Got it$' "$FAKE_LOG" | cut -d: -f1)
+  tip=$(grep -n 'press\.applescript [0-9]* Got it presentation-tip$' "$FAKE_LOG" | cut -d: -f1)
   click=$(grep -n 'click\.js' "$FAKE_LOG" | cut -d: -f1)
   [ -n "$tip" ] && [ -n "$click" ] && [ "$tip" -lt "$click" ]
 }

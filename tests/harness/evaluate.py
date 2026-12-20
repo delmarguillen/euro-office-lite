@@ -2,7 +2,9 @@
 # of the app, through the inspector on PORT and the Inspector class of INSPECT
 # (ci/eo-inspect.py), and prints its value. Exit status: 0, 1 failed, 3 no page.
 import importlib.util
+import signal
 import socket
+import subprocess
 import sys
 import time
 
@@ -66,4 +68,49 @@ def main(inspect_path, port, file_path):
         inspector.close()
 
 
-sys.exit(main(*sys.argv[1:4]))
+def bounded(arguments, seconds=8):
+    # Capture the child's output so it cannot keep the shell pipe open.
+    # A flag also covers SIGTERM during process creation, before we have a PID.
+    cancelled = False
+
+    def cancel(signum, frame):
+        nonlocal cancelled
+        cancelled = True
+
+    status = 1
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        deadline = time.monotonic() + seconds
+        command = [sys.executable, '-I', __file__, *arguments]
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+            try:
+                while not cancelled:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        status = 124
+                        break
+                    try:
+                        output, _ = child.communicate(timeout=min(remaining, 0.1))
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if child.returncode == 0:
+                        status = 0
+                    break
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                # Popen's context manager waits for the child before returning.
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    # A cancellation observed even during the deadline check or cleanup wins.
+    if cancelled:
+        return 1
+    if status == 0:
+        sys.stdout.buffer.write(output)
+    return status
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] == ['--bounded']:
+        sys.exit(bounded(sys.argv[2:]))
+    sys.exit(main(*sys.argv[1:4]))
