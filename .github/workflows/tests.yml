@@ -459,6 +459,9 @@ jobs:
       - name: Save as and Export notice in the review views tests
         run: node scripts/test-sdkjs-review-view-save-notice.mjs
 
+      - name: DOCX paragraph spacing and indent units
+        run: node scripts/test-web-apps-paragraph-spacing-unit.mjs
+
       - name: Spelling dictionary tip tests
         run: node scripts/test-web-apps-spelling-dictionary.mjs
 

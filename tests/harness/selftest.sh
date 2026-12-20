@@ -1050,6 +1050,7 @@ check "a failed Layout restart isolates the process of its own profile" test_lay
 check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
 check "fetch_release.py leaves no file whose digest is not the release's" test_fetch_release_digest
 check_with node "every probe is JavaScript inside its expression" test_probes_parse
+check_with node "Layout: stable fields, wrong values, obstruction and flicker" node "$HARNESS/test-word-layout.mjs"
 check "every case with a probe is for Linux alone and names probes that exist" test_probe_cases_are_for_linux
 check "a probe whose matches are all there: state-as-expected" test_state_as_expected
 check "a match that is not there: state-mismatch, named" test_state_mismatch
