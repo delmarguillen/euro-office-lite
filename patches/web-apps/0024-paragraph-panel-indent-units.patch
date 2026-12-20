@@ -1,0 +1,18 @@
+Origin: own (refresh paragraph panel indents from selection measurements when ruler units change)
+diff --git a/apps/documenteditor/main/app/view/ParagraphSettings.js b/apps/documenteditor/main/app/view/ParagraphSettings.js
+--- a/apps/documenteditor/main/app/view/ParagraphSettings.js
++++ b/apps/documenteditor/main/app/view/ParagraphSettings.js
+@@ -609,4 +609,13 @@
+             this.numSpacingBefore && this.numSpacingBefore.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcSpacingFromMM(val) ) : '', true);
+             val = this._state.LineSpacingAfter;
+             this.numSpacingAfter && this.numSpacingAfter.setValue((val !== null) ? ((val<0) ? val : Common.Utils.Metric.fnRecalcSpacingFromMM(val) ) : '', true);
++
++            // Changing units converts rounded spinner text. Restore the selection in mm.
++            function indent(value) {
++                return value == null ? '' : Common.Utils.Metric.fnRecalcFromMM(value);
++            }
++            this.numIndentsLeft && this.numIndentsLeft.setValue(indent(this._state.LeftIndent), true);
++            this.numIndentsRight && this.numIndentsRight.setValue(indent(this._state.RightIndent), true);
++            var first = this._state.FirstLine;
++            this.numSpecialBy && this.numSpecialBy.setValue(first == null ? '' : indent(Math.abs(first)), true);
+         },

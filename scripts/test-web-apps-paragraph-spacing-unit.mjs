@@ -1,4 +1,4 @@
-// Checks web-apps patches 0017/0018 and sdkjs patch 0023. One checkbox displays paragraph
+// Checks web-apps patches 0017/0018, 0023/0024 and sdkjs patch 0023. One checkbox displays paragraph
 // and absolute line spacing in points, independently of ruler units.
 // The editor model of src/sdkjs runs in a node vm (sdkjs-word-test-harness).
 // On top of it the script loads these web-apps files as they are:
@@ -255,7 +255,7 @@ const SESSION = `
     doc.RemoveFromContent(0, doc.GetElementsCount(), false);
     var paragraph = addParagraph('Text');
     paragraph.SetParagraphSpacing({ Before: mm(twips.before), After: mm(twips.after), Line: rule === Asc.linerule_Auto ? twips.line : mm(twips.line), LineRule: rule });
-    paragraph.SetParagraphIndent({ Left: mm(twips.left), Right: mm(twips.right), FirstLine: 0 });
+    paragraph.SetParagraphIndent({ Left: mm(twips.left), Right: mm(twips.right), FirstLine: mm(twips.first || 0) });
     recalculate();
     paragraph.Document_SetThisElementCurrent(true);
   }
@@ -379,7 +379,8 @@ function twipsOf(saved) {
       return {
         before: twips(pr.Spacing.Before), after: twips(pr.Spacing.After), line: pr.Spacing.LineRule === Asc.linerule_Auto ? pr.Spacing.Line : twips(pr.Spacing.Line),
         rule: pr.Spacing.LineRule,
-        left: twips(pr.Ind.Left), right: twips(pr.Ind.Right)
+        left: twips(pr.Ind.Left), right: twips(pr.Ind.Right),
+        ...(pr.Ind.FirstLine ? { first: twips(pr.Ind.FirstLine) } : {})
       };
     })();
   `);
@@ -593,6 +594,8 @@ function selectUnit(unit) {
   same('preference retained', patched('stored["de-settings-spacing-pt"]'), '1');
 }
 selectUnit(PT);
+same('Paragraph panel reads the original measurements when switching from cm to pt',
+  patched('[panel.numIndentsLeft.getValue(), panel.numIndentsRight.getValue()]'), ['36 pt', '18 pt']);
 same('Layout converts indents from the paragraph, not rounded centimeters',
   patched('[toolbar.numIndentsLeft.getValue(), toolbar.numIndentsRight.getValue()]'), ['36 pt', '18 pt']);
 selectUnit(INCH);
@@ -647,6 +650,31 @@ for (const unit of [CM, INCH]) {
   same('mixed and automatic spacing survive a unit change',
     patched('[toolbar.numSpacingBefore.getValue(), toolbar.numSpacingAfter.getNumberValue()]'), ['', -1]);
 }
+
+// A hanging indent is already included in the left edge cached by the panel.
+for (const first of [360, -360]) {
+  startIn(patched, { 'de-settings-unit': String(CM) });
+  const input = { ...PARAGRAPH, left: 1080, first };
+  patched(`newParagraph(${JSON.stringify(input)}); refresh(); settings.updateSettings();`);
+  patched('settings.cmbUnit.setValue(' + PT + '); settings.applySettings(); main.unitsChanged();');
+  same('Paragraph panel in points, first line ' + first,
+    patched('[panel.numIndentsLeft.getValue(), panel.numIndentsRight.getValue(), panel.numSpecialBy.getValue()]'),
+    [first < 0 ? '36 pt' : '54 pt', '18 pt', '18 pt']);
+  same('Unit change preserves the signed first line ' + first,
+    twipsOf(patched('save()')), { ...input, rule: EXACT });
+}
+patched(`
+  var mixed = selectedProps();
+  mixed.get_Ind = function () { return null; };
+  panel.ChangeSettings(mixed);
+  settings.updateSettings();
+  settings.cmbUnit.setValue(${INCH});
+  settings.applySettings();
+  main.unitsChanged();
+`);
+same('Mixed paragraph indents stay blank on a unit change',
+  patched('[panel.numIndentsLeft.getValue(), panel.numIndentsRight.getValue(), panel.numSpecialBy.getValue()]'),
+  ['', '', '']);
 
 // Absolute expectations independent of the editor used for the comparison.
 for (const rule of [LEAST, EXACT]) {
