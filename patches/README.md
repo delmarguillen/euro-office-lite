@@ -41,6 +41,14 @@ usually means upstream already has the change: remove that patch from here.
 | `web-apps/0014-desktop-export-copy-panel.patch` | own, applies after 0013: in the desktop app Save Copy as (shown as Export by `src/editor-patches.js`) writes a copy in the format picked in its panel, PDF included; the spreadsheet editor's own Export to PDF entry is hidden |
 | `web-apps/0015-desktop-save-as-no-compatibility-question.patch` | own, in the desktop app saving as DOCX, DOCM or DOTX from the panel of formats asks nothing about compatibility: the bridge saves with `asc_nativeGetFile`, which does not take that choice |
 | `web-apps/0016-euro-office-5213dab1a.patch` | Euro-Office/web-apps `5213dab1a83807499f6e02afb251cf4967f0e349` (PR #321) |
+| `web-apps/0017-euro-office-c2642e733.patch` | Euro-Office/web-apps `c2642e733` (PR #422), paragraph spacing in points |
+| `web-apps/0018-paragraph-line-spacing-in-points.patch` | own, extends the spacing preference to exact and minimum line spacing |
+| `web-apps/0019-proofing-language-order.patch` | own, sorts proofing languages by native name |
+| `web-apps/0020-blank-sheet-proofing-language.patch` | own, uses the proofing language of a new spreadsheet without replacing a saved dictionary choice |
+| `web-apps/0021-apply-proofing-language-dialog.patch` | own, allows replacing language assignments in the document language dialog |
+| `web-apps/0022-euro-office-318563a94e.patch` | Euro-Office/web-apps `318563a94e` |
+| `web-apps/0023-layout-indent-units.patch` | own, reads Layout indents from paragraph measurements at startup and when switching units |
+| `web-apps/0024-paragraph-panel-indent-units.patch` | own, refreshes indents in the paragraph panel from the selection when switching ruler units |
 | `sdkjs/0001-document-custom-functions-follow-macros.patch` | own |
 | `sdkjs/0002-speech-text-as-plain-text.patch` | own |
 | `sdkjs/0003-pdf-no-document-javascript.patch` | own |

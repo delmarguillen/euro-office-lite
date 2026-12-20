@@ -412,7 +412,7 @@ literally) per line, `#` comments. No other TOML syntax and no escapes.
 | `generate` | `SCRIPT ARGS`: runs `python3 gen/SCRIPT OUT ARGS` to make the input |
 | `input` | file name of the input |
 | `input_sha256` | optional: the generated input must have this sha256. Left out for the deflated ZIPs of `mkdocx.py` and `mkxlsx.py`, whose bytes depend on the zlib of the Python that writes them |
-| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)), and on Linux `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)), `open-export-save` and `new-save` (see [Save As, Export and new documents](#save-as-export-and-new-documents-linux)) |
+| `action` | `open`, `open-save` (Ctrl+S), `open-edit-save`, `open-export-pdf`, `edit-kill-recover`, `open-twice` (see [A second window on the same file](#a-second-window-on-the-same-file)) or `start-open-dialog` (see [Open from the start screen](#open-from-the-start-screen)); on Linux and Windows also `open-probe` and `refused-probe` (see [The state of the page](#the-state-of-the-page-linux-and-windows)), and on Linux `layout-on-reopen`, `open-save-as`, `open-print`, `open-print-twice` and `start-probe` (see [Dialogs through the desktop portal](#dialogs-through-the-desktop-portal-linux)), `open-export-save` and `new-save` (see [Save As, Export and new documents](#save-as-export-and-new-documents-linux)) |
 | `keys_before`, `type`, `keys_after` | for `open-edit-save`, `edit-kill-recover` and an `open-twice` with a `check`: `xdotool key` list, text typed, `xdotool key` list, after a click in the middle of the window. For `start-open-dialog`, `keys_before` is the key that opens the Open dialog |
 | `first_app`, `second_app` | optional, for `open-twice` on Linux: `previous` starts that one of the two apps from the package `--previous` gives, not from the installed one. Without `--previous` the case is skipped |
 | `dialog_match` | optional, for `open-export-pdf`, `open-twice` and `start-open-dialog`: an extended regex the text of the dialog the case waits for must contain. Other windows of the app are passed over, and the case goes on as if they were not there. The text is the title of the window on Linux and, on macOS, its name, the values of its static texts and the names of its buttons (`mac/windows.applescript`). run.ps1 does not read it |
@@ -710,8 +710,8 @@ macOS has no such channel: these cases are for `linux`, `windows` or both.
 | key | meaning |
 |---|---|
 | `probe` | `FILE ARGS`: `probes/FILE` holds one JavaScript function, called with the arguments, the editor (`Asc.editor` of the frame the page names `frameEditor`, or null), its window and `need`; it answers lines of text, by convention `key=value`. The last answer stays in the folder of the case as `state.txt` |
-| `do` | optional, for `open-probe`: a function of `probes/` called before the probe, to act on the editor through its API instead of the keyboard; it must answer a text that starts with `OK` |
-| `do_after_restart` | for `edit-kill-recover`: the same, on the start screen of the app started after the kill |
+| `do` | for `layout-on-reopen`, sets preferences before the restart. Optional for `open-probe`, a function of `probes/` called before the probe, to act on the editor through its API instead of the keyboard; it must answer a text that starts with `OK` |
+| `do_after_restart` | for `layout-on-reopen`, opens Layout on the reopened document. For `edit-kill-recover`, acts on the start screen after the kill |
 | `probe_seconds` | optional: how long the probe is asked again until every `match_N` is there (30 by default); the editor settles a moment after it says it is ready |
 
 - `open-probe`: the document opens; then the keys of the case, if it has
@@ -719,6 +719,17 @@ macOS has no such channel: these cases are for `linux`, `windows` or both.
 - `refused-probe`: the open is refused with its dialog and the file is as it
   was, as for `rejected-with-dialog`; the dialog is closed and the probe
   says what the page shows. A document that opens ends in `opens`.
+- `layout-on-reopen` (Linux only) opens the DOCX in a disposable profile,
+  saves the ruler and spacing preferences, closes the app and opens the same
+  file again. The case requires the original file hash, the expected window
+  in focus, a clean close and a screenshot. The two cases
+  `docx-layout-inch` and `docx-layout-pt` check the left and right indents
+  and the space before and after the paragraph. The probe waits for two
+  animation frames and two matching readings of all four visible fields.
+  It checks the center of each field inside the editor. It does not examine
+  the screenshot or detect windows covering the whole editor.
+  A stable wrong value gives `state-mismatch`. Fields that remain hidden
+  or unstable give `layout-controls-unavailable`.
 - `edit-kill-recover` with a `probe`: once the start screen has the document
   to offer, `do_after_restart` presses Recover, the case waits for the
   editor and the probe asks it for the document.
@@ -774,6 +785,7 @@ start-folders.js           documents.folder=PATH            empty when none is s
 | `fonts.js U+XXXX... family:NAME...` | the font families the editor has, the family it takes for each code point (`none`, `drawn=no`: the picker named no family) and whether each family asked for is listed |
 | `word-text.js` | pages of the document and its text, with the numbers of numbered paragraphs and the results of the fields |
 | `start-screen.js` | whether the start screen is shown and takes clicks, whether something is opening, whether the page holds an editor, whether the page background is plain or has its gradients, and the documents offered for recovery |
+| `word-layout.js` | `seed` saves preferences, `show` opens Layout, `read` returns the four measurements. Each takes `inch` or `pt` as its second argument. |
 | `word-update-fields.js` | for `do`: updates every field of the document |
 | `sheet-style-border.js NAME SIDE STYLE RRGGBB` | for `do`: gives one side of a cell style a line and a colour, as the cell style dialog does |
 | `start-click.js recover\|discard` | for `do_after_restart`: presses that button of the first recovered document |
