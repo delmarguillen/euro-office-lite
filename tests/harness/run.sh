@@ -1173,6 +1173,29 @@ probe_document() {
   probe_page "$dir"
 }
 
+layout_owns_pid() {
+  [ -n "$1" ] && [ -n "$2" ] && [ "$APP_BIN" -ef "/proc/$1/exe" ] &&
+    grep -zFxq -- "HOME=$2" "/proc/$1/environ" 2>/dev/null
+}
+
+# Limit discovery to this case during both launches. A failed launch may
+# still have started a process without a window. Return only its own pid.
+launch_layout() (
+  local home=$3 candidate
+  app_pids() {
+    local p
+    for p in $(pgrep -x "$APP_PROC"); do
+      if layout_owns_pid "$p" "$home"; then echo "$p"; fi
+    done
+  }
+  if candidate=$(launch_app "$1" "$2") && layout_owns_pid "$candidate" "$home"; then
+    echo "$candidate"
+    return 0
+  fi
+  app_pids | head -1
+  return 1
+)
+
 # Only the disposable Linux layout profile is allowed to persist units.
 probe_layout_on_reopen() {
   local first_pid=$1 doc=$2 before=$3 dir log_file window closed
@@ -1183,6 +1206,7 @@ probe_layout_on_reopen() {
   [ -n "$window" ] && [ "$(x xdotool getactivewindow)" = "$window" ] || return 0
   run_do do "$dir" || return 0
   OBSERVED=layout-close-failed
+  layout_owns_pid "$first_pid" "$profile" || return 0
   closed=$(close_app "$first_pid")
   # Do not close the original pid again if the second launch fails.
   layout_first_closed=true
@@ -1190,10 +1214,7 @@ probe_layout_on_reopen() {
   OBSERVED=layout-file-changed
   file_changed "$doc" "$before" && return 0
   OBSERVED=layout-reopen-failed
-  if ! RESTARTED_PID=$(launch_app "$doc" "$log_file"); then
-    RESTARTED_PID=$(app_pids | head -1)
-    return 0
-  fi
+  RESTARTED_PID=$(launch_layout "$doc" "$log_file" "$profile") || return 0
   [ "$(wait_open "$log_file" 120)" = ready ] || return 0
   sleep 3
   OBSERVED=layout-focus-lost
@@ -1916,7 +1937,9 @@ run_case() {
     new-save) launch_file=""; LAUNCH_ARGS=(--new-document "$(case_value new_document)") ;;
   esac
   app_log=$(first_app_log "$dir")
-  if ! pid=$(launch_first "$launch_file" "$app_log"); then
+  if [ -n "$profile" ] && ! pid=$(launch_layout "$launch_file" "$app_log" "$profile"); then
+    OBSERVED=launch-failed
+  elif [ -z "$profile" ] && ! pid=$(launch_first "$launch_file" "$app_log"); then
     OBSERVED=launch-failed
     pid=$(app_pids | head -1)
   elif [ "$(case_value action)" = start-probe ]; then
@@ -1951,6 +1974,11 @@ run_case() {
   fi
   # A second app that is still there: it opened the file, or showed no dialog.
   [ -n "$SECOND_PID" ] && end_process "$SECOND_PID"
+  if [ -n "$profile" ] && ! layout_owns_pid "$pid" "$profile"; then
+    pid=""
+    ok=false
+    [ "$OBSERVED" != "$expected" ] || OBSERVED=layout-process-lost
+  fi
   if [ -n "$pid" ]; then
     dismiss_dialogs "$pid"
     local closed
@@ -1972,7 +2000,12 @@ run_case() {
       OBSERVED=layout-screenshot-unavailable
       ok=false
     fi
-    rm -rf -- "$profile"
+    if [ -n "$pid" ] && wait_for 5 process_gone "$pid"; then
+      rm -rf -- "$profile"
+    else
+      note "layout profile retained because process exit was not confirmed"
+      ok=false
+    fi
   else
     clear_new_recovery
   fi

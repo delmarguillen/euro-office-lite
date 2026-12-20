@@ -206,8 +206,8 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertTrue(data['summary']['automated_complete'], [r for r in data['rows'] if r['decision'] != 'passed'][:1])
         self.assertEqual(data['summary']['visual_review'], 'pending')
         self.assertEqual(data['runs']['linux']['wall_seconds'], 60)
-        self.assertEqual(len(data['rows']), 344 + 24 + 108 + 162 + 18)
-        for group, n in [('functional', 344), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
+        self.assertEqual(len(data['rows']), 348 + 24 + 108 + 162 + 18)
+        for group, n in [('functional', 348), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
             self.assertEqual(data['summary']['groups'][group], dict(expected=n, passed=n))
         self.assertFalse(matrix.aggregate(self.root, 'f'*40)['summary']['automated_complete'])
 
@@ -234,7 +234,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         index(self.base)
         data = matrix.aggregate(self.root)
         rows = [r for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64']
-        self.assertEqual(sum(r['credited'] for r in rows if r['group'] == 'functional'), 71)
+        self.assertEqual(sum(r['credited'] for r in rows if r['group'] == 'functional'), 73)
         self.assertTrue(all(r['decision'] == 'blocked' and not r['credited']
                             for r in rows if r['group'] == 'upgrade'))
         self.assertFalse(data['summary']['automated_complete'])
@@ -279,7 +279,7 @@ class ReleaseMatrixTest(unittest.TestCase):
             self.assertEqual(data['runs']['linux']['attempt'], 2)
             self.assertTrue(data['summary']['errors'])
             self.assertTrue(all(r['decision'] == 'passed' for r in data['rows'] if r['system'] == 'linux'))
-            self.assertEqual(data['summary']['groups']['functional']['passed'], 142 if cancel_run else 71)
+            self.assertEqual(data['summary']['groups']['functional']['passed'], 146 if cancel_run else 73)
 
     def test_cli_requires_one_unambiguous_revision_source(self):
         heads = self.root / 'expected.json'
@@ -365,7 +365,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         index(self.base)
         data = matrix.aggregate(self.root)
         self.assertIn('upgrade-linux x86_64 unsuccessful or incomplete', data['summary']['errors'])
-        self.assertEqual(data['summary']['groups']['functional']['passed'], 142)
+        self.assertEqual(data['summary']['groups']['functional']['passed'], 146)
         self.assertEqual(data['summary']['groups']['journey']['passed'], 3)
         details = {(r['editor'], r['stage']): (r['observed'], r['seconds'], r['decision'])
                    for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64'
@@ -379,7 +379,7 @@ class ReleaseMatrixTest(unittest.TestCase):
     def test_only_previous_linux_functional_binary_is_extracted(self):
         archive(self.root, 'linux', 1)
         file = self.base / 'harness-linux-x86_64-result-2/result.json'
-        self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 142)
+        self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 146)
         original = matrix.read(file)
         for role, change in [('previous', dict(path=EXES['linux'])), ('target', dict(path=EXTRACTED)),
                              ('previous', dict(path='/other/../' + EXTRACTED.lstrip('/'))),
@@ -388,7 +388,7 @@ class ReleaseMatrixTest(unittest.TestCase):
                 item = dict(original['official'][role], **change)
                 write(file, dict(original, official=dict(original['official'], **{role: item})))
                 index(self.base)
-                self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 71)
+                self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 73)
 
     def test_application_identity_on_every_system(self):
         for number, system in enumerate(('linux', 'windows', 'macos'), 1):
@@ -412,7 +412,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         next(a for a in artifacts if a['name'].startswith('pilot-linux-aarch64'))['workflow_run']['id'] = 42
         write(listing, artifacts)
         reasons = matrix.aggregate(self.root)['summary']['reasons']
-        self.assertEqual(reasons['report date outside run'], 71)
+        self.assertEqual(reasons['report date outside run'], 73)
         self.assertEqual(reasons['wrong file size or digest'], 1)
         self.assertIn('wrong artifact origin or digest', reasons)
 

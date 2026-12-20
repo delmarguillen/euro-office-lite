@@ -1021,10 +1021,32 @@ test_print_accept_outcomes() {
   [ "$said" = print-empty ]
 }
 
+# The other process has the right binary and appears first. A failed
+# launch must never offer it to the caller for cleanup.
+test_layout_pid() (
+  . "$HARNESS/run.sh"
+  local other owned found
+  APP_BIN=$(command -v sleep)
+  HOME="$T/other" "$APP_BIN" 15 &
+  other=$!
+  HOME="$T/layout" "$APP_BIN" 15 &
+  owned=$!
+  trap 'kill "$owned" "$other" 2>/dev/null || true' EXIT
+  wait_for 3 layout_owns_pid "$owned" "$T/layout" || return 1
+  pgrep() { printf '%s\n' "$other" "$owned"; }
+  launch_app() { return 1; }
+  if found=$(launch_layout x y "$T/layout"); then return 1; fi
+  [ "$found" = "$owned" ] || return 1
+  end_process "$found" || return 1
+  if found=$(launch_layout x y "$T/layout"); then return 1; fi
+  [ -z "$found" ] && kill -0 "$other"
+)
+
 make_fake_inspector
 make_fake_validators
 
 check "every script parses" test_syntax
+check "a failed Layout restart isolates the process of its own profile" test_layout_pid
 check "ci/eo-inspect.py reads the frames that come with the handshake" test_inspector_reads_frames
 check "fetch_release.py leaves no file whose digest is not the release's" test_fetch_release_digest
 check_with node "every probe is JavaScript inside its expression" test_probes_parse
