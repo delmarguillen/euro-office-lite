@@ -53,6 +53,8 @@ const told = ({ file, copy, released, modified, savesPending, writesRunning, clo
 
 // a.md holding `fileText`, with no recovery copy.
 function makeBackend(fileText) {
+  const pendingIds = new Set();
+  let nextId = 0;
   const backend = {
     file: fileText, copy: null, modified: false, savesPending: 0, write: null,
     // Writes of the file under way, and the reloads waiting for them to end.
@@ -95,6 +97,7 @@ function makeBackend(fileText) {
   const endSavesBeforeReload = (page) => {
     if (page !== backend.page || backend.reported) return;
     backend.reported = true;
+    pendingIds.clear();
     backend.savesPending = 0;
   };
   const reportModified = (modified, page) => {
@@ -110,6 +113,7 @@ function makeBackend(fileText) {
       backend.page = null;
       backend.copy = null;
       backend.modified = false;
+      pendingIds.clear();
       backend.savesPending = 0;
       return { data: toBase64(backend.file), name: NAME };
     },
@@ -153,7 +157,12 @@ function makeBackend(fileText) {
       backend.heldModified.push(() => reportModified(modified, page));
       return new Promise(() => {});
     },
-    set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
+    set_save_pending: ({ pending, id }) => {
+      if (pending) pendingIds.add(++nextId);
+      else pendingIds.delete(id);
+      backend.savesPending = pendingIds.size;
+      return pending ? nextId : null;
+    },
     force_close: () => { backend.exited = true; backend.copy = null; },
     close_document: () => { backend.closed = true; backend.page = null; },
   };
@@ -698,6 +707,35 @@ for (const action of ['save', 'failed', 'undo', 'changed', 'window', 'discard', 
   await settle();
   check(results, 'cancelled Markdown Save As keeps the clean document open',
     !backend.exited && !backend.closed && !backend.modified && !backend.savesPending && backend.file === 'original');
+}
+
+// A clean picker in a reloaded page still waits for its own completion,
+// even if the end command of its predecessor arrives in the meantime.
+{
+  const { backend } = await saveBOverA();
+  backend.endWrite();
+  // Delay only the pending release, as when IPC outlives the first page.
+  const real = backend.answers.set_save_pending;
+  let release;
+  backend.answers.set_save_pending = args => {
+    if (args.pending) return real(args);
+    release = () => real(args);
+  };
+  backend.answerSave();
+  await settle();
+  backend.copy = backend.file;
+  const next = await reloadPage(backend);
+  backend.answers.set_save_pending = real;
+  let cancel;
+  backend.answers.pick_save_target = () => new Promise(resolve => { cancel = () => resolve(null); });
+  await next.clickSaveAs();
+  release();
+  await next.closeWindow();
+  check(results, 'the previous page cannot release the new Markdown picker',
+    backend.savesPending === 1 && !backend.modified && !backend.exited, told(backend));
+  cancel();
+  await settle();
+  check(results, 'the new page releases its own picker once', !backend.savesPending && !backend.exited);
 }
 
 await checkUndoThenReloadAfterTheSave();

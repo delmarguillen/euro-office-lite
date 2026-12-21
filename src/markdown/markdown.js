@@ -555,7 +555,12 @@
       log('save failed: ' + errorText(error));
       await tauri.dialog.message(saveErrorText(error), { title: t('saveError'), kind: 'error' });
     } finally {
-      await invoke('set_save_pending', { pending: false }).catch(function() {});
+      if (pending) {
+        // A page reloaded while saving may finish after the new page
+        // started a save. End only the operation this page began.
+        var id = await pending.catch(function() {});
+        await invoke('set_save_pending', { pending: false, id: id }).catch(function() {});
+      }
       saving = false;
     }
   }

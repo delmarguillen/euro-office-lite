@@ -874,13 +874,13 @@ mod tests {
         let token = state.grants.grant(file.clone(), GrantKind::Open).token;
         open_markdown(&state, &token).unwrap();
         *state.modified.lock().unwrap() = true;
-        crate::app_quit::begin_save(&state);
+        let save = crate::app_quit::begin_save(&state);
 
         store_markdown(&state, TEXT_B64, None).unwrap();
         assert!(crate::app_quit::has_unsaved_changes(&state));
 
         *state.modified.lock().unwrap() = false;
-        crate::app_quit::end_save(&state);
+        crate::app_quit::end_save(&state, save);
         assert!(!crate::app_quit::has_unsaved_changes(&state));
     }
 
@@ -1013,18 +1013,20 @@ mod tests {
         let dir = test_dir("reload-during-write");
         let file = file_with(&dir, "notes.md", b"old\n");
         let (state, _copy) = window_with_copy(&dir, &file, b"typed meanwhile\n");
-        crate::app_quit::begin_save(&state);
+        let old = crate::app_quit::begin_save(&state);
         store_markdown(&state, TEXT_B64, None).unwrap();
 
         let reloaded = reload_markdown(&state).unwrap().unwrap();
         assert_eq!(STANDARD.decode(&reloaded.data).unwrap(), b"typed meanwhile\n");
         assert!(end_saves_before_reload(&state, reloaded.page));
 
-        crate::app_quit::begin_save(&state);
+        let save = crate::app_quit::begin_save(&state);
+        crate::app_quit::end_save(&state, old);
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 1);
         store_markdown(&state, TEXT_B64, None).unwrap();
-        crate::app_quit::end_save(&state);
+        crate::app_quit::end_save(&state, save);
 
-        assert_eq!(*state.saves_pending.lock().unwrap(), 0);
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 0);
         assert!(!state.markdown_writes.any());
     }
 
@@ -1051,7 +1053,7 @@ mod tests {
         *state.modified.lock().unwrap() = true;
         assert!(end_saves_before_reload(&state, reloaded.page));
 
-        assert_eq!(*state.saves_pending.lock().unwrap(), 0);
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 0);
         assert!(crate::app_quit::has_unsaved_changes(&state), "once reported");
         assert_eq!(std::fs::read(&copy).unwrap(), b"A\n");
     }
@@ -1077,7 +1079,7 @@ mod tests {
 
         let taken = end_saves_before_reload(&state, first.page);
 
-        assert_eq!(*state.saves_pending.lock().unwrap(), 1, "the second page's save");
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 1, "the second page's save");
         assert!(crate::app_quit::has_unsaved_changes(&state));
         assert!(!crate::app_quit::discard_recovery_on_exit(
             crate::app_quit::has_unsaved_changes(&state)
@@ -1097,11 +1099,11 @@ mod tests {
         let reloaded = reload_markdown(&state).unwrap().unwrap();
 
         assert!(end_saves_before_reload(&state, reloaded.page));
-        assert_eq!(*state.saves_pending.lock().unwrap(), 0);
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 0);
 
         crate::app_quit::begin_save(&state);
         let taken_again = end_saves_before_reload(&state, reloaded.page);
-        assert_eq!(*state.saves_pending.lock().unwrap(), 1, "the reloaded page's own save");
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 1, "the reloaded page's own save");
         assert!(crate::app_quit::has_unsaved_changes(&state));
         assert!(!taken_again);
     }
@@ -1119,7 +1121,7 @@ mod tests {
         crate::app_quit::begin_save(&state);
 
         let taken = end_saves_before_reload(&state, reloaded.page);
-        assert_eq!(*state.saves_pending.lock().unwrap(), 1, "the open document's save");
+        assert_eq!(state.saves_pending.lock().unwrap().len(), 1, "the open document's save");
         assert!(!taken);
     }
 

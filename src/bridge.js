@@ -2531,18 +2531,32 @@ var _eoLastWrite = null;
 var _eoDestination = 0;
 var _eoUnwritten = null;
 var _eoEndingSave = false;
+// Once the point on disk has been replaced by another branch, even the
+// SDK's initial index cannot count as clean until a real write succeeds.
+var _eoDetachedHistories = new WeakSet();
+
+function _eoHistoryPoint(history, index) {
+  var point = history && history.Points && history.Points[index];
+  var items = point && point.Items;
+  return {
+    index: index, point: point, length: items && items.length,
+    last: items && items[items.length - 1]
+  };
+}
 
 function _eoRevision() {
   var ref = _getEditor();
   var history = ref.ew && ref.ew.AscCommon && ref.ew.AscCommon.History;
-  var index = history && history.Index;
-  var point = history && history.Points && history.Points[index];
-  var items = point && point.Items;
-  return {
-    ew: ref.ew, editor: ref.editor, edit: _eoEditRevision, history: history,
-    index: index, point: point, length: items && items.length,
-    last: items && items[items.length - 1]
-  };
+  return Object.assign(ref, _eoHistoryPoint(history, history && history.Index), {
+    edit: _eoEditRevision, history: history
+  });
+}
+
+function _eoPointStillPresent(history, before) {
+  if (before.index == null || before.index < 0 || !history.Points) return true;
+  var now = _eoHistoryPoint(history, before.index);
+  return !!before.point && before.point === now.point &&
+    before.length === now.length && before.last === now.last;
 }
 
 // EndSave reaches through the iframe to its current global editor. Check
@@ -2555,11 +2569,25 @@ function _eoSameEditor(ref) {
 
 function _eoEndEditorSave(ref, code) {
   if (!_eoSameEditor(ref) || !ref.ew || !ref.ew.DesktopOfflineAppDocumentEndSave) return false;
-  if (ref.savedPoint && ref.savedPoint.shared && ref.history) {
-    if (code === 0) ref.history.UserSavedIndex = ref.index;
-    else ref.editor.LastUserSavedIndex = ref.savedPoint.index;
+  var history = ref.history;
+  if (history && ref.savedPoint) {
+    // A rejected asc_Save can overwrite LastUserSavedIndex before checking
+    // canSave, without ever reaching LocalFileSave. Restore the point
+    // captured by the first request, updated only by confirmed writes.
+    if (code === 0) {
+      ref.savedPoint.confirmed = {
+        index: ref.index, point: ref.point, length: ref.length, last: ref.last
+      };
+      if (_eoDetachedHistories.delete(history)) history.ForceSave = false;
+    }
+    var saved = ref.savedPoint.confirmed;
+    if (!_eoPointStillPresent(history, saved)) _eoDetachedHistories.add(history);
+    var detached = _eoDetachedHistories.has(history);
+    // ForceSave is also how sdkjs marks a saved point lost to a branch.
+    if (detached) history.ForceSave = true;
+    if (code === 0) history.UserSavedIndex = detached ? null : saved.index;
+    else ref.editor.LastUserSavedIndex = detached ? null : saved.index;
   }
-  if (ref.savedPoint && code === 0) ref.savedPoint.index = ref.index;
   // The modified report from EndSave concerns the point just saved, not
   // an edit made after the next queued save was requested.
   _eoEndingSave = true;
@@ -2581,7 +2609,7 @@ function _eoCanClearModified() {
     return true;
   }
   var history = _eoUnwritten.history;
-  if (!history || typeof history.Have_Changes !== 'function') return false;
+  if (!history || _eoDetachedHistories.has(history) || typeof history.Have_Changes !== 'function') return false;
   if (history.Index === _eoUnwritten.index &&
       (!history.Points || history.Points[history.Index] === _eoUnwritten.point)) return false;
   if (history.Have_Changes(undefined, true) !== false) return false;
@@ -2684,16 +2712,18 @@ var _eoSavesPending = 0;
 function _eoBeginSave(writesFile) {
   if (!writesFile && !_eoUnsavedChanges) return false;
   _eoSavesPending += 1;
-  invoke('set_save_pending', { pending: true }).catch(function(){});
-  return true;
+  // Rust issues a unique ID, including across reloads. An old completion
+  // cannot remove an operation the next page has started.
+  return invoke('set_save_pending', { pending: true }).catch(function(){});
 }
 
 // Called after the save's outcome is applied: a failure has already put the
 // modified flag back (_eoRestoreModified), so the backend never sees both off.
-function _eoEndSave(begun) {
+async function _eoEndSave(begun) {
   if (!begun) return;
   _eoSavesPending -= 1;
-  invoke('set_save_pending', { pending: false }).catch(function(){});
+  var id = await begun;
+  await invoke('set_save_pending', { pending: false, id: id }).catch(function(){});
 }
 
 // The rule app_quit::has_unsaved_changes applies: modified, or any save
@@ -4665,12 +4695,14 @@ window.AscDesktopEditor = {
     var print = _eoWaitForPrint();
     _eoSaveSerial++;
     if (!previous || !_eoSameEditor(previous.revision)) {
-      revision.savedPoint = { index: revision.editor && revision.editor.LastUserSavedIndex };
+      var index = revision.editor && revision.editor.LastUserSavedIndex;
+      // The host's direct saveas command does not call asc_Save first.
+      if (index === undefined && revision.history) index = revision.history.UserSavedIndex;
+      revision.savedPoint = { confirmed: _eoHistoryPoint(revision.history, index) };
     } else {
       // sdkjs only has one LastUserSavedIndex. Keep the last confirmed
       // point across the queue, including when the first write fails.
       revision.savedPoint = previous.revision.savedPoint;
-      revision.savedPoint.shared = true;
     }
     var write = (async function() {
       var saved = false;
@@ -4678,6 +4710,11 @@ window.AscDesktopEditor = {
         await print;
         if (previous) await previous.done.catch(function(){});
         if (!_eoSameEditor(revision)) return false;
+        // A preceding write may have saved the very revision this export
+        // or cancelled picker is supposed to preserve.
+        if (previous && revision.savedPoint === previous.revision.savedPoint) {
+          wasModified = _eoUnsavedChanges;
+        }
         // Do not serialize edits made while waiting or redirect a pending
         // Ctrl+S to a file a preceding Save As has just made current.
         var explicitTarget = asCopy || (param && param.indexOf('saveas=true') !== -1);
@@ -4690,7 +4727,7 @@ window.AscDesktopEditor = {
         return saved === true;
       } finally {
         if (!saved && _eoSameEditor(revision)) _eoRestoreModified(wasModified);
-        _eoEndSave(begun);
+        await _eoEndSave(begun);
         _eoWrites.delete(write);
         if (_eoLastWrite.done === write) _eoLastWrite = null;
       }
@@ -5138,7 +5175,7 @@ window.AscDesktopEditor = {
       _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
       _eoEndPrint(print);
-      _eoEndSave(begun);
+      await _eoEndSave(begun);
     }
     // After the print has ended: a save that waited for it does not also
     // wait for this dialog to be closed.
@@ -5334,11 +5371,14 @@ async function _eoRequestClose(closeWindow) {
   try {
     var revision = _eoRevision();
     var serial = _eoSaveSerial;
+    // A print may itself be queued behind a picker. The write leaves
+    // _eoWrites before the print ends, but its result still governs Quit.
+    var writes = Array.from(_eoWrites);
     if (_eoPrintRunning) await _eoPrintRunning.ended;
     if (!_eoSameRevision(revision) || serial !== _eoSaveSerial) return;
 
     var discard = false;
-    if (!_eoWrites.size && _eoHasUnsavedChanges()) {
+    if (!writes.length && _eoHasUnsavedChanges()) {
       var buttons = { yes: _t('shortcutSave'), no: _t('dontSave'), cancel: _t('languageKeep') };
       var choice = await window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
         title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
@@ -5361,13 +5401,14 @@ async function _eoRequestClose(closeWindow) {
         } finally {
           if (!_eoWrites.size && _getEditor().editor === revision.editor) _eoRestoreModified(true);
         }
-        if (!_eoWrites.size) return;
+        writes = Array.from(_eoWrites);
+        if (!writes.length) return;
         revision = _eoRevision();
         serial = _eoSaveSerial;
       }
     }
-    if (_eoWrites.size) {
-      var results = await Promise.all(Array.from(_eoWrites));
+    if (writes.length) {
+      var results = await Promise.all(writes);
       if (!results.every(function(saved) { return saved === true; })) return;
     }
     if (!_eoSameRevision(revision) || serial !== _eoSaveSerial || _eoWrites.size || _eoSavesPending) return;

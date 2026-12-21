@@ -15,9 +15,18 @@ async function setup({ pdf = false } = {}) {
     file: 'original', disk: { original: 'disk' }, bytes: 'disk', pending: 0, dirty: false,
     exits: 0, prompts: 0, marked: 0, ended: [], picked: [], prints: [], reports: [],
   };
+  let nextSave = 0;
+  const live = new Set();
+  run.resetPending = () => { live.clear(); run.pending = 0; };
   const bridge = await loadBridge({ invoke: {
     current_document: () => ({ token: run.file, name: run.file + '.docx' }),
-    set_save_pending: ({ pending }) => { run.pending += pending ? 1 : -1; },
+    set_save_pending: ({ pending, id }) => {
+      if (pending) live.add(++nextSave);
+      // The old protocol decremented the count without naming a save.
+      else live.delete(id ?? live.values().next().value);
+      run.pending = live.size;
+      return pending ? nextSave : null;
+    },
     set_document_modified: ({ modified }) => { run.dirty = modified; run.reports.push(modified); },
     write_editor_bin: ({ data }) => { run.shared = Buffer.from(data, 'base64').toString(); return 'ok'; },
     save_file: () => {
@@ -250,6 +259,45 @@ for (const when of ['failure', 'dialog', 'cancel']) {
   await save;
   await tick();
   check(results, 'cancelling a clean Save As after undo invents no edit', !r.dirty && !r.pending);
+  r.stop();
+}
+
+{
+  const r = await setup();
+  const save = r.save();
+  await tick();
+  const print = r.desktop.Print();
+  r.quit();
+  await tick();
+  r.picked[0].resolve(null);
+  await Promise.all([save, print]);
+  await tick();
+  check(results, 'a waiting print cannot hide a cancelled clean Save As from Quit',
+    !r.exits && !r.pending && !r.dirty && !r.prompts);
+  r.quit();
+  check(results, 'the next clean Quit works', r.exits === 1);
+  r.stop();
+}
+
+{
+  const r = await setup();
+  const a = r.save();
+  await tick();
+  r.replace();
+  r.resetPending();
+  r.desktop._editorWindow.Asc.editor.asc_nativeGetFile = () => 'new editor';
+  const b = r.desktop.LocalFileSave('saveas=true', '', null, 65, '');
+  r.picked[0].resolve(null);
+  await a;
+  await tick();
+  r.quit();
+  check(results, 'the old save cannot release the new document’s pending picker',
+    r.pending === 1 && !r.exits && r.shared === 'new editor');
+  r.picked[1].resolve(null);
+  await b;
+  await tick();
+  check(results, 'the new picker releases only itself and stays open after cancellation',
+    !r.pending && !r.exits && !r.dirty);
   r.stop();
 }
 

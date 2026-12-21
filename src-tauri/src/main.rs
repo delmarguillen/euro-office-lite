@@ -668,7 +668,7 @@ fn main() {
             instance,
             doc_seq: std::sync::atomic::AtomicU64::new(1),
             modified: Mutex::new(false),
-            saves_pending: Mutex::new(0),
+            saves_pending: Default::default(),
             markdown_writes: markdown::RunningWrites::default(),
             markdown_write: Mutex::new(()),
             markdown_reloads: Mutex::new(markdown::PageReloads::default()),

@@ -52,8 +52,8 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 // reports: the page that began it may be gone (markdown.rs, RunningWrites).
 pub fn has_unsaved_changes(state: &AppState) -> bool {
     let modified = *state.modified.lock().unwrap();
-    let saves_pending = *state.saves_pending.lock().unwrap();
-    modified || saves_pending > 0 || state.markdown_writes.any()
+    let saving = !state.saves_pending.lock().unwrap().is_empty();
+    modified || saving || state.markdown_writes.any()
 }
 
 // The modified flag a page reports (set_document_modified). A Markdown page
@@ -70,19 +70,19 @@ pub fn report_modified(state: &AppState, modified: bool, page: Option<u64>) -> b
     true
 }
 
-// The page begins and ends each save of unsaved changes (set_save_pending) and
-// reports the modified flag (set_document_modified). No save command changes
-// either: with two saves running the end of one says nothing about the other,
-// and a change made while a save was being written is not in the file.
-pub fn begin_save(state: &AppState) {
-    *state.saves_pending.lock().unwrap() += 1;
+// A picker, write or print can outlive its document or page. The backend
+// issues the ID, never the webview. Clearing the set never reuses IDs, so
+// an old or duplicate completion cannot release a newer operation.
+pub fn begin_save(state: &AppState) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_SAVE: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT_SAVE.fetch_add(1, Ordering::Relaxed);
+    state.saves_pending.lock().unwrap().insert(id);
+    id
 }
 
-// A save that began before the document was replaced may end after
-// mark_document_clean: it must not go below zero.
-pub fn end_save(state: &AppState) {
-    let mut saves_pending = state.saves_pending.lock().unwrap();
-    *saves_pending = saves_pending.saturating_sub(1);
+pub fn end_save(state: &AppState, id: u64) {
+    state.saves_pending.lock().unwrap().remove(&id);
 }
 
 // The Markdown page was reloaded: the saves the page before it began and
@@ -93,7 +93,7 @@ pub fn end_save(state: &AppState) {
 // theirs still running is counted by the backend itself (markdown.rs,
 // RunningWrites).
 pub fn forget_page_saves(state: &AppState) {
-    *state.saves_pending.lock().unwrap() = 0;
+    state.saves_pending.lock().unwrap().clear();
 }
 
 // A document was just opened or created. A save of the previous one that
@@ -101,7 +101,7 @@ pub fn forget_page_saves(state: &AppState) {
 // and no page of a reload before it ends the saves of this one.
 pub fn mark_document_clean(state: &AppState) {
     *state.modified.lock().unwrap() = false;
-    *state.saves_pending.lock().unwrap() = 0;
+    state.saves_pending.lock().unwrap().clear();
     state.markdown_reloads.lock().unwrap().end();
 }
 
@@ -109,7 +109,7 @@ pub fn mark_document_clean(state: &AppState) {
 // them. Clearing the flags is what tells on_exit to delete the recovery folder.
 pub fn mark_exit_confirmed(state: &AppState) {
     *state.modified.lock().unwrap() = false;
-    *state.saves_pending.lock().unwrap() = 0;
+    state.saves_pending.lock().unwrap().clear();
 }
 
 // The only exit(0) of the app: every confirmed exit goes through here.
@@ -360,10 +360,11 @@ mod tests {
 
     // The order sdkjs follows: a change, then the "saved" report as the save
     // begins, while the save is still running (set_save_pending).
-    fn begin_save_after_a_change(state: &AppState) {
+    fn begin_save_after_a_change(state: &AppState) -> u64 {
         *state.modified.lock().unwrap() = true;
-        begin_save(state);
+        let save = begin_save(state);
         *state.modified.lock().unwrap() = false;
+        save
     }
 
     #[test]
@@ -395,10 +396,10 @@ mod tests {
     #[test]
     fn a_save_ending_while_another_runs_asks_before_quitting() {
         let state = test_state(&scratch("overlapping-saves-quit"));
-        begin_save_after_a_change(&state);
+        let first = begin_save_after_a_change(&state);
         begin_save_after_a_change(&state);
 
-        end_save(&state);
+        end_save(&state, first);
 
         assert_eq!(
             quit_action(has_unsaved_changes(&state)),
@@ -411,10 +412,10 @@ mod tests {
         let root = scratch("overlapping-saves-exit");
         let state = test_state(&root);
         let dir = live_session(&state, &root.join("recover"));
-        begin_save_after_a_change(&state);
+        let first = begin_save_after_a_change(&state);
         begin_save_after_a_change(&state);
 
-        end_save(&state);
+        end_save(&state, first);
         on_exit(&state);
 
         assert!(dir.exists());
@@ -423,11 +424,11 @@ mod tests {
     #[test]
     fn two_saves_that_both_ended_leave_nothing_unsaved() {
         let state = test_state(&scratch("overlapping-saves-ended"));
-        begin_save_after_a_change(&state);
-        begin_save_after_a_change(&state);
+        let first = begin_save_after_a_change(&state);
+        let second = begin_save_after_a_change(&state);
 
-        end_save(&state);
-        end_save(&state);
+        end_save(&state, first);
+        end_save(&state, second);
 
         assert!(!has_unsaved_changes(&state));
     }
@@ -435,21 +436,39 @@ mod tests {
     #[test]
     fn a_change_made_while_a_save_ran_is_unsaved_once_it_ends() {
         let state = test_state(&scratch("change-during-save"));
-        begin_save_after_a_change(&state);
+        let save = begin_save_after_a_change(&state);
         *state.modified.lock().unwrap() = true;
 
-        end_save(&state);
+        end_save(&state, save);
 
         assert!(has_unsaved_changes(&state));
     }
 
     #[test]
+    fn stale_completion_cannot_release_a_new_documents_save() {
+        let state = test_state(&scratch("save-identity"));
+        let a = begin_save(&state);
+        mark_document_clean(&state);
+        let b = begin_save(&state);
+        end_save(&state, a);
+        assert_eq!(quit_action(has_unsaved_changes(&state)), QuitAction::Confirm);
+        end_save(&state, b);
+        assert!(!has_unsaved_changes(&state));
+
+        let next = begin_save(&state);
+        end_save(&state, b);
+        assert!(has_unsaved_changes(&state));
+        end_save(&state, next);
+        assert!(!has_unsaved_changes(&state));
+    }
+
+    #[test]
     fn a_save_ending_after_its_document_was_replaced_counts_nothing() {
         let state = test_state(&scratch("save-ended-late"));
-        begin_save_after_a_change(&state);
+        let save = begin_save_after_a_change(&state);
         mark_document_clean(&state);
 
-        end_save(&state);
+        end_save(&state, save);
         begin_save_after_a_change(&state);
 
         assert!(has_unsaved_changes(&state));
@@ -479,7 +498,7 @@ mod tests {
 
         forget_page_saves(&state);
 
-        assert_eq!(*state.saves_pending.lock().unwrap(), 0);
+        assert!(state.saves_pending.lock().unwrap().is_empty());
         assert!(has_unsaved_changes(&state));
         drop(write);
         assert!(!has_unsaved_changes(&state));
@@ -504,9 +523,9 @@ mod tests {
         let state = test_state(&root);
         let dir = live_session(&state, &root.join("recover"));
         insert_image(&state);
-        begin_save_after_a_change(&state);
+        let save = begin_save_after_a_change(&state);
 
-        end_save(&state);
+        end_save(&state, save);
         on_exit(&state);
 
         assert!(!dir.exists());

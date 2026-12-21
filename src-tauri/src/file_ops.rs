@@ -29,13 +29,13 @@ pub struct AppState {
     // addresses (temp_layout.rs, "Document images").
     pub doc_seq: std::sync::atomic::AtomicU64,
     pub modified: Mutex<bool>,
-    // Saves of unsaved changes under way: the page adds one as each begins and
+    // Save IDs in flight: the page adds one as each begins and
     // takes one away as each ends (set_save_pending), and a reloaded Markdown
     // page starts from none once it has reported its modified flag
     // (markdown.rs, end_saves_before_reload). sdkjs reports the
     // document as saved when a save begins, so until the last one ends
     // `modified` can be false with nothing written (app_quit::has_unsaved_changes).
-    pub saves_pending: Mutex<u32>,
+    pub saves_pending: Mutex<std::collections::HashSet<u64>>,
     // The writes of the open Markdown file under way, counted by the backend
     // (markdown.rs, RunningWrites).
     pub markdown_writes: crate::markdown::RunningWrites,
@@ -2077,7 +2077,7 @@ pub(crate) fn test_state_for(root: &Path, instance: crate::temp_layout::Instance
         instance,
         doc_seq: std::sync::atomic::AtomicU64::new(1),
         modified: Mutex::new(false),
-        saves_pending: Mutex::new(0),
+        saves_pending: Default::default(),
         markdown_writes: crate::markdown::RunningWrites::default(),
         markdown_write: Mutex::new(()),
         markdown_reloads: Mutex::new(crate::markdown::PageReloads::default()),
