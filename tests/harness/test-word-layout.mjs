@@ -52,6 +52,16 @@ for (const unit of ['inch', 'pt']) {
     covered = -1;
     pending();
     assert.ok(accepted(sample()));
+    fields[i].offsetWidth = 0;
+    assert.throws(sample, /hidden Layout field/);
+    fields[i].offsetWidth = 10;
+    pending();
+    assert.ok(accepted(sample()));
+    fields[i].value = values[i].split(' ')[0] + ' cm';
+    assert.throws(sample, /wrong visible unit/);
+    fields[i].value = values[i];
+    pending();
+    assert.ok(accepted(sample()));
     const wrong = '99 ' + values[i].split(' ')[1];
     fields[i].value = wrong;
     pending();
