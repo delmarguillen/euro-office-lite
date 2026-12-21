@@ -87,7 +87,7 @@ function checkBothUnsaved(run, when) {
     JSON.stringify(run.backend));
 }
 
-// A is written while B's dialog is open.
+// B waits for the converter to release A's bytes before opening its picker.
 {
   const run = await makeRun();
   const saveA = deferred();
@@ -95,10 +95,11 @@ function checkBothUnsaved(run, when) {
   run.held.pick_save_target.push(deferred());
   await editThenSave(run, '');
   await editThenSave(run, 'saveas=true');
-  check(results, 'A is being written and the Save As dialog of B is open',
-    run.commands.includes('save_file') && run.commands.includes('pick_save_target'), run.commands.join(' '));
+  check(results, 'A is being written, B is counted but cannot replace Editor.bin',
+    run.commands.join(' ') === 'write_editor_bin save_file' && run.backend.savesPending === 2, run.commands.join(' '));
   saveA.resolve('ok');
   await settleAll();
+  check(results, 'B opens its picker only after A is written', run.commands.includes('pick_save_target'));
   checkBothUnsaved(run, 'A ended, B open');
   await quit(run);
   check(results, 'A ended, B open: Quit waits for the picker', run.confirms.length === 0, run.confirms.length + ' dialogs');
@@ -128,7 +129,7 @@ function checkBothUnsaved(run, when) {
   run.bridge.stopTimers();
 }
 
-// A fails while B's dialog is open.
+// A fails with B queued. B must still reach its picker.
 {
   const run = await makeRun();
   const saveA = deferred();

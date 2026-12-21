@@ -142,9 +142,11 @@ for (const docType of ['word', 'pdf']) {
   const run = await makeRun();
   run.bridge.sandbox.AscDesktopEditor.onDocumentModifiedChanged(false);
   const { done } = await startCall(run, save);
-  check(results, 'save with no changes: nothing pending', !unsaved(run), JSON.stringify(run.backend));
+  check(results, 'save with no changes: native close waits without a modified mark',
+    unsaved(run) && run.backend.savesPending === 1 && !run.backend.modified, JSON.stringify(run.backend));
   run.pending.save.resolve('ok');
   await done;
+  check(results, 'clean save finished: nothing pending', !unsaved(run), JSON.stringify(run.backend));
   run.bridge.stopTimers();
 }
 

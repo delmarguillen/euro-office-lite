@@ -506,11 +506,11 @@
   // and the recovery copy is settled (app_quit::has_unsaved_changes), also
   // when the text goes back to the saved one meanwhile: the file is about to
   // change.
-  async function writeSave(text, data, target) {
+  async function writeSave(text, data, target, pending) {
     saveState = Text.afterSaveEvent(saveState, { type: 'write-start', text: text });
-    await invoke('set_save_pending', { pending: true }).catch(function() {});
     var written = false;
     try {
+      await pending;
       await copyBeforeWrite(data);
       var name = await invoke('save_markdown', { data: data, token: target ? target.token : null });
       if (!name) throw new Error('save not acknowledged');
@@ -522,20 +522,24 @@
       // The backend ends no save on its own. The modified flag goes first, so
       // it never sees both off while the text on screen is not the saved one.
       await reportModified(true);
-      await invoke('set_save_pending', { pending: false }).catch(function() {});
     }
   }
 
   async function runSave(asNew) {
     if (!hasFile) asNew = true;
     try {
+      // An unmodified Save As must gate native Quit while its picker is
+      // open, too. No edit is invented just to hold the window open.
+      var pending = invoke('set_save_pending', { pending: true });
+      // An in-place Save takes its text immediately, before any await.
+      if (asNew) await pending;
       var target = asNew ? await pickSaveTarget() : null;
       if (asNew && !target) return;
       // The page was closed while the dialog was open.
       if (leaving) return;
       var text = currentText();
       var data = bytesToBase64(Text.encode(text, format));
-      var name = await writeSave(text, data, target);
+      var name = await writeSave(text, data, target, pending);
       hasFile = true;
       // Relative images now resolve against the new file's folder.
       if (target) {
@@ -551,6 +555,7 @@
       log('save failed: ' + errorText(error));
       await tauri.dialog.message(saveErrorText(error), { title: t('saveError'), kind: 'error' });
     } finally {
+      await invoke('set_save_pending', { pending: false }).catch(function() {});
       saving = false;
     }
   }

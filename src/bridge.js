@@ -1683,11 +1683,11 @@ async function _eoPickPdfTarget() {
 
 // Saves the open PDF, over itself or, for Save As, where the user picks. Ends
 // the editor's save the way the other editors do.
-async function _eoSavePdf(ref, isSaveAs, revision) {
-  var wasModified = _eoUnsavedChanges;
+async function _eoSavePdf(ref, isSaveAs, wasModified) {
   var target = null;
   if (isSaveAs) {
     target = await _eoPickPdfTarget();
+    if (!_eoSameEditor(ref)) return;
     if (!target) {
       _eoEndSaveKeepingModified(ref, wasModified);
       return;
@@ -1695,15 +1695,22 @@ async function _eoSavePdf(ref, isSaveAs, revision) {
   }
   var token = target ? target.token : null;
   try {
-    if (_getEditor().editor !== ref.editor) return;
+    if (!_eoSameRevision(ref)) {
+      _eoEndSaveKeepingModified(ref, wasModified);
+      return;
+    }
     _eoRequireSaveAck(await invoke('save_pdf', { data: _eoPdfChanges(ref), token: token }));
   } catch (e) {
     window._eoLog('[SAVE] pdf failed: ' + ((e && e.message) || e));
     await _eoFailSave(ref, e, wasModified);
     return;
   }
-  if (target && _getEditor().editor === ref.editor) _eoShowSavedName(target.name);
-  return _eoWritten(ref, revision, false);
+  if (!_eoSameEditor(ref)) return;
+  if (target) {
+    _eoDestination++;
+    _eoShowSavedName(target.name);
+  }
+  return _eoWritten(ref, false);
 }
 
 // The saved file's name in the window title and the editor's title fields.
@@ -2510,7 +2517,7 @@ function _eoWatchEditingError(api) {
 // Whether the document has changes no save has written yet. sdkjs calls
 // onDocumentModifiedChanged(false) when a save begins, before LocalFileSave,
 // so _isModified is already false when the save reads it. This flag ignores
-// that false: only a change sets it and only a save that ends well clears it.
+// that false until the write ends. Undo outside a write also clears it.
 var _eoUnsavedChanges = false;
 
 // The saved marker can move before the write. Keep the identity of the
@@ -2520,6 +2527,10 @@ var _eoEditRevision = 0;
 var _eoEditingCell = false;
 var _eoWrites = new Set();
 var _eoSaveSerial = 0;
+var _eoLastWrite = null;
+var _eoDestination = 0;
+var _eoUnwritten = null;
+var _eoEndingSave = false;
 
 function _eoRevision() {
   var ref = _getEditor();
@@ -2532,6 +2543,50 @@ function _eoRevision() {
     index: index, point: point, length: items && items.length,
     last: items && items[items.length - 1]
   };
+}
+
+// EndSave reaches through the iframe to its current global editor. Check
+// the API and History again after every asynchronous dialog or IPC.
+function _eoSameEditor(ref) {
+  var current = _getEditor();
+  return current.ew === ref.ew && current.editor === ref.editor &&
+    (current.ew && current.ew.AscCommon && current.ew.AscCommon.History) === ref.history;
+}
+
+function _eoEndEditorSave(ref, code) {
+  if (!_eoSameEditor(ref) || !ref.ew || !ref.ew.DesktopOfflineAppDocumentEndSave) return false;
+  if (ref.savedPoint && ref.savedPoint.shared && ref.history) {
+    if (code === 0) ref.history.UserSavedIndex = ref.index;
+    else ref.editor.LastUserSavedIndex = ref.savedPoint.index;
+  }
+  if (ref.savedPoint && code === 0) ref.savedPoint.index = ref.index;
+  // The modified report from EndSave concerns the point just saved, not
+  // an edit made after the next queued save was requested.
+  _eoEndingSave = true;
+  try {
+    ref.ew.DesktopOfflineAppDocumentEndSave(code);
+  } finally {
+    _eoEndingSave = false;
+  }
+  return _eoSameEditor(ref);
+}
+
+// A failed write or a copy has no authority to mark this point clean.
+// Accept a genuine undo to the saved point, using the same query sdkjs
+// makes in the local editors. A successful write removes the guard.
+function _eoCanClearModified() {
+  if (!_eoUnwritten) return true;
+  if (!_eoSameEditor(_eoUnwritten)) {
+    _eoUnwritten = null;
+    return true;
+  }
+  var history = _eoUnwritten.history;
+  if (!history || typeof history.Have_Changes !== 'function') return false;
+  if (history.Index === _eoUnwritten.index &&
+      (!history.Points || history.Points[history.Index] === _eoUnwritten.point)) return false;
+  if (history.Have_Changes(undefined, true) !== false) return false;
+  _eoUnwritten = null;
+  return true;
 }
 
 function _eoSameRevision(before) {
@@ -2561,6 +2616,9 @@ function _eoWatchCellEdit(api) {
 function _eoReportModified() {
   function report() {
     var modified = window.AscDesktopEditor._isModified || _eoEditingCell;
+    // A real undo, unlike the clean report at save start, has no pending
+    // write. Cancelling a later Save As must not resurrect that old edit.
+    if (!modified && !_eoSavesPending) _eoMarkSavedChanges();
     invoke('set_document_modified', { modified: modified }).catch(function(){});
   }
   // sdkjs reports a clean document just before it starts LocalFileSave.
@@ -2570,9 +2628,10 @@ function _eoReportModified() {
 }
 
 function _eoSetModified(modified) {
+  if (!modified && !_eoCanClearModified()) return;
   window.AscDesktopEditor._isModified = modified;
   if (modified) {
-    _eoEditRevision++;
+    if (!_eoEndingSave) _eoEditRevision++;
     _eoMarkUnsavedChanges();
   }
   _eoReportModified();
@@ -2586,14 +2645,17 @@ function _eoRequireSaveAck(answer) {
 
 // Only an acknowledged write of this revision can release a waiting close.
 // A changed document needs its recovery log even when the old bytes reached disk.
-function _eoWritten(ref, revision, recoverable) {
-  if (_getEditor().editor !== ref.editor) return false;
+function _eoWritten(ref, recoverable) {
+  if (!_eoSameEditor(ref)) return false;
   // EndSave(0) keeps the saved point at the bytes actually written.
   // Restoring the old point would make undo to it incorrectly look clean.
-  var current = _eoSameRevision(revision) && !_eoEditingCell;
-  if (!ref.ew.DesktopOfflineAppDocumentEndSave) return false;
-  ref.ew.DesktopOfflineAppDocumentEndSave(0);
-  if (!current || !_eoSameRevision(revision) || _eoEditingCell || window.AscDesktopEditor._isModified) {
+  var current = _eoSameRevision(ref) && !_eoEditingCell;
+  if (current && _eoUnwritten) {
+    _eoUnwritten = null;
+    _eoSetModified(false);
+  }
+  if (!_eoEndEditorSave(ref, 0)) return false;
+  if (!current || !_eoSameRevision(ref) || _eoEditingCell || window.AscDesktopEditor._isModified) {
     _eoRestoreModified(true);
     return false;
   }
@@ -2613,14 +2675,14 @@ function _eoMarkSavedChanges() {
 // The backend decides from set_document_modified whether an exit asks and
 // keeps the recovery folder, and the false sdkjs sends as a save, a save as or
 // an export begins reaches it too. sdkjs sends none for a print, which is
-// counted with them all the same (Print). They can run at once, so the ones
-// of unsaved changes still running are counted, here and in the backend: each
+// counted when modified (Print). Even a clean Save As must be allowed
+// to finish its picker and write. Count each request in both places: each
 // one that begins adds one (set_save_pending true) and takes it away when it
 // ends (set_save_pending false). Nothing else ends one, in either place.
 var _eoSavesPending = 0;
 
-function _eoBeginSave() {
-  if (!_eoUnsavedChanges) return false;
+function _eoBeginSave(writesFile) {
+  if (!writesFile && !_eoUnsavedChanges) return false;
   _eoSavesPending += 1;
   invoke('set_save_pending', { pending: true }).catch(function(){});
   return true;
@@ -2634,8 +2696,8 @@ function _eoEndSave(begun) {
   invoke('set_save_pending', { pending: false }).catch(function(){});
 }
 
-// The rule app_quit::has_unsaved_changes applies: modified, or any save of
-// unsaved changes still running. Anything that would drop the document asks
+// The rule app_quit::has_unsaved_changes applies: modified, or any save
+// still running. Anything that would drop the document asks
 // with this, not with _isModified, which sdkjs clears as a save begins.
 function _eoHasUnsavedChanges() {
   return window.AscDesktopEditor._isModified || _eoEditingCell || _eoSavesPending > 0;
@@ -2646,6 +2708,7 @@ function _eoHasUnsavedChanges() {
 function _eoRestoreModified(wasModified) {
   if (!wasModified) return;
   _eoMarkUnsavedChanges();
+  _eoUnwritten = _eoRevision();
   if (window.AscDesktopEditor._isModified) return;
   window.AscDesktopEditor._isModified = true;
   invoke('set_document_modified', { modified: true }).catch(function(){});
@@ -2657,16 +2720,14 @@ function _eoRestoreModified(wasModified) {
 // code closes the "saving" indicator the same way and restores that index;
 // 1 is the code that shows no error message (only 2 does).
 function _eoEndSaveKeepingModified(ref, wasModified) {
-  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-    ref.ew.DesktopOfflineAppDocumentEndSave(1);
-  }
-  _eoRestoreModified(wasModified);
+  if (_eoEndEditorSave(ref, 1)) _eoRestoreModified(wasModified);
 }
 
 // Ends a save that failed. The modified mark goes back before the error
 // dialog, not after it: sdkjs reported the document as saved when the save
 // began, and the title must not lose its mark while the dialog is open.
 async function _eoFailSave(ref, err, wasModified) {
+  if (!_eoSameEditor(ref)) return;
   _eoRestoreModified(wasModified);
   await window.__TAURI__.dialog.message(
     _eoSaveErrorText(err),
@@ -2715,7 +2776,7 @@ async function _eoWaitForPrint() {
 // save waits for this print: sdkjs has that save open, and how it ends says
 // whether the document is saved.
 function _eoReportPrintEnd(ref, code, wasModified) {
-  if (_eoSavesWaitingForPrint > 0) return;
+  if (_eoSavesWaitingForPrint > 0 || _getEditor().editor !== ref.editor) return;
   if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
   }
@@ -4593,48 +4654,70 @@ window.AscDesktopEditor = {
   },
 
   LocalFileSave: function(param, password, docinfo, fileType, jsonOptions) {
-    // Export requests last only for this stack. Keep the actual write
-    // promise available to a close already waiting or requested later.
+    // Capture the SDK request now. Reserve a place before any await. Earlier
+    // saves own Editor.bin until their conversion (or picker) finishes.
     var asCopy = _eoExportRequested;
     var revision = _eoRevision();
-    var begun = _eoBeginSave();
+    var wasModified = _eoUnsavedChanges;
+    var destination = _eoDestination;
+    var previous = _eoLastWrite;
+    var begun = _eoBeginSave(true);
+    var print = _eoWaitForPrint();
     _eoSaveSerial++;
+    if (!previous || !_eoSameEditor(previous.revision)) {
+      revision.savedPoint = { index: revision.editor && revision.editor.LastUserSavedIndex };
+    } else {
+      // sdkjs only has one LastUserSavedIndex. Keep the last confirmed
+      // point across the queue, including when the first write fails.
+      revision.savedPoint = previous.revision.savedPoint;
+      revision.savedPoint.shared = true;
+    }
     var write = (async function() {
       var saved = false;
       try {
-        await _eoWaitForPrint();
-        if (_getEditor().editor !== revision.editor) return false;
+        await print;
+        if (previous) await previous.done.catch(function(){});
+        if (!_eoSameEditor(revision)) return false;
+        // Do not serialize edits made while waiting or redirect a pending
+        // Ctrl+S to a file a preceding Save As has just made current.
+        var explicitTarget = asCopy || (param && param.indexOf('saveas=true') !== -1);
+        if (!_eoSameRevision(revision) || (!explicitTarget && destination !== _eoDestination)) {
+          _eoEndSaveKeepingModified(revision, wasModified);
+          return false;
+        }
         saved = await window.AscDesktopEditor._saveDocument(
-          param, password, docinfo, fileType, jsonOptions, asCopy, revision);
-        return !asCopy && saved === true;
+          param, password, docinfo, fileType, jsonOptions, asCopy, revision, wasModified);
+        return saved === true;
       } finally {
-        if (!saved && _getEditor().editor === revision.editor) _eoRestoreModified(begun);
+        if (!saved && _eoSameEditor(revision)) _eoRestoreModified(wasModified);
         _eoEndSave(begun);
         _eoWrites.delete(write);
+        if (_eoLastWrite.done === write) _eoLastWrite = null;
       }
     })();
+    _eoLastWrite = { revision: revision, done: write };
     _eoWrites.add(write);
     return write;
   },
 
   // `asCopy`: an Export, which writes a copy and leaves the window on its
   // document whatever the format.
-  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions, asCopy, revision) {
+  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions, asCopy, ref, wasModified) {
     var isSaveAs = asCopy || (param && param.indexOf('saveas=true') !== -1);
-    // Read before the first await: another save that ends meanwhile clears it.
-    var wasModified = _eoUnsavedChanges;
 
     var docType = window.AscDesktopEditor._currentDocType || 'word';
     window._eoLog('[SAVE] docType=' + docType + ' saveAs=' + !!isSaveAs + ' fileType=' + fileType);
 
-    var ref = _getEditor();
     if (!ref.editor) {
       window._eoLog('[EO] LocalFileSave aborted: editor API not found');
       return;
     }
 
     if (docType === 'pdf') {
-      return _eoSavePdf(ref, isSaveAs, revision);
+      // The offline PDF editor offers Save As. Its save_pdf command always
+      // adopts the target. Never turn a download/export into that operation.
+      if (asCopy) return _eoFailSave(ref, 'unsupported PDF export', wasModified);
+      return _eoSavePdf(ref, isSaveAs, wasModified);
     }
 
     try {
@@ -4666,7 +4749,7 @@ window.AscDesktopEditor = {
       }
 
       var current = await invoke('current_document');
-      if (_getEditor().editor !== ref.editor) return;
+      if (!_eoSameEditor(ref)) return;
       var currentName = current ? current.name : null;
       if (!isSaveAs && !current) isSaveAs = true;
       var proposedExt = null;
@@ -4693,7 +4776,7 @@ window.AscDesktopEditor = {
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
-        if (_getEditor().editor !== ref.editor) return;
+        if (!_eoSameEditor(ref)) return;
         keepsDocument = !target;
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();
@@ -4709,7 +4792,9 @@ window.AscDesktopEditor = {
             keepsDocument = saveArgs.copy || answer === _EO_SAVED_COPY;
             if (!keepsDocument) {
               _eoRequireSaveAck(answer);
-              if (_getEditor().editor === ref.editor) _eoShowSavedName(target.name);
+              if (!_eoSameEditor(ref)) return;
+              _eoDestination++;
+              _eoShowSavedName(target.name);
             }
           } catch(saveErr) {
             window._eoLog('[EO] SaveAs failed: ' + saveErr);
@@ -4735,12 +4820,10 @@ window.AscDesktopEditor = {
         _eoEndSaveKeepingModified(ref, wasModified);
         return;
       }
-      return _eoWritten(ref, revision, true);
+      return _eoWritten(ref, true);
     } catch(e) {
       window._eoLog('[EO] Error saving file:', e);
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(1);
-      }
+      _eoEndSaveKeepingModified(ref, wasModified);
     }
   },
 
@@ -5015,10 +5098,18 @@ window.AscDesktopEditor = {
     // Counted with the saves while it runs. sdkjs reports nothing as saved
     // for a print: asc_Print calls this without going through asc_Save.
     var begun = _eoBeginSave();
+    // Only wait for saves already ahead of this print. Later saves see
+    // _eoPrintRunning and wait for us, never the other way around.
+    var previous = _eoLastWrite;
     var print = _eoBeginPrint();
     var wasModified = _eoUnsavedChanges;
     var failure = null;
     try {
+      if (previous) {
+        await previous.done.catch(function(){});
+        if (_getEditor().editor !== ref.editor) return;
+        wasModified = _eoUnsavedChanges;
+      }
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.

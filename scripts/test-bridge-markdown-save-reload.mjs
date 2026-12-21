@@ -273,6 +273,7 @@ async function loadPage(backend, search) {
     text: () => stub('md-source').value,
     type: async (text) => { stub('md-source').value = text; listeners['md-source:input'](); await settle(); },
     runTimers: async () => { timers.splice(0).forEach((callback) => callback()); await settle(); },
+    clickSaveAs: async () => { listeners['md-save-as:click'](); await settle(); },
     clickSave: async () => { listeners['md-save:click'](); await settle(); },
     clickClose: async () => { listeners['md-close:click'](); await settle(); },
     // The window's close button, and Quit: the same rule (app_quit.rs).
@@ -682,6 +683,21 @@ for (const action of ['save', 'failed', 'undo', 'changed', 'window', 'discard', 
     check(results, action + ': keeps the editor and its recovery copy', !left && backend.modified &&
       backend.file === (action === 'failed' ? 'A' : 'B') && backend.copy === page.text(), told(backend));
   }
+}
+
+{
+  const backend = makeBackend('original');
+  let answer;
+  backend.answers.pick_save_target = () => new Promise(resolve => { answer = resolve; });
+  const page = await openPage(backend);
+  await page.clickSaveAs();
+  await page.closeWindow();
+  check(results, 'clean Markdown picker gates native Quit without changing modified',
+    backend.savesPending === 1 && !backend.modified && !backend.exited && !backend.asked, told(backend));
+  answer(null);
+  await settle();
+  check(results, 'cancelled Markdown Save As keeps the clean document open',
+    !backend.exited && !backend.closed && !backend.modified && !backend.savesPending && backend.file === 'original');
 }
 
 await checkUndoThenReloadAfterTheSave();
