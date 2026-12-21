@@ -769,7 +769,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'This app was started with --system-title-bar, --no-title-bar or EURO_OFFICE_LITE_TITLE_BAR. That choice is used and this setting is ignored.',
     openNewWindowFailedMsg: 'The file could not be opened in a new window. The current document has not changed.',
     openElsewhereMsg: 'This file is already open in another window. Use that window to work on it.',
-    unsavedDiscardClose: 'The current document has unsaved changes. Do you want to discard them and close?',
+    saveBeforeClose: 'Save changes before closing?', dontSave: 'Don’t save',
     saveError: 'Save error', saveErrorMsg: 'Could not save the file.\n\nTarget format not compatible with this document type.',
     saveDeniedMsg: 'Could not save the file.\n\nYou do not have permission to write there, or the file is read-only.',
     saveElsewhereMsg: 'Could not save the file.\n\nThe file is open in another window. Nothing has been saved.',
@@ -845,7 +845,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'La aplicación se inició con --system-title-bar, --no-title-bar o EURO_OFFICE_LITE_TITLE_BAR. Se usa esa opción y este ajuste no tiene efecto.',
     openNewWindowFailedMsg: 'No se pudo abrir el archivo en una ventana nueva. El documento actual no ha cambiado.',
     openElsewhereMsg: 'Este archivo ya está abierto en otra ventana. Usa esa ventana para trabajar con él.',
-    unsavedDiscardClose: 'El documento actual tiene cambios sin guardar. ¿Desea descartarlos y cerrar?',
+    saveBeforeClose: '¿Desea guardar los cambios antes de cerrar?', dontSave: 'No guardar',
     saveError: 'Error al guardar', saveErrorMsg: 'No se pudo guardar el archivo.\n\nFormato de destino no compatible con este tipo de documento.',
     saveDeniedMsg: 'No se pudo guardar el archivo.\n\nNo tiene permiso para escribir en esa ubicación, o el archivo es de solo lectura.',
     saveElsewhereMsg: 'No se pudo guardar el archivo.\n\nEl archivo está abierto en otra ventana. No se ha guardado nada.',
@@ -920,7 +920,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'L\'application a été lancée avec --system-title-bar, --no-title-bar ou EURO_OFFICE_LITE_TITLE_BAR. Ce choix est utilisé et ce réglage est ignoré.',
     openNewWindowFailedMsg: 'Impossible d\'ouvrir le fichier dans une nouvelle fenêtre. Le document actuel n\'a pas changé.',
     openElsewhereMsg: 'Ce fichier est déjà ouvert dans une autre fenêtre. Utilisez l\'autre fenêtre pour y travailler.',
-    unsavedDiscardClose: 'Le document actuel contient des modifications non enregistrées. Voulez-vous les abandonner et fermer ?',
+    saveBeforeClose: 'Enregistrer les modifications avant de fermer ?', dontSave: 'Ne pas enregistrer',
     saveError: 'Erreur de sauvegarde', saveErrorMsg: 'Impossible d\'enregistrer le fichier.\n\nFormat de destination incompatible avec ce type de document.',
     saveDeniedMsg: 'Impossible d\'enregistrer le fichier.\n\nVous n\'avez pas l\'autorisation d\'écrire à cet emplacement, ou le fichier est en lecture seule.',
     saveElsewhereMsg: 'Impossible d\'enregistrer le fichier.\n\nLe fichier est ouvert dans une autre fenêtre. Rien n\'a été enregistré.',
@@ -995,7 +995,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'Die App wurde mit --system-title-bar, --no-title-bar oder EURO_OFFICE_LITE_TITLE_BAR gestartet. Diese Wahl gilt, diese Einstellung hat keine Wirkung.',
     openNewWindowFailedMsg: 'Die Datei konnte nicht in einem neuen Fenster geöffnet werden. Das aktuelle Dokument ist unverändert.',
     openElsewhereMsg: 'Diese Datei ist bereits in einem anderen Fenster geöffnet. Bearbeiten Sie sie im anderen Fenster.',
-    unsavedDiscardClose: 'Das aktuelle Dokument enthält ungespeicherte Änderungen. Möchten Sie diese verwerfen und schließen?',
+    saveBeforeClose: 'Änderungen vor dem Schließen speichern?', dontSave: 'Nicht speichern',
     saveError: 'Speicherfehler', saveErrorMsg: 'Die Datei konnte nicht gespeichert werden.\n\nZielformat nicht kompatibel mit diesem Dokumenttyp.',
     saveDeniedMsg: 'Die Datei konnte nicht gespeichert werden.\n\nSie haben keine Schreibberechtigung für diesen Ort, oder die Datei ist schreibgeschützt.',
     saveElsewhereMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDie Datei ist in einem anderen Fenster geöffnet. Es wurde nichts gespeichert.',
@@ -1070,7 +1070,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'L\'app è stata avviata con --system-title-bar, --no-title-bar o EURO_OFFICE_LITE_TITLE_BAR. Si usa quella scelta e questa impostazione non ha effetto.',
     openNewWindowFailedMsg: 'Impossibile aprire il file in una nuova finestra. Il documento attuale non è cambiato.',
     openElsewhereMsg: 'Questo file è già aperto in un\'altra finestra. Usa quella finestra per lavorarci.',
-    unsavedDiscardClose: 'Il documento attuale ha modifiche non salvate. Vuoi eliminarle e chiudere?',
+    saveBeforeClose: 'Salvare le modifiche prima di chiudere?', dontSave: 'Non salvare',
     saveError: 'Errore di salvataggio', saveErrorMsg: 'Impossibile salvare il file.\n\nFormato di destinazione non compatibile con questo tipo di documento.',
     saveDeniedMsg: 'Impossibile salvare il file.\n\nNon si dispone dell\'autorizzazione a scrivere in questa posizione, oppure il file è di sola lettura.',
     saveElsewhereMsg: 'Impossibile salvare il file.\n\nIl file è aperto in un\'altra finestra. Non è stato salvato nulla.',
@@ -1145,7 +1145,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'A aplicação foi iniciada com --system-title-bar, --no-title-bar ou EURO_OFFICE_LITE_TITLE_BAR. Essa opção é usada e esta definição não tem efeito.',
     openNewWindowFailedMsg: 'Não foi possível abrir o arquivo em uma nova janela. O documento atual não foi alterado.',
     openElsewhereMsg: 'Este arquivo já está aberto em outra janela. Use essa janela para trabalhar nele.',
-    unsavedDiscardClose: 'O documento atual tem alterações não salvas. Deseja descartá-las e fechar?',
+    saveBeforeClose: 'Salvar as alterações antes de fechar?', dontSave: 'Não salvar',
     saveError: 'Erro ao salvar', saveErrorMsg: 'Não foi possível salvar o arquivo.\n\nFormato de destino não compatível com este tipo de documento.',
     saveDeniedMsg: 'Não foi possível salvar o arquivo.\n\nVocê não tem permissão para gravar nesse local, ou o arquivo é somente leitura.',
     saveElsewhereMsg: 'Não foi possível salvar o arquivo.\n\nO arquivo está aberto em outra janela. Nada foi salvo.',
@@ -1220,7 +1220,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'Приложение запущено с --system-title-bar, --no-title-bar или EURO_OFFICE_LITE_TITLE_BAR. Используется этот выбор, эта настройка не действует.',
     openNewWindowFailedMsg: 'Не удалось открыть файл в новом окне. Текущий документ не изменён.',
     openElsewhereMsg: 'Этот файл уже открыт в другом окне. Работайте с ним в том окне.',
-    unsavedDiscardClose: 'Текущий документ содержит несохранённые изменения. Отменить их и закрыть?',
+    saveBeforeClose: 'Сохранить изменения перед закрытием?', dontSave: 'Не сохранять',
     saveError: 'Ошибка сохранения', saveErrorMsg: 'Не удалось сохранить файл.\n\nФормат назначения несовместим с этим типом документа.',
     saveDeniedMsg: 'Не удалось сохранить файл.\n\nНет прав на запись в это место, или файл доступен только для чтения.',
     saveElsewhereMsg: 'Не удалось сохранить файл.\n\nФайл открыт в другом окне. Ничего не сохранено.',
@@ -1295,7 +1295,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'Застосунок запущено з --system-title-bar, --no-title-bar або EURO_OFFICE_LITE_TITLE_BAR. Використовується цей вибір, цей параметр не діє.',
     openNewWindowFailedMsg: 'Не вдалося відкрити файл у новому вікні. Поточний документ не змінено.',
     openElsewhereMsg: 'Цей файл уже відкрито в іншому вікні. Працюйте з ним у тому вікні.',
-    unsavedDiscardClose: 'Поточний документ має незбережені зміни. Бажаєте скасувати їх і закрити?',
+    saveBeforeClose: 'Зберегти зміни перед закриттям?', dontSave: 'Не зберігати',
     saveError: 'Помилка збереження', saveErrorMsg: 'Не вдалося зберегти файл.\n\nФормат призначення несумісний із цим типом документа.',
     saveDeniedMsg: 'Не вдалося зберегти файл.\n\nНемає дозволу на запис у це місце, або файл доступний лише для читання.',
     saveElsewhereMsg: 'Не вдалося зберегти файл.\n\nФайл відкрито в іншому вікні. Нічого не збережено.',
@@ -1370,7 +1370,7 @@ var _UI_STRINGS = {
     titleBarOverride: '启动应用时使用了 --system-title-bar、--no-title-bar 或 EURO_OFFICE_LITE_TITLE_BAR，将使用该选择，此设置不生效。',
     openNewWindowFailedMsg: '无法在新窗口中打开文件。当前文档未更改。',
     openElsewhereMsg: '此文件已在另一个窗口中打开。请在该窗口中编辑它。',
-    unsavedDiscardClose: '当前文档有未保存的更改。是否放弃更改并关闭？',
+    saveBeforeClose: '关闭前是否保存更改？', dontSave: '不保存',
     saveError: '保存错误', saveErrorMsg: '无法保存文件。\n\n目标格式与此文档类型不兼容。',
     saveDeniedMsg: '无法保存文件。\n\n您没有写入该位置的权限，或该文件为只读。',
     saveElsewhereMsg: '无法保存文件。\n\n该文件已在另一个窗口中打开。未保存任何内容。',
@@ -1445,7 +1445,7 @@ var _UI_STRINGS = {
     titleBarOverride: 'アプリは --system-title-bar、--no-title-bar または EURO_OFFICE_LITE_TITLE_BAR を指定して起動されました。その指定が使われ、この設定は無効です。',
     openNewWindowFailedMsg: '新しいウィンドウでファイルを開けませんでした。現在のドキュメントは変更されていません。',
     openElsewhereMsg: 'このファイルは別のウィンドウで既に開かれています。そのウィンドウで作業してください。',
-    unsavedDiscardClose: '現在のドキュメントには未保存の変更があります。変更を破棄して閉じますか？',
+    saveBeforeClose: '閉じる前に変更を保存しますか？', dontSave: '保存しない',
     saveError: '保存エラー', saveErrorMsg: 'ファイルを保存できませんでした。\n\n対象の形式はこのドキュメントタイプと互換性がありません。',
     saveDeniedMsg: 'ファイルを保存できませんでした。\n\nその場所への書き込み権限がないか、ファイルが読み取り専用です。',
     saveElsewhereMsg: 'ファイルを保存できませんでした。\n\nこのファイルは別のウィンドウで開かれています。何も保存されていません。',
@@ -1683,11 +1683,11 @@ async function _eoPickPdfTarget() {
 
 // Saves the open PDF, over itself or, for Save As, where the user picks. Ends
 // the editor's save the way the other editors do.
-async function _eoSavePdf(ref, isSaveAs) {
-  var wasModified = _eoUnsavedChanges;
+async function _eoSavePdf(ref, isSaveAs, wasModified) {
   var target = null;
   if (isSaveAs) {
     target = await _eoPickPdfTarget();
+    if (!_eoSameEditor(ref)) return;
     if (!target) {
       _eoEndSaveKeepingModified(ref, wasModified);
       return;
@@ -1695,17 +1695,22 @@ async function _eoSavePdf(ref, isSaveAs) {
   }
   var token = target ? target.token : null;
   try {
-    await invoke('save_pdf', { data: _eoPdfChanges(ref), token: token });
+    if (!_eoSameRevision(ref)) {
+      _eoEndSaveKeepingModified(ref, wasModified);
+      return;
+    }
+    _eoRequireSaveAck(await invoke('save_pdf', { data: _eoPdfChanges(ref), token: token }));
   } catch (e) {
     window._eoLog('[SAVE] pdf failed: ' + ((e && e.message) || e));
     await _eoFailSave(ref, e, wasModified);
     return;
   }
-  if (target) _eoShowSavedName(target.name);
-  _eoMarkSavedChanges();
-  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-    ref.ew.DesktopOfflineAppDocumentEndSave(0);
+  if (!_eoSameEditor(ref)) return;
+  if (target) {
+    _eoDestination++;
+    _eoShowSavedName(target.name);
   }
+  return _eoWritten(ref, false);
 }
 
 // The saved file's name in the window title and the editor's title fields.
@@ -2512,8 +2517,180 @@ function _eoWatchEditingError(api) {
 // Whether the document has changes no save has written yet. sdkjs calls
 // onDocumentModifiedChanged(false) when a save begins, before LocalFileSave,
 // so _isModified is already false when the save reads it. This flag ignores
-// that false: only a change sets it and only a save that ends well clears it.
+// that false until the write ends. Undo outside a write also clears it.
 var _eoUnsavedChanges = false;
+
+// The saved marker can move before the write. Keep the identity of the
+// document and the history point, too: undo and a new edit may reuse an
+// index, and another keystroke can extend the point without moving it.
+var _eoEditRevision = 0;
+var _eoEditingCell = false;
+var _eoWrites = new Set();
+var _eoSaveSerial = 0;
+var _eoLastWrite = null;
+var _eoDestination = 0;
+var _eoUnwritten = null;
+var _eoEndingSave = false;
+// Once the point on disk has been replaced by another branch, even the
+// SDK's initial index cannot count as clean until a real write succeeds.
+var _eoDetachedHistories = new WeakSet();
+
+function _eoHistoryPoint(history, index) {
+  var point = history && history.Points && history.Points[index];
+  var items = point && point.Items;
+  return {
+    index: index, point: point, length: items && items.length,
+    last: items && items[items.length - 1]
+  };
+}
+
+function _eoRevision() {
+  var ref = _getEditor();
+  var history = ref.ew && ref.ew.AscCommon && ref.ew.AscCommon.History;
+  return Object.assign(ref, _eoHistoryPoint(history, history && history.Index), {
+    edit: _eoEditRevision, history: history
+  });
+}
+
+function _eoPointStillPresent(history, before) {
+  if (before.index == null || before.index < 0 || !history.Points) return true;
+  var now = _eoHistoryPoint(history, before.index);
+  return !!before.point && before.point === now.point &&
+    before.length === now.length && before.last === now.last;
+}
+
+// EndSave reaches through the iframe to its current global editor. Check
+// the API and History again after every asynchronous dialog or IPC.
+function _eoSameEditor(ref) {
+  var current = _getEditor();
+  return current.ew === ref.ew && current.editor === ref.editor &&
+    (current.ew && current.ew.AscCommon && current.ew.AscCommon.History) === ref.history;
+}
+
+function _eoEndEditorSave(ref, code) {
+  if (!_eoSameEditor(ref) || !ref.ew || !ref.ew.DesktopOfflineAppDocumentEndSave) return false;
+  var history = ref.history;
+  if (history && ref.savedPoint) {
+    // A rejected asc_Save can overwrite LastUserSavedIndex before checking
+    // canSave, without ever reaching LocalFileSave. Restore the point
+    // captured by the first request, updated only by confirmed writes.
+    if (code === 0) {
+      ref.savedPoint.confirmed = {
+        index: ref.index, point: ref.point, length: ref.length, last: ref.last
+      };
+      if (_eoDetachedHistories.delete(history)) history.ForceSave = false;
+    }
+    var saved = ref.savedPoint.confirmed;
+    if (!_eoPointStillPresent(history, saved)) _eoDetachedHistories.add(history);
+    var detached = _eoDetachedHistories.has(history);
+    // ForceSave is also how sdkjs marks a saved point lost to a branch.
+    if (detached) history.ForceSave = true;
+    if (code === 0) history.UserSavedIndex = detached ? null : saved.index;
+    else ref.editor.LastUserSavedIndex = detached ? null : saved.index;
+  }
+  // The modified report from EndSave concerns the point just saved, not
+  // an edit made after the next queued save was requested.
+  _eoEndingSave = true;
+  try {
+    ref.ew.DesktopOfflineAppDocumentEndSave(code);
+  } finally {
+    _eoEndingSave = false;
+  }
+  return _eoSameEditor(ref);
+}
+
+// A failed write or a copy has no authority to mark this point clean.
+// Accept a genuine undo to the saved point, using the same query sdkjs
+// makes in the local editors. A successful write removes the guard.
+function _eoCanClearModified() {
+  if (!_eoUnwritten) return true;
+  if (!_eoSameEditor(_eoUnwritten)) {
+    _eoUnwritten = null;
+    return true;
+  }
+  var history = _eoUnwritten.history;
+  if (!history || _eoDetachedHistories.has(history) || typeof history.Have_Changes !== 'function') return false;
+  if (history.Index === _eoUnwritten.index &&
+      (!history.Points || history.Points[history.Index] === _eoUnwritten.point)) return false;
+  if (history.Have_Changes(undefined, true) !== false) return false;
+  _eoUnwritten = null;
+  return true;
+}
+
+function _eoSameRevision(before) {
+  var now = _eoRevision();
+  return before.ew === now.ew && before.editor === now.editor &&
+    before.edit === now.edit && before.history === now.history &&
+    before.index === now.index && before.point === now.point &&
+    before.length === now.length && before.last === now.last;
+}
+
+// A cell being typed may not be in History yet. Include it in the flag
+// Rust checks before it lets a close or Cmd+Q through without asking.
+function _eoWatchCellEdit(api) {
+  if (!api || api.__eoCellEditWatched || !api.asc_closeCellEditor || !api.asc_registerCallback) return;
+  var ew = window.AscDesktopEditor._editorWindow;
+  var states = ew && ew.Asc && ew.Asc.c_oAscCellEditorState;
+  if (!states) return;
+  api.__eoCellEditWatched = true;
+  api.asc_registerCallback('asc_onEditCell', function(state) {
+    if (state !== states.editStart && state !== states.editEnd) return;
+    _eoEditingCell = state === states.editStart;
+    _eoEditRevision++;
+    _eoReportModified();
+  });
+}
+
+function _eoReportModified() {
+  function report() {
+    var modified = window.AscDesktopEditor._isModified || _eoEditingCell;
+    // A real undo, unlike the clean report at save start, has no pending
+    // write. Cancelling a later Save As must not resurrect that old edit.
+    if (!modified && !_eoSavesPending) _eoMarkSavedChanges();
+    invoke('set_document_modified', { modified: modified }).catch(function(){});
+  }
+  // sdkjs reports a clean document just before it starts LocalFileSave.
+  // Let set_save_pending reach the backend first, with no unguarded gap.
+  if (window.AscDesktopEditor._isModified || _eoEditingCell) report();
+  else Promise.resolve().then(report);
+}
+
+function _eoSetModified(modified) {
+  if (!modified && !_eoCanClearModified()) return;
+  window.AscDesktopEditor._isModified = modified;
+  if (modified) {
+    if (!_eoEndingSave) _eoEditRevision++;
+    _eoMarkUnsavedChanges();
+  }
+  _eoReportModified();
+}
+
+// The three file commands and write_editor_bin return "ok" on success.
+// A missing reply cannot authorize closing or clearing recovery.
+function _eoRequireSaveAck(answer) {
+  if (answer !== 'ok') throw new Error('save not acknowledged');
+}
+
+// Only an acknowledged write of this revision can release a waiting close.
+// A changed document needs its recovery log even when the old bytes reached disk.
+function _eoWritten(ref, recoverable) {
+  if (!_eoSameEditor(ref)) return false;
+  // EndSave(0) keeps the saved point at the bytes actually written.
+  // Restoring the old point would make undo to it incorrectly look clean.
+  var current = _eoSameRevision(ref) && !_eoEditingCell;
+  if (current && _eoUnwritten) {
+    _eoUnwritten = null;
+    _eoSetModified(false);
+  }
+  if (!_eoEndEditorSave(ref, 0)) return false;
+  if (!current || !_eoSameRevision(ref) || _eoEditingCell || window.AscDesktopEditor._isModified) {
+    _eoRestoreModified(true);
+    return false;
+  }
+  _eoMarkSavedChanges();
+  if (recoverable) invoke('recovery_mark_saved', {}).catch(function(){});
+  return true;
+}
 
 function _eoMarkUnsavedChanges() {
   _eoUnsavedChanges = true;
@@ -2526,32 +2703,34 @@ function _eoMarkSavedChanges() {
 // The backend decides from set_document_modified whether an exit asks and
 // keeps the recovery folder, and the false sdkjs sends as a save, a save as or
 // an export begins reaches it too. sdkjs sends none for a print, which is
-// counted with them all the same (Print). They can run at once, so the ones
-// of unsaved changes still running are counted, here and in the backend: each
+// counted when modified (Print). Even a clean Save As must be allowed
+// to finish its picker and write. Count each request in both places: each
 // one that begins adds one (set_save_pending true) and takes it away when it
 // ends (set_save_pending false). Nothing else ends one, in either place.
 var _eoSavesPending = 0;
 
-function _eoBeginSave() {
-  if (!_eoUnsavedChanges) return false;
+function _eoBeginSave(writesFile) {
+  if (!writesFile && !_eoUnsavedChanges) return false;
   _eoSavesPending += 1;
-  invoke('set_save_pending', { pending: true }).catch(function(){});
-  return true;
+  // Rust issues a unique ID, including across reloads. An old completion
+  // cannot remove an operation the next page has started.
+  return invoke('set_save_pending', { pending: true }).catch(function(){});
 }
 
 // Called after the save's outcome is applied: a failure has already put the
 // modified flag back (_eoRestoreModified), so the backend never sees both off.
-function _eoEndSave(begun) {
+async function _eoEndSave(begun) {
   if (!begun) return;
   _eoSavesPending -= 1;
-  invoke('set_save_pending', { pending: false }).catch(function(){});
+  var id = await begun;
+  await invoke('set_save_pending', { pending: false, id: id }).catch(function(){});
 }
 
-// The rule app_quit::has_unsaved_changes applies: modified, or any save of
-// unsaved changes still running. Anything that would drop the document asks
+// The rule app_quit::has_unsaved_changes applies: modified, or any save
+// still running. Anything that would drop the document asks
 // with this, not with _isModified, which sdkjs clears as a save begins.
 function _eoHasUnsavedChanges() {
-  return window.AscDesktopEditor._isModified || _eoSavesPending > 0;
+  return window.AscDesktopEditor._isModified || _eoEditingCell || _eoSavesPending > 0;
 }
 
 // Puts the modified mark back, in the JS and in Rust, when something that
@@ -2559,6 +2738,7 @@ function _eoHasUnsavedChanges() {
 function _eoRestoreModified(wasModified) {
   if (!wasModified) return;
   _eoMarkUnsavedChanges();
+  _eoUnwritten = _eoRevision();
   if (window.AscDesktopEditor._isModified) return;
   window.AscDesktopEditor._isModified = true;
   invoke('set_document_modified', { modified: true }).catch(function(){});
@@ -2570,16 +2750,14 @@ function _eoRestoreModified(wasModified) {
 // code closes the "saving" indicator the same way and restores that index;
 // 1 is the code that shows no error message (only 2 does).
 function _eoEndSaveKeepingModified(ref, wasModified) {
-  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-    ref.ew.DesktopOfflineAppDocumentEndSave(1);
-  }
-  _eoRestoreModified(wasModified);
+  if (_eoEndEditorSave(ref, 1)) _eoRestoreModified(wasModified);
 }
 
 // Ends a save that failed. The modified mark goes back before the error
 // dialog, not after it: sdkjs reported the document as saved when the save
 // began, and the title must not lose its mark while the dialog is open.
 async function _eoFailSave(ref, err, wasModified) {
+  if (!_eoSameEditor(ref)) return;
   _eoRestoreModified(wasModified);
   await window.__TAURI__.dialog.message(
     _eoSaveErrorText(err),
@@ -2628,7 +2806,7 @@ async function _eoWaitForPrint() {
 // save waits for this print: sdkjs has that save open, and how it ends says
 // whether the document is saved.
 function _eoReportPrintEnd(ref, code, wasModified) {
-  if (_eoSavesWaitingForPrint > 0) return;
+  if (_eoSavesWaitingForPrint > 0 || _getEditor().editor !== ref.editor) return;
   if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
   }
@@ -2698,7 +2876,7 @@ function _forceReload(next) {
   // The document is being dropped on purpose here: it was unmodified, or the
   // user answered the discard dialog. Ending the session keeps a deliberate
   // close from coming back as a crash offer on the next start.
-  invoke('recovery_end', { discard: true })
+  return invoke('recovery_end', { discard: true })
     .catch(function(){})
     .then(function() { return invoke('set_document_modified', { modified: false }); })
     .catch(function(){})
@@ -2726,9 +2904,7 @@ function _forceReload(next) {
 // here, but it also reports the end of a save to sdkjs with
 // DesktopOfflineAppDocumentEndSave, which sdkjs expects to answer a save IT
 // started; calling it from a save the editor never began puts the editor's own
-// state at odds with ours, and it returns the same undefined whether the write
-// succeeded or failed, so the surgery could not tell one from the other. A
-// message the user answers with Ctrl+S costs one click and no such guessing.
+// state at odds with ours.
 //
 // One entry, both directions. Taking the lines away and never giving them back
 // would be a trap, so the entry is a toggle: it asks the file which state it is
@@ -4402,6 +4578,7 @@ window.AscDesktopEditor = {
 
     _eoWatchOpenPhases(api);
     _eoWatchEditingError(api);
+    _eoWatchCellEdit(api);
     SpellCheckBridge.attach(api);
   },
 
@@ -4506,44 +4683,85 @@ window.AscDesktopEditor = {
     window._eoLog('[EO] LocalFileOpen: editor launcher unavailable, cannot open ' + file.name);
   },
 
-  LocalFileSave: async function(param, password, docinfo, fileType, jsonOptions) {
-    // Read before the first await: the request lasts only as long as the
-    // editor's call into this function.
+  LocalFileSave: function(param, password, docinfo, fileType, jsonOptions) {
+    // Capture the SDK request now. Reserve a place before any await. Earlier
+    // saves own Editor.bin until their conversion (or picker) finishes.
     var asCopy = _eoExportRequested;
-    var begun = _eoBeginSave();
-    try {
-      await _eoWaitForPrint();
-      await window.AscDesktopEditor._saveDocument(param, password, docinfo, fileType, jsonOptions, asCopy);
-    } finally {
-      _eoEndSave(begun);
+    var revision = _eoRevision();
+    var wasModified = _eoUnsavedChanges;
+    var destination = _eoDestination;
+    var previous = _eoLastWrite;
+    var begun = _eoBeginSave(true);
+    var print = _eoWaitForPrint();
+    _eoSaveSerial++;
+    if (!previous || !_eoSameEditor(previous.revision)) {
+      var index = revision.editor && revision.editor.LastUserSavedIndex;
+      // The host's direct saveas command does not call asc_Save first.
+      if (index === undefined && revision.history) index = revision.history.UserSavedIndex;
+      revision.savedPoint = { confirmed: _eoHistoryPoint(revision.history, index) };
+    } else {
+      // sdkjs only has one LastUserSavedIndex. Keep the last confirmed
+      // point across the queue, including when the first write fails.
+      revision.savedPoint = previous.revision.savedPoint;
     }
+    var write = (async function() {
+      var saved = false;
+      try {
+        await print;
+        if (previous) await previous.done.catch(function(){});
+        if (!_eoSameEditor(revision)) return false;
+        // A preceding write may have saved the very revision this export
+        // or cancelled picker is supposed to preserve.
+        if (previous && revision.savedPoint === previous.revision.savedPoint) {
+          wasModified = _eoUnsavedChanges;
+        }
+        // Do not serialize edits made while waiting or redirect a pending
+        // Ctrl+S to a file a preceding Save As has just made current.
+        var explicitTarget = asCopy || (param && param.indexOf('saveas=true') !== -1);
+        if (!_eoSameRevision(revision) || (!explicitTarget && destination !== _eoDestination)) {
+          _eoEndSaveKeepingModified(revision, wasModified);
+          return false;
+        }
+        saved = await window.AscDesktopEditor._saveDocument(
+          param, password, docinfo, fileType, jsonOptions, asCopy, revision, wasModified);
+        return saved === true;
+      } finally {
+        if (!saved && _eoSameEditor(revision)) _eoRestoreModified(wasModified);
+        await _eoEndSave(begun);
+        _eoWrites.delete(write);
+        if (_eoLastWrite.done === write) _eoLastWrite = null;
+      }
+    })();
+    _eoLastWrite = { revision: revision, done: write };
+    _eoWrites.add(write);
+    return write;
   },
 
   // `asCopy`: an Export, which writes a copy and leaves the window on its
   // document whatever the format.
-  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions, asCopy) {
+  _saveDocument: async function(param, password, docinfo, fileType, jsonOptions, asCopy, ref, wasModified) {
     var isSaveAs = asCopy || (param && param.indexOf('saveas=true') !== -1);
-    // Read before the first await: another save that ends meanwhile clears it.
-    var wasModified = _eoUnsavedChanges;
 
     var docType = window.AscDesktopEditor._currentDocType || 'word';
     window._eoLog('[SAVE] docType=' + docType + ' saveAs=' + !!isSaveAs + ' fileType=' + fileType);
 
-    var ref = _getEditor();
     if (!ref.editor) {
       window._eoLog('[EO] LocalFileSave aborted: editor API not found');
       return;
     }
 
     if (docType === 'pdf') {
-      await _eoSavePdf(ref, isSaveAs);
-      return;
+      // The offline PDF editor offers Save As. Its save_pdf command always
+      // adopts the target. Never turn a download/export into that operation.
+      if (asCopy) return _eoFailSave(ref, 'unsupported PDF export', wasModified);
+      return _eoSavePdf(ref, isSaveAs, wasModified);
     }
 
     try {
       var binData = ref.editor.asc_nativeGetFile();
       if (!binData) {
         window._eoLog('[EO] LocalFileSave aborted: asc_nativeGetFile returned no data');
+        _eoEndSaveKeepingModified(ref, wasModified);
         return;
       }
 
@@ -4560,7 +4778,7 @@ window.AscDesktopEditor = {
       // The backend could not take the document, for example with the disk
       // of its temp folder full: nothing was saved, and the dialog says so.
       try {
-        await invoke('write_editor_bin', { data: b64 });
+        _eoRequireSaveAck(await invoke('write_editor_bin', { data: b64 }));
       } catch(writeErr) {
         window._eoLog('[EO] Save failed: Editor.bin not written: ' + writeErr);
         await _eoFailSave(ref, writeErr, wasModified);
@@ -4568,6 +4786,7 @@ window.AscDesktopEditor = {
       }
 
       var current = await invoke('current_document');
+      if (!_eoSameEditor(ref)) return;
       var currentName = current ? current.name : null;
       if (!isSaveAs && !current) isSaveAs = true;
       var proposedExt = null;
@@ -4594,6 +4813,7 @@ window.AscDesktopEditor = {
         var suggestedName = current ? null : _eoSuggestedSaveName(filters);
         if (suggestedName) pickArgs.suggestedName = suggestedName;
         var target = await invoke('pick_save_target', pickArgs);
+        if (!_eoSameEditor(ref)) return;
         keepsDocument = !target;
         if (target) {
           var pathExt = target.name.split('.').pop().toLowerCase();
@@ -4608,11 +4828,9 @@ window.AscDesktopEditor = {
             var answer = await invoke('save_file_as', saveArgs);
             keepsDocument = saveArgs.copy || answer === _EO_SAVED_COPY;
             if (!keepsDocument) {
-              // A Save As moves the document and the session follows it, so a
-              // later recovery writes where it lives now. An Export, a PDF or a
-              // template only writes a copy, so it is not a save for recovery
-              // purposes.
-              invoke('recovery_mark_saved', {}).catch(function(){});
+              _eoRequireSaveAck(answer);
+              if (!_eoSameEditor(ref)) return;
+              _eoDestination++;
               _eoShowSavedName(target.name);
             }
           } catch(saveErr) {
@@ -4623,13 +4841,7 @@ window.AscDesktopEditor = {
         }
       } else {
         try {
-          await invoke('save_file', { data: '' });
-          // Everything recorded so far is now inside the user's file, and the
-          // count is what stops that folder from being offered as a crash. The
-          // changes themselves stay: sdkjs keeps numbering deleteIndex from the
-          // start of its session, not from the last save, so emptying the file
-          // would strand it.
-          invoke('recovery_mark_saved', {}).catch(function(){});
+          _eoRequireSaveAck(await invoke('save_file', { data: '' }));
         } catch(saveErr) {
           // Same dialog the Save As path shows. A save can fail for reasons the
           // user is the only one who can act on, a read-only location or a full
@@ -4645,15 +4857,10 @@ window.AscDesktopEditor = {
         _eoEndSaveKeepingModified(ref, wasModified);
         return;
       }
-      _eoMarkSavedChanges();
-      if (ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(0);
-      }
+      return _eoWritten(ref, true);
     } catch(e) {
       window._eoLog('[EO] Error saving file:', e);
-      if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
-        ref.ew.DesktopOfflineAppDocumentEndSave(1);
-      }
+      _eoEndSaveKeepingModified(ref, wasModified);
     }
   },
 
@@ -4779,11 +4986,7 @@ window.AscDesktopEditor = {
     return url;
   },
   LocalFileGetModified: function() { return window.AscDesktopEditor._isModified; },
-  LocalFileSetModified: function(modified) {
-    window.AscDesktopEditor._isModified = modified;
-    if (modified) _eoMarkUnsavedChanges();
-    invoke('set_document_modified', { modified }).catch(function(){});
-  },
+  LocalFileSetModified: _eoSetModified,
 
   GetOpenedFile: function(data) { return null; },
 
@@ -4935,10 +5138,18 @@ window.AscDesktopEditor = {
     // Counted with the saves while it runs. sdkjs reports nothing as saved
     // for a print: asc_Print calls this without going through asc_Save.
     var begun = _eoBeginSave();
+    // Only wait for saves already ahead of this print. Later saves see
+    // _eoPrintRunning and wait for us, never the other way around.
+    var previous = _eoLastWrite;
     var print = _eoBeginPrint();
     var wasModified = _eoUnsavedChanges;
     var failure = null;
     try {
+      if (previous) {
+        await previous.done.catch(function(){});
+        if (_getEditor().editor !== ref.editor) return;
+        wasModified = _eoUnsavedChanges;
+      }
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.
@@ -4966,7 +5177,7 @@ window.AscDesktopEditor = {
       _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
       _eoEndPrint(print);
-      _eoEndSave(begun);
+      await _eoEndSave(begun);
     }
     // After the print has ended: a save that waited for it does not also
     // wait for this dialog to be closed.
@@ -4974,11 +5185,7 @@ window.AscDesktopEditor = {
   },
   IsSupportNativePrint: () => true,
 
-  onDocumentModifiedChanged: function(modified) {
-    window.AscDesktopEditor._isModified = modified;
-    if (modified) _eoMarkUnsavedChanges();
-    invoke('set_document_modified', { modified }).catch(function(){});
-  },
+  onDocumentModifiedChanged: _eoSetModified,
   getViewportSettings: function() {
     return { widgetType: 'window' };
   },
@@ -4997,29 +5204,11 @@ window.AscDesktopEditor = {
       try {
         var btn = JSON.parse(param);
         if (btn.click === 'home') {
-          (async function() {
-            if (_eoHasUnsavedChanges()) {
-              var discard = await window.__TAURI__.dialog.confirm(
-                _t('unsavedDiscardClose'),
-                { title: _t('unsavedChanges'), kind: 'warning' }
-              );
-              if (!discard) return;
-            }
-            _forceReload();
-          })();
+          _eoRequestClose(false);
         }
       } catch(e) {}
     } else if (cmd === 'go:folder') {
-      (async function() {
-        if (_eoHasUnsavedChanges()) {
-          var discard = await window.__TAURI__.dialog.confirm(
-            _t('unsavedDiscardClose'),
-            { title: _t('unsavedChanges'), kind: 'warning' }
-          );
-          if (!discard) return;
-        }
-        _forceReload();
-      })();
+      _eoRequestClose(false);
     } else if (cmd === 'open:recent') {
       try {
         var recent = JSON.parse(param);
@@ -5042,16 +5231,7 @@ window.AscDesktopEditor = {
         if (evt.action === 'file:open') {
           window.AscDesktopEditor.LocalFileOpen();
         } else if (evt.action === 'file:close') {
-          (async function() {
-            if (_eoHasUnsavedChanges()) {
-              var discard = await window.__TAURI__.dialog.confirm(
-                _t('unsavedDiscardClose'),
-                { title: _t('unsavedChanges'), kind: 'warning' }
-              );
-              if (!discard) return;
-            }
-            _forceReload();
-          })();
+          _eoRequestClose(false);
         }
       } catch(e) {
         window._eoLog('[EO] execCommand parse error: ' + e.message);
@@ -5183,23 +5363,121 @@ listen('file-opened', (event) => {
   }
 });
 
+// The local SDK's recovery timer calls asc_Save(true) synchronously. It can
+// prepend a history description and report the same edits as modified again.
+// Send that batch before taking the dialog snapshot. Keep comparing the full
+// revision afterwards, even when only the modified notification changed.
+function _eoFlushCloseRecovery(ref) {
+  var api = ref.editor;
+  var type = window.AscDesktopEditor._currentDocType;
+  if (type !== 'word' && type !== 'slide' && type !== 'cell') return;
+  if (!api || api.canSave !== true || api.IsUserSave !== false || api.__eoReviewViewNotLeft) return;
+  if (_eoSavesPending || !ref.history || typeof ref.history.Is_UserSaveMode !== 'function' ||
+      !ref.history.Is_UserSaveMode()) return;
+  // Spreadsheet asc_Save closes the active cell even on a recovery save.
+  // Match the spreadsheet timer's exclusions before calling it.
+  if (type === 'cell') {
+    if (_eoEditingCell || !api.asc_getCellEditMode || !api.asc_getIsTrackShape) return;
+    if (api.asc_getCellEditMode() || api.asc_getIsTrackShape()) return;
+  }
+  if (!_eoHasPendingChanges(api)) return;
+  try {
+    api.asc_Save(true);
+    return ref.history.ForceSave && ref.history.SavedIndex === ref.history.Index;
+  } finally {
+    // Recovery alone cannot make this an unmodified document.
+    if (_eoSameEditor(ref) && !window.AscDesktopEditor._isModified) _eoRestoreModified(true);
+  }
+}
+
+// After undo and a new edit, ForceSave can keep Have_Changes(true) true
+// even for the point just sent to recovery. Skip only those repeated ticks
+// for this prompt. A new edit must still reach recovery while it is open.
+async function _eoAskBeforeClose(ref, buttons, repeatRecovery) {
+  var api = ref.editor;
+  var tick = api && api._autoSaveInner;
+  var own = api && Object.prototype.hasOwnProperty.call(api, '_autoSaveInner');
+  function recoverNewEdits() {
+    if (ref.history.SavedIndex !== ref.index || !_eoSameRevision(ref)) {
+      return tick.apply(this, arguments);
+    }
+  }
+  try {
+    if (repeatRecovery && typeof tick === 'function') api._autoSaveInner = recoverNewEdits;
+    return await window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
+      title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
+    });
+  } finally {
+    if (api && api._autoSaveInner === recoverNewEdits) {
+      if (own) api._autoSaveInner = tick;
+      else delete api._autoSaveInner;
+    }
+  }
+}
+
+// All four exits share the first request and its destination. sdkjs calls
+// LocalFileSave synchronously for a normal user save. A refusal or a deferred
+// start provides no write to wait for and must leave the editor open.
 var _closeDialogOpen = false;
-listen('confirm-close', async () => {
+async function _eoRequestClose(closeWindow) {
   if (_closeDialogOpen) return;
   _closeDialogOpen = true;
   try {
-    if (_eoHasUnsavedChanges()) {
-      var discard = await window.__TAURI__.dialog.confirm(
-        _t('unsavedDiscardClose'),
-        { title: _t('unsavedChanges'), kind: 'warning' }
-      );
-      if (!discard) return;
+    var revision = _eoRevision();
+    var serial = _eoSaveSerial;
+    // A print may itself be queued behind a picker. The write leaves
+    // _eoWrites before the print ends, but its result still governs Quit.
+    var writes = Array.from(_eoWrites);
+    if (_eoPrintRunning) await _eoPrintRunning.ended;
+    if (!_eoSameRevision(revision) || serial !== _eoSaveSerial) return;
+
+    var discard = false;
+    if (!writes.length && _eoHasUnsavedChanges()) {
+      var repeatRecovery = _eoFlushCloseRecovery(revision);
+      if (!_eoSameEditor(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
+      revision = _eoRevision();
+      var buttons = { yes: _t('shortcutSave'), no: _t('dontSave'), cancel: _t('languageKeep') };
+      var choice = await _eoAskBeforeClose(revision, buttons, repeatRecovery);
+      if (!_eoSameRevision(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
+      // Tauri returns the exact custom label. Esc, dismissal and unknown
+      // results never authorize discarding the document.
+      discard = choice === buttons.no;
+      if (!discard) {
+        if (choice !== buttons.yes || !revision.editor) return;
+        // The Final/Original preview is a temporary point, never the
+        // document to serialize (the same rule as a manual Save As).
+        if (revision.editor.__eoReviewViewNotLeft) return await _eoTellReviewViewNotLeft();
+        if (_eoReviewViewDocument(revision.editor)) return await _eoTellSaveRefusedInReviewView();
+        if (_eoEditingCell && (!revision.editor.asc_closeCellEditor() || _eoEditingCell)) return;
+        if (_getEditor().editor !== revision.editor) return;
+        // A refused save can still have cleared the SDK's modified flag.
+        try {
+          revision.editor.asc_Save();
+        } finally {
+          if (!_eoWrites.size && _getEditor().editor === revision.editor) _eoRestoreModified(true);
+        }
+        writes = Array.from(_eoWrites);
+        if (!writes.length) return;
+        revision = _eoRevision();
+        serial = _eoSaveSerial;
+      }
     }
-    await invoke('force_close');
+    if (writes.length) {
+      var results = await Promise.all(writes);
+      if (!results.every(function(saved) { return saved === true; })) return;
+    }
+    if (!_eoSameRevision(revision) || serial !== _eoSaveSerial || _eoWrites.size || _eoSavesPending) return;
+    if (!discard && _eoHasUnsavedChanges()) return;
+    if (closeWindow) await invoke('force_close');
+    else await _forceReload();
+  } catch (e) {
+    window._eoLog('[EO] close cancelled: ' + ((e && e.message) || e));
   } finally {
     _closeDialogOpen = false;
   }
-});
+}
+
+listen('confirm-close', function() { return _eoRequestClose(true); });
 
 async function _eoOpenGranted(file) {
   if (_eoIsMarkdownPath(file.name)) {

@@ -78,12 +78,14 @@ pub fn set_document_modified(
 }
 
 #[tauri::command]
-pub fn set_save_pending(state: State<'_, AppState>, pending: bool) {
+pub fn set_save_pending(state: State<'_, AppState>, pending: bool, id: Option<u64>) -> Option<u64> {
     if pending {
-        crate::app_quit::begin_save(&state);
-        return;
+        return Some(crate::app_quit::begin_save(&state));
     }
-    crate::app_quit::end_save(&state);
+    if let Some(id) = id {
+        crate::app_quit::end_save(&state, id);
+    }
+    None
 }
 
 #[tauri::command]

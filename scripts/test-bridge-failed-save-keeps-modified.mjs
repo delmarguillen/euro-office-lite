@@ -22,7 +22,7 @@ async function makeBridge({ docType, currentName, saveName, saveFails, savedDuri
   const runSave = () => {
     if (savedDuringSave) bridge.sandbox.AscDesktopEditor.onDocumentModifiedChanged(false);
     if (saveFails) throw new Error('Permission denied');
-    return null;
+    return 'ok';
   };
   bridge = await loadBridge({
     invoke: {

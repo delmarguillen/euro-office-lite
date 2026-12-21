@@ -55,8 +55,13 @@ const sandbox = {
   setTimeout: (callback) => timers.push(callback), clearTimeout() {},
   location: { search: '?token=t', pathname: '/markdown/markdown.html', href: '' },
   history: { replaceState() {} },
-  document: { getElementById: stub, querySelectorAll: () => [], documentElement: stub('html'), addEventListener() {} },
-  __TAURI__: { core: { invoke }, event: { listen: async () => {} }, dialog: { confirm: async () => true, message: async () => {} } },
+  document: { body: stub('body'), getElementById: stub, querySelectorAll: () => [], documentElement: stub('html'), addEventListener() {} },
+  __TAURI__: { core: { invoke }, event: { listen: async () => {} }, dialog: {
+    message: async (text, { buttons }) => {
+      commands.push('discard');
+      return buttons.no;
+    },
+  } },
   markdownit: stub('markdownit'), markdownitFootnote: stub('footnote'), markdownitTaskLists: stub('tasks'), DOMPurify: stub('DOMPurify'),
   addEventListener() {},
 };
@@ -94,5 +99,6 @@ await settle();
 // The copy of the text on screen, written as the save ends.
 held.recovery();
 await settle();
-check(results, 'once the save is written, Close closes the document', commands.includes('close_document'), commands.join(' '));
+check(results, 'after writing B, only discarding A closes the document',
+  commands.includes('discard') && commands.indexOf('discard') < commands.indexOf('close_document'), commands.join(' '));
 finish(results);

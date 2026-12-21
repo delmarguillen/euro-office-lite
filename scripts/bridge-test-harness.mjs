@@ -33,6 +33,7 @@ export async function loadBridge({ platform = 'Linux x86_64', invoke = {}, fetch
       warn: () => {},
       error: (...args) => logs.push('[console.error] ' + args.join(' ')),
     },
+    frames: [],
     navigator: { platform, language: 'en-US' },
     localStorage: {
       store: new Map(),

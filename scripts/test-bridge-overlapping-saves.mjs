@@ -1,6 +1,6 @@
 // Two saves running at once: save A begins, the user edits and opens Save As
 // (B), and A ends while B's dialog is still open. The edit is in no file, so
-// the page must still ask before closing, and the backend must still count the
+// the page must wait for B before closing, and the backend must still count the
 // document as unsaved.
 //
 // The fake backend keeps what the Rust side keeps (AppState.modified and
@@ -45,10 +45,16 @@ async function makeRun() {
     },
   });
   bridge.sandbox.__TAURI__.dialog = {
-    message: () => Promise.resolve(),
-    confirm: (text) => { confirms.push(text); return Promise.resolve(false); },
+    message: async (text, { buttons }) => {
+      if (!buttons) return;
+      confirms.push(text);
+      return buttons.cancel;
+    },
   };
   bridge.sandbox.AscDesktopEditor._editorWindow = {
+    DesktopOfflineAppDocumentEndSave(code) {
+      if (code === 0) bridge.sandbox.AscDesktopEditor.onDocumentModifiedChanged(false);
+    },
     Asc: { editor: { asc_nativeGetFile: () => 'bin' } },
   };
   bridge.sandbox.AscDesktopEditor._currentDocType = 'word';
@@ -81,7 +87,7 @@ function checkBothUnsaved(run, when) {
     JSON.stringify(run.backend));
 }
 
-// A is written while B's dialog is open.
+// B waits for the converter to release A's bytes before opening its picker.
 {
   const run = await makeRun();
   const saveA = deferred();
@@ -89,14 +95,15 @@ function checkBothUnsaved(run, when) {
   run.held.pick_save_target.push(deferred());
   await editThenSave(run, '');
   await editThenSave(run, 'saveas=true');
-  check(results, 'A is being written and the Save As dialog of B is open',
-    run.commands.includes('save_file') && run.commands.includes('pick_save_target'), run.commands.join(' '));
+  check(results, 'A is being written, B is counted but cannot replace Editor.bin',
+    run.commands.join(' ') === 'write_editor_bin save_file' && run.backend.savesPending === 2, run.commands.join(' '));
   saveA.resolve('ok');
   await settleAll();
+  check(results, 'B opens its picker only after A is written', run.commands.includes('pick_save_target'));
   checkBothUnsaved(run, 'A ended, B open');
   await quit(run);
-  check(results, 'A ended, B open: Quit asks before closing', run.confirms.length === 1, run.confirms.length + ' dialogs');
-  check(results, 'A ended, B open: answering no keeps the app open', !run.commands.includes('force_close'), run.commands.join(' '));
+  check(results, 'A ended, B open: Quit waits for the picker', run.confirms.length === 0, run.confirms.length + ' dialogs');
+  check(results, 'A ended, B open: the app stays open', !run.commands.includes('force_close'), run.commands.join(' '));
   run.bridge.stopTimers();
 }
 
@@ -122,7 +129,7 @@ function checkBothUnsaved(run, when) {
   run.bridge.stopTimers();
 }
 
-// A fails while B's dialog is open.
+// A fails with B queued. B must still reach its picker.
 {
   const run = await makeRun();
   const saveA = deferred();
