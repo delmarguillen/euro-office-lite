@@ -1,7 +1,8 @@
 description = "DOCX: a Windows system print request with a selected printer waits for the dialog"
 generate = "mkdocx.py 1 layout"
 input = "layout.docx"
-input_sha256 = "796df25f93ff64fcfd0945a00ddeee073a910a1284952f6e077ca4f6153177a0"
+# Python marks the ZIP entries as created on Windows in this Windows-only case.
+input_sha256 = "fc46700d5fa7b8ea2c2ef1c06083a92ae44338d16fa4f2f2c60721f6153efab8"
 platforms = "windows"
 action = "open-probe"
 probe = "windows-print.js"
