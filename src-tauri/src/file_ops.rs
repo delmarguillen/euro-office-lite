@@ -1469,7 +1469,15 @@ pub async fn print_with_system_dialog(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
+    requested: Option<bool>,
 ) -> Result<String, String> {
+    // Without an explicit request Windows keeps its existing viewer fallback.
+    #[cfg(target_os = "windows")]
+    if requested != Some(true) {
+        return Ok(PrintDialog::Unavailable.answer().to_string());
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = requested;
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let pdf = last_printed_pdf(last_print.as_deref(), &state.temp_dir).map_err(|e| {
         log_event(&state, &format!("[PRINT] dialog refused: {}", e));
@@ -1656,8 +1664,27 @@ async fn blocking<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) 
         .map_err(|e| e.to_string())
 }
 
-// Windows prints on the printer picked in the editor; macOS opens the viewer.
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+async fn show_print_dialog(
+    _app: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    pdf: &Path,
+    title: String,
+) -> Result<PrintDialog, String> {
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let path = pdf.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        match crate::print_windows::print(owner, &path, &title) {
+            Ok(true) => Ok(PrintDialog::Printed),
+            Ok(false) => Ok(PrintDialog::Cancelled),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 async fn show_print_dialog(
     _app: &tauri::AppHandle,
     _window: &tauri::WebviewWindow,

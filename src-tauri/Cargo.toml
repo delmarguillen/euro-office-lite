@@ -31,6 +31,11 @@ libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-printer-v2 = "0.2.4"
+windows = { version = "=0.61.3", features = [
+    "Data_Pdf", "Graphics_Imaging", "Storage_Streams", "UI",
+    "Win32_Graphics_Gdi", "Win32_Storage_Xps",
+    "Win32_System_WinRT", "Win32_UI_Controls_Dialogs",
+] }
 
 # Pinned to the version wry links, so PlatformWebview::inner() hands back a
 # WebView of the same type rather than a second, incompatible binding.

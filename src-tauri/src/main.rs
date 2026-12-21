@@ -36,6 +36,8 @@ mod presentation;
 mod print_pages;
 #[cfg(target_os = "linux")]
 mod print_portal;
+#[cfg(target_os = "windows")]
+mod print_windows;
 mod protocol_limits;
 mod recent;
 mod recovery;

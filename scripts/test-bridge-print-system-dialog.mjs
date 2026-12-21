@@ -10,13 +10,14 @@ const results = [];
 // A bridge with a document open, whose backend answers the dialog command
 // with `dialogAnswer` and the viewer command with `viewerAnswer` (a string, or
 // a function that throws).
-async function printingBridge(dialogAnswer, viewerAnswer = 'ok') {
+async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform) {
   const calls = [];
   const record = (command, answer) => (args) => {
     calls.push(command);
     return typeof answer === 'function' ? answer(args) : answer;
   };
   const bridge = await loadBridge({
+    platform,
     invoke: {
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
@@ -88,5 +89,32 @@ check(results, 'a failed print leaves the bridge ready for the next one',
 run = await printed('printed', JSON.stringify({ nativeOptions: { printer: 'Office' } }));
 check(results, 'a printer picked in the editor is printed to directly',
   afterThePdf(run.calls) === 'print_to_printer', afterThePdf(run.calls));
+
+// The system link supplies both a printer and a request to show the dialog.
+// A printer already selected in the panel must never bypass confirmation.
+for (const outcome of ['printed', 'cancelled', 'unavailable', 'error']) {
+  const answer = outcome === 'error' ? () => { throw new Error('dialog failed'); } : outcome;
+  const test = await printingBridge(answer, 'ok', 'Win32');
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  const failed = outcome === 'error' || outcome === 'unavailable';
+  for (const printer of ['Office', null]) {
+    test.calls.length = 0;
+    test.errors.length = 0;
+    await desktop.Print(JSON.stringify({ nativeOptions: { printer, usesystemdialog: true } }));
+    const label = 'Windows system dialog (' + printer + ', ' + outcome + ')';
+    check(results, label + ' never falls back to direct print or a viewer',
+      afterThePdf(test.calls) === 'print_with_system_dialog', test.calls.join(','));
+    check(results, label + ' releases printing and reports only failures',
+      desktop._isPrinting === false && test.errors.length === Number(failed) &&
+      test.editorWindow.endSaveCalls.at(-1) === Number(failed));
+  }
+  for (const mode of [{ usesystemdialog: false }, { quickPrint: true }]) {
+    test.calls.length = 0;
+    await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'Office', ...mode } }));
+    check(results, 'Windows named printer still works after ' + outcome + ' ' + JSON.stringify(mode),
+      afterThePdf(test.calls) === 'print_to_printer', test.calls.join(','));
+  }
+  test.bridge.stopTimers();
+}
 
 finish(results);

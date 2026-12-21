@@ -4912,11 +4912,14 @@ window.AscDesktopEditor = {
 
   Print: async function(optionsJson) {
     var printerName = window.AscDesktopEditor._pendingPrinter;
+    var systemDialog = false;
     if (optionsJson) {
       try {
         var parsed = JSON.parse(optionsJson);
-        if (parsed.nativeOptions && parsed.nativeOptions.printer) {
-          printerName = parsed.nativeOptions.printer;
+        if (parsed.nativeOptions) {
+          // The system link also carries the printer selected in the panel.
+          systemDialog = _isWindows && parsed.nativeOptions.usesystemdialog === true;
+          if (parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
         }
       } catch(e) {}
     }
@@ -4946,13 +4949,12 @@ window.AscDesktopEditor = {
         await invoke('print_document', printArgs);
       }
 
-      if (printerName) {
+      if (printerName && !systemDialog) {
         await invoke('print_to_printer', { printer: printerName });
       } else {
-        // The print dialog of the desktop where the backend has one (Linux);
-        // the PDF viewer everywhere else.
-        var shown = await invoke('print_with_system_dialog');
+        var shown = await invoke('print_with_system_dialog', { requested: systemDialog });
         if (shown !== 'printed' && shown !== 'cancelled') {
+          if (systemDialog) throw new Error('Windows print dialog unavailable');
           await invoke('open_pdf_viewer');
         }
       }

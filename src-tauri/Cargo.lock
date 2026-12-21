@@ -837,6 +837,7 @@ dependencies = [
  "ureq",
  "url",
  "webkit2gtk",
+ "windows",
  "zip",
 ]
 
