@@ -165,13 +165,19 @@ fn dialog(
     // Do not start a job if the renderer or first page is unavailable.
     let first = page(pages.next().ok_or("Missing page")?)?;
     let dc = d.hDC;
+    // The dialog supplies a single DC for the job. Validate its geometry
+    // and the first page before creating anything in the spooler.
+    let (x, y) = paper_caps(dc);
+    let first_rect = placement(first.size, x, y)?;
     if unsafe { StartDocW(dc, &info) } <= 0 {
         return Err("Could not start print job".into());
     }
     let job = Job(dc);
-    print_page(dc, first)?;
+    print_page(dc, first, first_rect)?;
     for index in pages {
-        print_page(dc, page(index)?)?;
+        let next = page(index)?;
+        let rect = placement(next.size, x, y)?;
+        print_page(dc, next, rect)?;
     }
     if unsafe { EndDoc(dc) } <= 0 {
         return Err("Could not finish print job".into());
@@ -343,38 +349,53 @@ struct PaperAxis {
     printable: i32,
 }
 
+impl PaperAxis {
+    fn printable_extent(self) -> Result<i32> {
+        if self.dpi <= 0 || self.offset < 0 || self.offset >= self.paper || self.printable <= 0 {
+            return Err("Invalid printer capabilities".into());
+        }
+        // The driver can round the offset and extent independently.
+        let available = self.paper - self.offset;
+        if self.printable - available > 1 {
+            return Err("Printable area outside paper".into());
+        }
+        Ok(self.printable.min(available))
+    }
+
+    fn fits(self, pixels: i32) -> bool {
+        // A4 can be reported as 595 x 842 whole points. Allow a quarter
+        // millimetre per dimension, independent of the printer's DPI.
+        let tolerance = (0.25 * f64::from(self.dpi) / 25.4).round() as i32;
+        pixels - self.paper <= tolerance.max(1)
+    }
+}
+
 fn placement(
     size: windows::Foundation::Size,
     x: PaperAxis,
     y: PaperAxis,
 ) -> Result<(i32, i32, i32, i32)> {
-    for a in [x, y] {
-        if a.paper <= 0 || a.printable <= 0 || a.offset < 0 || a.offset > a.paper - a.printable {
-            return Err("Invalid printer capabilities".into());
-        }
-    }
+    let usable_w = x.printable_extent()?;
+    let usable_h = y.printable_extent()?;
     let (left, width) = axis(size.Width, x.dpi, x.offset)?;
     let (top, height) = axis(size.Height, y.dpi, y.offset)?;
     // Preserve actual size and the physical origin for matching paper.
-    // Drivers round the reported paper dimensions to device pixels.
-    if width.saturating_sub(x.paper) <= 1 && height.saturating_sub(y.paper) <= 1 {
+    if x.fits(width) && y.fits(height) {
         return Ok((left, top, width, height));
     }
     // The system dialog has a single paper orientation for the job.
     // Fit only oversized pages to the printable area, never enlarge or
     // rotate them. The printable origin is already the DC's (0, 0).
     let factor =
-        (f64::from(x.printable) / f64::from(width)).min(f64::from(y.printable) / f64::from(height));
-    let w = ((f64::from(width) * factor).round() as i32).clamp(1, x.printable);
-    let h = ((f64::from(height) * factor).round() as i32).clamp(1, y.printable);
-    Ok(((x.printable - w) / 2, (y.printable - h) / 2, w, h))
+        (f64::from(usable_w) / f64::from(width)).min(f64::from(usable_h) / f64::from(height));
+    let w = ((f64::from(width) * factor).round() as i32).clamp(1, usable_w);
+    let h = ((f64::from(height) * factor).round() as i32).clamp(1, usable_h);
+    Ok(((usable_w - w) / 2, (usable_h - h) / 2, w, h))
 }
 
-fn print_page(dc: HDC, bitmap: Bitmap) -> Result<()> {
-    let Bitmap { size, w, h, bytes } = bitmap;
+fn paper_caps(dc: HDC) -> (PaperAxis, PaperAxis) {
     let caps = |index| unsafe { GetDeviceCaps(Some(dc), index) };
-    let (x, y, width, height) = placement(
-        size,
+    (
         PaperAxis {
             dpi: caps(LOGPIXELSX),
             offset: caps(PHYSICALOFFSETX),
@@ -387,7 +408,12 @@ fn print_page(dc: HDC, bitmap: Bitmap) -> Result<()> {
             paper: caps(PHYSICALHEIGHT),
             printable: caps(VERTRES),
         },
-    )?;
+    )
+}
+
+fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<()> {
+    let Bitmap { w, h, bytes, .. } = bitmap;
+    let (x, y, width, height) = rect;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -494,6 +520,70 @@ mod tests {
         };
         assert_eq!(placement(a4, a4x, a4y).unwrap(), (-60, -40, 2480, 3508));
         assert!(placement(a4, PaperAxis { printable: 0, ..x }, y).is_err());
+    }
+
+    #[test]
+    fn a4_rounded_to_whole_points_stays_at_actual_size_at_any_dpi() {
+        let a4 = windows::Foundation::Size {
+            Width: 793.73334,
+            Height: 1122.5334,
+        };
+        let device = |points: f64, dpi: i32| {
+            let paper = (points * f64::from(dpi) / 72.0).round() as i32;
+            let offset = dpi / 6;
+            PaperAxis {
+                dpi,
+                paper,
+                offset,
+                printable: paper - 2 * offset,
+            }
+        };
+        for (dx, dy) in [(300, 300), (600, 600), (1200, 1200), (600, 1200)] {
+            let x = device(595.0, dx);
+            let y = device(842.0, dy);
+            let (l, w) = axis(a4.Width, dx, x.offset).unwrap();
+            let (t, h) = axis(a4.Height, dy, y.offset).unwrap();
+            assert_eq!(placement(a4, x, y).unwrap(), (l, t, w, h));
+            let too_wide = windows::Foundation::Size {
+                Width: a4.Width + 96.0 / 25.4,
+                ..a4
+            };
+            let (left, top, width, height) = placement(too_wide, x, y).unwrap();
+            assert!(
+                left >= 0 && top >= 0 && left + width <= x.printable && top + height <= y.printable
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_pixel_of_rounding_is_allowed_on_the_printable_edge() {
+        let size = windows::Foundation::Size {
+            Width: 960.0,
+            Height: 960.0,
+        };
+        let d = PaperAxis {
+            dpi: 300,
+            offset: 30,
+            paper: 3000,
+            printable: 2970,
+        };
+        let rounded = PaperAxis {
+            printable: 2971,
+            ..d
+        };
+        assert_eq!(placement(size, rounded, d).unwrap(), (-30, -30, 3000, 3000));
+        for invalid in [
+            PaperAxis {
+                printable: 2972,
+                ..d
+            },
+            PaperAxis { offset: -1, ..d },
+            PaperAxis { dpi: 0, ..d },
+            PaperAxis { paper: 0, ..d },
+        ] {
+            assert!(placement(size, invalid, d).is_err());
+            assert!(placement(size, d, invalid).is_err());
+        }
     }
 
     #[test]
