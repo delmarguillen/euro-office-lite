@@ -20,3 +20,5 @@ patches/web-apps/0018-paragraph-line-spacing-in-points.patch -text
 # Unified diff context adds a space before the source tabs. Preserve LF.
 patches/sdkjs/0022-apply-proofing-language.patch -text
 patches/sdkjs/0023-absolute-line-spacing-twips.patch -text whitespace=-space-before-tab
+# Keep blank context lines valid when Git checks out patches on Windows.
+patches/web-apps/0025-desktop-quick-access.patch text eol=lf
