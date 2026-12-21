@@ -1784,6 +1784,10 @@ observe_open_document() {
     print_document "$pid" "$(dirname "$doc")" "$log_file"
     return
   fi
+  if [ "$action" = layout-live ]; then
+    probe_document "$pid" "$(dirname "$doc")"
+    return
+  fi
   if [ "$action" = layout-on-reopen ]; then
     probe_layout_on_reopen "$pid" "$doc" "$sha_before"
     return
@@ -1903,7 +1907,7 @@ run_case() {
   # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
   wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
-  if [ "$(case_value action)" = layout-on-reopen ]; then
+  if [[ $(case_value action) = layout-on-reopen || $(case_value action) = layout-live ]]; then
     if [ "$HARNESS_PLATFORM" != linux ] || ! profile=$(mktemp -d "${TMPDIR:-/tmp}/eol-layout.XXXXXXXX"); then
       OBSERVED=layout-profile-unavailable
       record_case "$name" false "$expected" "" $(( SECONDS - started ))

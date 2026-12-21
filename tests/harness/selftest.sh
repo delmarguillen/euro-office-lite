@@ -632,11 +632,14 @@ test_zip_xpath() {
 }
 
 has_openpyxl() {
+  local CHECK_VALIDATORS
+  CHECK_VALIDATORS=$(real_validators)
   "$(in_check_sh model_python)" -c 'import openpyxl' 2>/dev/null
 }
 
 test_xlsx_model() {
-  local doc=$T/model/cells.xlsx outcome
+  local doc=$T/model/cells.xlsx outcome CHECK_VALIDATORS
+  CHECK_VALIDATORS=$(real_validators)
   mkdir -p "$T/model"
   python3 "$HARNESS/gen/mkxlsx.py" "$doc" || return 1
   outcome=$(CASE_CHECK=xlsx-model CASE_MATCH_1='^A1\.value=1234\.5$' CASE_MATCH_2='^B1\.format=#,##0\.00$' \
@@ -1085,6 +1088,8 @@ check "validators: cases with validate save that format; second readers are for 
 check "zip-xpath: found, not found, a bad path, a missing part" test_zip_xpath
 if has_openpyxl; then
   check "xlsx-model: found, not found, a cut file" test_xlsx_model
+elif [ -x "$(real_validators)/bin/python" ]; then
+  check "xlsx-model: installed validator must import openpyxl" has_openpyxl
 else
   SKIPPED=$(( SKIPPED + 1 ))
   echo "skip xlsx-model (no openpyxl)"

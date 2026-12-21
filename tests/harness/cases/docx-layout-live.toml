@@ -1,0 +1,20 @@
+description = "DOCX: change units with the document open and compare Layout, panel and paragraph dialog"
+generate = "mkdocx.py 1 layout"
+input = "layout.docx"
+input_sha256 = "796df25f93ff64fcfd0945a00ddeee073a910a1284952f6e077ca4f6153177a0"
+platforms = "linux"
+action = "layout-live"
+probe = "word-layout-live.js"
+probe_seconds = "25"
+match_1 = '^cm\.layout=1\.27,0\.64,6,12$'
+match_2 = '^cm\.paragraph=1\.27,0\.64,6,12$'
+match_3 = '^cm\.paragraphadv=1\.27,0\.64,6,12$'
+match_4 = '^pt\.layout=36,18,6,12$'
+match_5 = '^pt\.paragraph=36,18,6,12$'
+match_6 = '^pt\.paragraphadv=36,18,6,12$'
+match_7 = '^"\.layout=0\.5,0\.25,6,12$'
+match_8 = '^"\.paragraph=0\.5,0\.25,6,12$'
+match_9 = '^"\.paragraphadv=0\.5,0\.25,6,12$'
+match_10 = '^undo=unchanged$'
+expect = "state-as-expected"
+screenshot = "always"
