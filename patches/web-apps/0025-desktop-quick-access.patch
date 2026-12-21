@@ -1,0 +1,104 @@
+Origin: own (desktop Home and Search preferences in the quick access toolbar)
+diff --git a/apps/common/main/lib/view/Header.js b/apps/common/main/lib/view/Header.js
+--- a/apps/common/main/lib/view/Header.js
++++ b/apps/common/main/lib/view/Header.js
+@@ -331,4 +331,10 @@
+
+         function onChangeQuickAccess(caller, props) {
++            (this.desktopCommands || []).forEach(function (command) {
++                var visible = props[command.key];
++                if (visible === undefined) return;
++                command.display(visible);
++                Common.localStorage.setBool(command.preference, visible);
++            });
+             if (props.save !== undefined) {
+                 this.btnSave[props.save ? 'show' : 'hide']();
+@@ -486,4 +492,14 @@
+                 me.btnQuickAccess.updateHint(me.tipCustomizeQuickAccessToolbar);
+                 var arr = [];
++                me.desktopCommands = [];
++                function addCommand(key, caption, display) {
++                    var preference = me.appPrefix + 'quick-access-' + key;
++                    me.desktopCommands.push({key: key, caption: caption, preference: preference, display: display});
++                    arr.push({caption: caption, value: key, checkable: true});
++                    display(Common.localStorage.getBool(preference, true));
++                }
++                // Desktop controls the Home button on window changes. Hide its slot separately.
++                if (appConfig.isDesktopApp && me.btnHome)
++                    addCommand('home', me.btnHome.hint, function (show) { $('#slot-btn-dt-home').toggle(show); });
+                 if (me.btnSave && Common.UI.LayoutManager.isElementVisible('header-save')) {
+                     arr.push({
+@@ -521,4 +537,6 @@
+                     });
+                 }
++                if (appConfig.isDesktopApp && me.btnSearch)
++                    addCommand('search', me.tipSearch, function (show) { me.btnSearch.setVisible(show); });
+                 if (me.btnStartOver) {
+                     arr.push({
+@@ -536,4 +554,6 @@
+                 me.btnQuickAccess.menu.on('show:before', function (menu) {
+                     menu.items.forEach(function (item) {
++                        if (item.value === 'home' || item.value === 'search')
++                            item.setChecked(Common.localStorage.getBool(me.appPrefix + 'quick-access-' + item.value, true), true);
+                         if (item.value === 'save') {
+                             item.setChecked(Common.localStorage.getBool(me.appPrefix + 'quick-access-save', true), true);
+@@ -555,4 +575,8 @@
+                     var props = {};
+                     switch (item.value) {
++                        case 'home':
++                        case 'search':
++                            props[item.value] = item.checked;
++                            break;
+                         case 'save':
+                             props.save = item.checked;
+diff --git a/apps/common/main/lib/view/CustomizeQuickAccessDialog.js b/apps/common/main/lib/view/CustomizeQuickAccessDialog.js
+--- a/apps/common/main/lib/view/CustomizeQuickAccessDialog.js
++++ b/apps/common/main/lib/view/CustomizeQuickAccessDialog.js
+@@ -51,4 +51,5 @@
+                 '<div class="box">',
+                     '<label class="padding-medium">' + this.textMsg + '</label>',
++                    '<div class="padding-small" id="quick-access-chb-home" style="display:none;"></div>',
+                     '<div class="padding-small" id="quick-access-chb-save"></div>',
+                     '<div class="padding-small" id="quick-access-chb-print"></div>',
+@@ -56,4 +57,5 @@
+                     '<div class="padding-small" id="quick-access-chb-undo"></div>',
+                     '<div class="padding-small" id="quick-access-chb-redo"></div>',
++                    '<div class="padding-small" id="quick-access-chb-search" style="display:none;"></div>',
+                     '<div class="padding-small" id="quick-access-chb-start-over" style="display:none;"></div>',
+                 '</div>'
+@@ -74,4 +76,21 @@
+             $window.find('.dlg-btn').on('click', _.bind(this.onBtnClick, this));
+
++            var app = window.DE || window.SSE || window.PE || window.PDFE;
++            var header = app && this.options.mode && this.options.mode.isDesktopApp &&
++                app.getController('Viewport').getView('Common.Views.Header');
++            var commands = header && header.desktopCommands || [];
++            function checkbox(key) {
++                var command = commands.find(function (item) { return item.key === key; });
++                if (!command) return;
++                var control = new Common.UI.CheckBox({
++                    el: $('#quick-access-chb-' + key),
++                    labelText: command.caption,
++                    value: Common.localStorage.getBool(command.preference, true)
++                });
++                control.show();
++                return control;
++            }
++            this.chHome = checkbox('home');
++            if (this.chHome) this.focusedComponents.push(this.chHome);
+             if (this.options.showSave) {
+                 this.chSave = new Common.UI.CheckBox({
+@@ -116,4 +135,6 @@
+             this.focusedComponents.push(this.chRedo);
+
++            this.chSearch = checkbox('search');
++            if (this.chSearch) this.focusedComponents.push(this.chSearch);
+             if (!!window.PE) {
+                 this.chStartOver = new Common.UI.CheckBox({
+@@ -138,4 +159,6 @@
+             if (event.currentTarget.attributes['result'].value === 'ok') {
+                 Common.NotificationCenter.trigger('quickaccess:changed', {
++                    home: this.chHome ? this.chHome.getValue() === 'checked' : undefined,
++                    search: this.chSearch ? this.chSearch.getValue() === 'checked' : undefined,
+                     save: this.chSave ? this.chSave.getValue() === 'checked' : undefined,
+                     print: this.chPrint ? this.chPrint.getValue() === 'checked' : undefined,
