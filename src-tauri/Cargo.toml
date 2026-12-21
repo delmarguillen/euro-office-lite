@@ -32,7 +32,8 @@ libc = "0.2"
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-plugin-printer-v2 = "0.2.4"
 windows = { version = "=0.61.3", features = [
-    "Data_Pdf", "Graphics_Imaging", "Storage_Streams", "UI",
+    "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Data_Pdf", "Storage_Streams",
     "Win32_Graphics_Gdi", "Win32_Storage_Xps",
     "Win32_System_WinRT", "Win32_UI_Controls_Dialogs",
 ] }

@@ -1,21 +1,31 @@
 //! Windows system print dialog, independent of the quick-print path.
 use std::mem::size_of;
 use std::path::Path;
+use windows::core::Interface;
 use windows::core::{HSTRING, PCWSTR};
-use windows::Data::Pdf::{PdfDocument, PdfPage, PdfPageRenderOptions};
-use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
-    ExifOrientationMode,
-};
-use windows::Storage::{StorageFile, Streams::InMemoryRandomAccessStream};
+use windows::Data::Pdf::{PdfDocument, PdfPage};
+use windows::Storage::{FileAccessMode, Streams::IRandomAccessStream};
 use windows::Win32::Foundation::{GlobalFree, HWND};
 use windows::Win32::Graphics::Gdi::{
     DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC,
     LOGPIXELSX, LOGPIXELSY, PHYSICALOFFSETX, PHYSICALOFFSETY, SRCCOPY,
 };
+use windows::Win32::Graphics::{
+    Direct2D::Common::D2D_COLOR_F,
+    Direct3D::D3D_DRIVER_TYPE_WARP,
+    Direct3D11::*,
+    Dxgi::{
+        Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
+        IDXGIDevice, IDXGISurface,
+    },
+};
 use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
+use windows::Win32::System::WinRT::Pdf::{
+    IPdfRendererNative, PdfCreateRenderer, PDF_RENDER_PARAMS,
+};
 use windows::Win32::System::WinRT::{
-    RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED,
+    CreateRandomAccessStreamOnFile, RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED,
+    RO_INIT_SINGLETHREADED,
 };
 use windows::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, PrintDlgW, PD_HIDEPRINTTOFILE, PD_NOSELECTION, PD_PAGENUMS, PD_RETURNDC,
@@ -65,14 +75,21 @@ fn page_range(count: u16, from: u16, to: u16, selected: bool) -> Result<std::ops
     Ok(u32::from(from - 1)..u32::from(to))
 }
 
+fn open_pdf(path: &Path) -> Result<PdfDocument> {
+    let name = HSTRING::from(path);
+    let stream: IRandomAccessStream = unsafe {
+        CreateRandomAccessStreamOnFile(PCWSTR(name.as_ptr()), FileAccessMode::Read.0 as u32)?
+    };
+    Ok(PdfDocument::LoadFromStreamAsync(&stream)?.get()?)
+}
+
 // Only a confirmed PrintDlg can supply a printer DC. Use it for the whole
 // job so the driver's paper settings, orientation and copies stay together.
 pub fn print(owner: isize, path: &Path, title: &str, trace: fn(&str)) -> Result<bool> {
     trace("[PRINT] loading PDF for the system dialog");
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
-    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
-    let pdf = PdfDocument::LoadFromFileAsync(&file)?.get()?;
+    let pdf = open_pdf(path)?;
     let count = u16::try_from(pdf.PageCount()?)?;
     if count == 0 {
         return Err("Empty PDF".into());
@@ -92,8 +109,9 @@ pub fn print(owner: isize, path: &Path, title: &str, trace: fn(&str)) -> Result<
                 })
                 .map_err(|e| e.to_string())
             })?;
+        let mut renderer = None;
         for index in requests {
-            let rendered = render(&pdf, index).map_err(|e| e.to_string());
+            let rendered = render(&pdf, index, &mut renderer).map_err(|e| e.to_string());
             if answer.send(rendered).is_err() {
                 break;
             }
@@ -136,18 +154,21 @@ fn dialog(
         return Err("Missing printer device context".into());
     }
     trace("[PRINT] Windows print dialog accepted");
-    let pages = page_range(count, d.nFromPage, d.nToPage, d.Flags.contains(PD_PAGENUMS))?;
+    let mut pages = page_range(count, d.nFromPage, d.nToPage, d.Flags.contains(PD_PAGENUMS))?;
     let name = HSTRING::from(title);
     let info = DOCINFOW {
         cbSize: size_of::<DOCINFOW>() as i32,
         lpszDocName: PCWSTR(name.as_ptr()),
         ..Default::default()
     };
+    // Do not start a job if the renderer or first page is unavailable.
+    let first = page(pages.next().ok_or("Missing page")?)?;
     let dc = d.hDC;
     if unsafe { StartDocW(dc, &info) } <= 0 {
         return Err("Could not start print job".into());
     }
     let job = Job(dc);
+    print_page(dc, first)?;
     for index in pages {
         print_page(dc, page(index)?)?;
     }
@@ -190,52 +211,127 @@ struct Bitmap {
     bytes: Vec<u8>,
 }
 
-fn render(pdf: &PdfDocument, index: u32) -> Result<Bitmap> {
+fn render(pdf: &PdfDocument, index: u32, renderer: &mut Option<Renderer>) -> Result<Bitmap> {
     let page = pdf.GetPage(index)?;
-    let result = render_page(&page);
+    let result = render_page(&page, renderer);
     page.Close()?;
     result
 }
 
-fn render_page(page: &PdfPage) -> Result<Bitmap> {
+// Use the software device for reproducible output without a GPU or a
+// desktop-scale conversion. The target texture dimensions are pixels.
+// Reuse one device per job, created only after the user has accepted.
+struct Renderer {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    renderer: IPdfRendererNative,
+}
+
+impl Renderer {
+    fn new() -> Result<Self> {
+        let (mut device, mut context) = (None, None);
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                Default::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device = device.ok_or("Missing D3D device")?;
+            let context = context.ok_or("Missing D3D context")?;
+            let renderer = PdfCreateRenderer(&device.cast::<IDXGIDevice>()?)?;
+            Ok(Self {
+                device,
+                context,
+                renderer,
+            })
+        }
+    }
+
+    fn texture(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
+        let mut img = None;
+        unsafe {
+            self.device.CreateTexture2D(desc, None, Some(&mut img))?;
+        }
+        Ok(img.ok_or("Missing page texture")?)
+    }
+}
+
+fn render_page(page: &PdfPage, renderer: &mut Option<Renderer>) -> Result<Bitmap> {
     let size = page.Size()?;
     let (w, h) = raster(size.Width, size.Height)?;
-    let options = PdfPageRenderOptions::new()?;
-    options.SetDestinationWidth(w)?;
-    options.SetDestinationHeight(h)?;
-    options.SetBackgroundColor(windows::UI::Color {
-        A: 255,
-        R: 255,
-        G: 255,
-        B: 255,
+    let r = match renderer {
+        Some(device) => device,
+        None => renderer.insert(Renderer::new()?),
+    };
+    let params = PDF_RENDER_PARAMS {
+        DestinationWidth: w,
+        DestinationHeight: h,
+        BackgroundColor: D2D_COLOR_F {
+            r: 1.,
+            g: 1.,
+            b: 1.,
+            a: 1.,
+        },
+        IgnoreHighContrast: true,
+        ..Default::default()
+    };
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w,
+        Height: h,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let image = r.texture(&desc)?;
+    let stage = r.texture(&D3D11_TEXTURE2D_DESC {
+        Usage: D3D11_USAGE_STAGING,
+        BindFlags: 0,
+        CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+        ..desc
     })?;
-    let stream = InMemoryRandomAccessStream::new()?;
-    page.RenderWithOptionsToStreamAsync(&stream, &options)?
-        .get()?;
-    stream.Seek(0)?;
-    let decoder = BitmapDecoder::CreateAsync(&stream)?.get()?;
-    if decoder.PixelWidth()? != w || decoder.PixelHeight()? != h {
-        return Err("Unexpected PDF raster dimensions".into());
+    let stride = w as usize * 4;
+    let mut bytes = Vec::with_capacity(stride * h as usize);
+    unsafe {
+        r.renderer.RenderPageToSurface(
+            page,
+            &image.cast::<IDXGISurface>()?,
+            Default::default(),
+            Some(&params),
+        )?;
+        r.context.CopyResource(&stage, &image);
+        let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+        r.context
+            .Map(&stage, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+        let pitch = map.RowPitch as usize;
+        // Each mapped BGRA row may contain padding. The staging texture
+        // has exactly h rows and must remain mapped until the copy ends.
+        if !map.pData.is_null() && pitch >= stride {
+            for row in 0..h as usize {
+                bytes.extend_from_slice(std::slice::from_raw_parts(
+                    map.pData.cast::<u8>().add(row * pitch),
+                    stride,
+                ));
+            }
+        }
+        r.context.Unmap(&stage, 0);
     }
-    let data = decoder
-        .GetPixelDataTransformedAsync(
-            BitmapPixelFormat::Bgra8,
-            BitmapAlphaMode::Ignore,
-            &BitmapTransform::new()?,
-            ExifOrientationMode::IgnoreExifOrientation,
-            ColorManagementMode::DoNotColorManage,
-        )?
-        .get()?;
-    let bytes = data.DetachPixelData()?;
-    if bytes.len() != w as usize * h as usize * 4 {
-        return Err("Unexpected PDF raster length".into());
+    if bytes.len() != stride * h as usize {
+        return Err("Invalid page data".into());
     }
-    Ok(Bitmap {
-        size,
-        w,
-        h,
-        bytes: bytes.to_vec(),
-    })
+    Ok(Bitmap { size, w, h, bytes })
 }
 
 fn print_page(dc: HDC, bitmap: Bitmap) -> Result<()> {
@@ -292,13 +388,19 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
-            .join("tests/fixtures/pdf-three-pages-x2t.pdf");
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_path()))?.get()?;
-        let pdf = PdfDocument::LoadFromFileAsync(&file)?.get()?;
-        assert_eq!(pdf.PageCount()?, 3);
-        let page = render(&pdf, 0)?;
-        assert!(page.w > 0 && page.h > 0);
+            .join("tests")
+            .join("fixtures")
+            .join("pdf-five-pages-table.pdf");
+        let pdf = open_pdf(&path)?;
+        assert_eq!(pdf.PageCount()?, 5);
+        let mut renderer = None;
+        let page = render(&pdf, 0, &mut renderer)?;
+        assert_eq!((page.w, page.h), raster(page.size.Width, page.size.Height)?);
+        assert!(page.bytes.chunks_exact(4).any(|pixel| pixel[0] > 245));
         assert!(page.bytes.chunks_exact(4).any(|pixel| pixel[0] < 200));
+        drop(page);
+        let last = render(&pdf, 4, &mut renderer)?;
+        assert!(last.bytes.chunks_exact(4).any(|pixel| pixel[0] < 200));
         Ok(())
     }
 
