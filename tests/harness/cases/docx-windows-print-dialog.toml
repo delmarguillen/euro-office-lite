@@ -1,0 +1,16 @@
+description = "DOCX: a Windows system print request with a selected printer waits for the dialog"
+generate = "mkdocx.py 1 layout"
+input = "layout.docx"
+input_sha256 = "796df25f93ff64fcfd0945a00ddeee073a910a1284952f6e077ca4f6153177a0"
+platforms = "windows"
+action = "open-probe"
+probe = "windows-print.js"
+match_1 = '^system-link=selected$'
+match_2 = '^printed=dialog;errors=0;busy=false$'
+match_3 = '^cancelled=dialog;errors=0;busy=false$'
+match_4 = '^unavailable=dialog;errors=1;busy=false$'
+match_5 = '^error=dialog;errors=1;busy=false$'
+match_6 = '^direct=direct:Harness virtual printer;errors=0;busy=false$'
+match_7 = '^quick=direct:Harness virtual printer;errors=0;busy=false$'
+expect = "state-as-expected"
+screenshot = "on-failure"

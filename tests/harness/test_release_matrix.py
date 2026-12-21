@@ -206,8 +206,8 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertTrue(data['summary']['automated_complete'], [r for r in data['rows'] if r['decision'] != 'passed'][:1])
         self.assertEqual(data['summary']['visual_review'], 'pending')
         self.assertEqual(data['runs']['linux']['wall_seconds'], 60)
-        self.assertEqual(len(data['rows']), 348 + 24 + 108 + 162 + 18)
-        for group, n in [('functional', 348), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
+        self.assertEqual(len(data['rows']), 350 + 24 + 108 + 162 + 18)
+        for group, n in [('functional', 350), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
             self.assertEqual(data['summary']['groups'][group], dict(expected=n, passed=n))
         self.assertFalse(matrix.aggregate(self.root, 'f'*40)['summary']['automated_complete'])
 

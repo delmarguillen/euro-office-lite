@@ -567,7 +567,7 @@ def aggregate(root, sha=None, *, reviewed_heads=None):
             runs[system] = run
             inventories[system] = evaluate(subset, Inventory, root / system, run)
     heads = {run['headSha'] for run in runs.values()}
-    if any(sum(cases[s].values()) != n for s, n in [('linux', 73), ('windows', 55), ('macos', 46)]):
+    if any(sum(cases[s].values()) != n for s, n in [('linux', 73), ('windows', 56), ('macos', 46)]):
         errors.append('functional inventory changed')
     if reviewed_heads is not None:
         actual = {system: run['headSha'] for system, run in runs.items()}
