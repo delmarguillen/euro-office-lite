@@ -14,7 +14,9 @@ use windows::Win32::Graphics::Gdi::{
     LOGPIXELSX, LOGPIXELSY, PHYSICALOFFSETX, PHYSICALOFFSETY, SRCCOPY,
 };
 use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
-use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+use windows::Win32::System::WinRT::{
+    RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED,
+};
 use windows::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, PrintDlgW, PD_HIDEPRINTTOFILE, PD_NOSELECTION, PD_PAGENUMS, PD_RETURNDC,
     PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGW,
@@ -65,7 +67,8 @@ fn page_range(count: u16, from: u16, to: u16, selected: bool) -> Result<std::ops
 
 // Only a confirmed PrintDlg can supply a printer DC. Use it for the whole
 // job so the driver's paper settings, orientation and copies stay together.
-pub fn print(owner: isize, path: &Path, title: &str) -> Result<bool> {
+pub fn print(owner: isize, path: &Path, title: &str, trace: fn(&str)) -> Result<bool> {
+    trace("[PRINT] loading PDF for the system dialog");
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?.get()?;
@@ -74,6 +77,41 @@ pub fn print(owner: isize, path: &Path, title: &str) -> Result<bool> {
     if count == 0 {
         return Err("Empty PDF".into());
     }
+    // Keep WinRT async waits on the MTA worker. The shell UI and the
+    // printer DC belong to one dedicated STA for their entire lifetime.
+    // Neither the DC nor any driver-owned memory crosses threads.
+    let (ask, requests) = std::sync::mpsc::sync_channel(0);
+    let (answer, pages) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("print-dialog".into())
+            .spawn_scoped(scope, move || {
+                dialog(owner, title, count, trace, |index| {
+                    ask.send(index).map_err(|_| "PDF renderer stopped")?;
+                    pages.recv().map_err(|_| "PDF renderer stopped")?
+                })
+                .map_err(|e| e.to_string())
+            })?;
+        for index in requests {
+            let rendered = render(&pdf, index).map_err(|e| e.to_string());
+            if answer.send(rendered).is_err() {
+                break;
+            }
+        }
+        Ok(handle.join().map_err(|_| "Dialog thread stopped")??)
+    })
+}
+
+fn dialog(
+    owner: isize,
+    title: &str,
+    count: u16,
+    trace: fn(&str),
+    mut page: impl FnMut(u32) -> std::result::Result<Bitmap, String>,
+) -> Result<bool> {
+    trace("[PRINT] initializing dialog apartment");
+    unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
+    let _apartment = Apartment;
     let mut dialog = Dialog(PRINTDLGW {
         lStructSize: size_of::<PRINTDLGW>() as u32,
         hwndOwner: HWND(owner as _),
@@ -86,6 +124,7 @@ pub fn print(owner: isize, path: &Path, title: &str) -> Result<bool> {
         ..Default::default()
     });
     let d = &mut dialog.0;
+    trace("[PRINT] opening Windows print dialog");
     if !unsafe { PrintDlgW(d) }.as_bool() {
         let error = unsafe { CommDlgExtendedError() }.0;
         if error == 0 {
@@ -96,6 +135,7 @@ pub fn print(owner: isize, path: &Path, title: &str) -> Result<bool> {
     if d.hDC.is_invalid() {
         return Err("Missing printer device context".into());
     }
+    trace("[PRINT] Windows print dialog accepted");
     let pages = page_range(count, d.nFromPage, d.nToPage, d.Flags.contains(PD_PAGENUMS))?;
     let name = HSTRING::from(title);
     let info = DOCINFOW {
@@ -109,10 +149,7 @@ pub fn print(owner: isize, path: &Path, title: &str) -> Result<bool> {
     }
     let job = Job(dc);
     for index in pages {
-        let page = pdf.GetPage(index)?;
-        let result = print_page(dc, &page);
-        page.Close()?;
-        result?;
+        print_page(dc, page(index)?)?;
     }
     if unsafe { EndDoc(dc) } <= 0 {
         return Err("Could not finish print job".into());
@@ -146,11 +183,22 @@ fn raster(width: f32, height: f32) -> Result<(u32, u32)> {
     Ok((w, h))
 }
 
-fn print_page(dc: HDC, page: &PdfPage) -> Result<()> {
+struct Bitmap {
+    size: windows::Foundation::Size,
+    w: u32,
+    h: u32,
+    bytes: Vec<u8>,
+}
+
+fn render(pdf: &PdfDocument, index: u32) -> Result<Bitmap> {
+    let page = pdf.GetPage(index)?;
+    let result = render_page(&page);
+    page.Close()?;
+    result
+}
+
+fn render_page(page: &PdfPage) -> Result<Bitmap> {
     let size = page.Size()?;
-    let caps = |index| unsafe { GetDeviceCaps(Some(dc), index) };
-    let (x, width) = axis(size.Width, caps(LOGPIXELSX), caps(PHYSICALOFFSETX))?;
-    let (y, height) = axis(size.Height, caps(LOGPIXELSY), caps(PHYSICALOFFSETY))?;
     let (w, h) = raster(size.Width, size.Height)?;
     let options = PdfPageRenderOptions::new()?;
     options.SetDestinationWidth(w)?;
@@ -182,6 +230,19 @@ fn print_page(dc: HDC, page: &PdfPage) -> Result<()> {
     if bytes.len() != w as usize * h as usize * 4 {
         return Err("Unexpected PDF raster length".into());
     }
+    Ok(Bitmap {
+        size,
+        w,
+        h,
+        bytes: bytes.to_vec(),
+    })
+}
+
+fn print_page(dc: HDC, bitmap: Bitmap) -> Result<()> {
+    let Bitmap { size, w, h, bytes } = bitmap;
+    let caps = |index| unsafe { GetDeviceCaps(Some(dc), index) };
+    let (x, width) = axis(size.Width, caps(LOGPIXELSX), caps(PHYSICALOFFSETX))?;
+    let (y, height) = axis(size.Height, caps(LOGPIXELSY), caps(PHYSICALOFFSETY))?;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -223,6 +284,23 @@ fn print_page(dc: HDC, page: &PdfPage) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renders_a_page_without_a_printer() -> Result<()> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        let _apartment = Apartment;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("tests/fixtures/pdf-three-pages-x2t.pdf");
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_path()))?.get()?;
+        let pdf = PdfDocument::LoadFromFileAsync(&file)?.get()?;
+        assert_eq!(pdf.PageCount()?, 3);
+        let page = render(&pdf, 0)?;
+        assert!(page.w > 0 && page.h > 0);
+        assert!(page.bytes.chunks_exact(4).any(|pixel| pixel[0] < 200));
+        Ok(())
+    }
 
     #[test]
     fn hardware_margins_do_not_move_the_page() {

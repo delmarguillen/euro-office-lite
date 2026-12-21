@@ -278,6 +278,11 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --no-run
 
+      - name: Windows PDF rendering and print geometry without a printer
+        env:
+          TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- print_windows::tests
+
       - name: Real x2t text tests
         env:
           TAURI_CONFIG: '{"bundle":{"active":false,"resources":[],"externalBin":[]}}'

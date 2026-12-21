@@ -1674,7 +1674,7 @@ async fn show_print_dialog(
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     let path = pdf.to_path_buf();
     tauri::async_runtime::spawn_blocking(move || {
-        match crate::print_windows::print(owner, &path, &title) {
+        match crate::print_windows::print(owner, &path, &title, crate::temp_layout::append_log) {
             Ok(true) => Ok(PrintDialog::Printed),
             Ok(false) => Ok(PrintDialog::Cancelled),
             Err(error) => Err(error.to_string()),
