@@ -1,6 +1,6 @@
 // Two saves running at once: save A begins, the user edits and opens Save As
 // (B), and A ends while B's dialog is still open. The edit is in no file, so
-// the page must still ask before closing, and the backend must still count the
+// the page must wait for B before closing, and the backend must still count the
 // document as unsaved.
 //
 // The fake backend keeps what the Rust side keeps (AppState.modified and
@@ -45,10 +45,16 @@ async function makeRun() {
     },
   });
   bridge.sandbox.__TAURI__.dialog = {
-    message: () => Promise.resolve(),
-    confirm: (text) => { confirms.push(text); return Promise.resolve(false); },
+    message: async (text, { buttons }) => {
+      if (!buttons) return;
+      confirms.push(text);
+      return buttons.cancel;
+    },
   };
   bridge.sandbox.AscDesktopEditor._editorWindow = {
+    DesktopOfflineAppDocumentEndSave(code) {
+      if (code === 0) bridge.sandbox.AscDesktopEditor.onDocumentModifiedChanged(false);
+    },
     Asc: { editor: { asc_nativeGetFile: () => 'bin' } },
   };
   bridge.sandbox.AscDesktopEditor._currentDocType = 'word';
@@ -95,8 +101,8 @@ function checkBothUnsaved(run, when) {
   await settleAll();
   checkBothUnsaved(run, 'A ended, B open');
   await quit(run);
-  check(results, 'A ended, B open: Quit asks before closing', run.confirms.length === 1, run.confirms.length + ' dialogs');
-  check(results, 'A ended, B open: answering no keeps the app open', !run.commands.includes('force_close'), run.commands.join(' '));
+  check(results, 'A ended, B open: Quit waits for the picker', run.confirms.length === 0, run.confirms.length + ' dialogs');
+  check(results, 'A ended, B open: the app stays open', !run.commands.includes('force_close'), run.commands.join(' '));
   run.bridge.stopTimers();
 }
 

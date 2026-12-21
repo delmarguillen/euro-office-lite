@@ -154,6 +154,7 @@ function makeBackend(fileText) {
       return new Promise(() => {});
     },
     set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
+    force_close: () => { backend.exited = true; backend.copy = null; },
     close_document: () => { backend.closed = true; backend.page = null; },
   };
   // The file is written: the backend's part of a save.
@@ -250,7 +251,12 @@ async function loadPage(backend, search) {
     __TAURI__: {
       core: { invoke },
       event: { listen: async (event, handler) => { events[event] = handler; } },
-      dialog: { confirm: async () => { backend.asked += 1; return backend.discardWhenAsked; }, message: async () => {} },
+      dialog: { message: async (text, { buttons }) => {
+        if (!buttons) return;
+        backend.asked += 1;
+        if (backend.saveWhenAsked) return buttons.yes;
+        return backend.discardWhenAsked ? buttons.no : buttons.cancel;
+      } },
     },
     markdownit: stub('markdownit'), markdownitFootnote: stub('footnote'), markdownitTaskLists: stub('tasks'), DOMPurify: stub('DOMPurify'),
     addEventListener() {},
@@ -640,6 +646,42 @@ async function checkLateModifiedFromThePageBeforeTheReload() {
   await reloaded.closeWindow();
   check(results, 'reload, the page before reports no change late, window closed: the page asks and A stays in the copy',
     backend.asked === 1 && !backend.exited && backend.copy === 'A', told(backend));
+}
+
+for (const action of ['save', 'failed', 'undo', 'changed', 'window', 'discard', 'cancel']) {
+  const backend = makeBackend('A');
+  const page = await openPage(backend);
+  await page.type('B');
+  await page.runTimers();
+  backend.saveWhenAsked = !['discard', 'cancel'].includes(action);
+  backend.discardWhenAsked = action === 'discard';
+  if (action === 'window') await page.closeWindow();
+  else await page.clickClose();
+  if (backend.saveWhenAsked) {
+    await page.closeWindow();
+    check(results, action + ': waits for the file, one question', backend.asked === 1 && !!backend.write &&
+      !backend.closed && !backend.exited && backend.file === 'A' && backend.copy === 'B', told(backend));
+    if (!backend.write) continue;
+    if (action === 'undo') await page.type('A');
+    if (action === 'changed') await page.type('C');
+    if (action === 'failed') backend.failSave();
+    else {
+      backend.endWrite();
+      backend.answerSave();
+    }
+    await settle();
+  }
+  const left = backend.closed || backend.exited;
+  if (action === 'discard' || action === 'cancel') {
+    check(results, action + ': leaves the file alone', !!left === (action === 'discard') &&
+      backend.file === 'A' && !backend.write && backend.copy === (action === 'cancel' ? 'B' : null));
+  } else if (action === 'save' || action === 'window') {
+    check(results, action + ': closes with the new bytes', (action === 'save' ? backend.closed : backend.exited) &&
+      backend.file === 'B' && backend.copy === null);
+  } else {
+    check(results, action + ': keeps the editor and its recovery copy', !left && backend.modified &&
+      backend.file === (action === 'failed' ? 'A' : 'B') && backend.copy === page.text(), told(backend));
+  }
 }
 
 await checkUndoThenReloadAfterTheSave();

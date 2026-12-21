@@ -118,12 +118,12 @@ function installFakeTauri(fake) {
     dialog: {
       message: (text, options) => {
         record({ command: 'dialog.message', args: { text, options } });
+        if (options.buttons) {
+          if (window.__saveOnClose) return Promise.resolve(options.buttons.yes);
+          return Promise.resolve(window.__confirmAnswer ? options.buttons.no : options.buttons.cancel);
+        }
         if (fake.dialogFails) return Promise.reject(new Error('the dialog could not be shown'));
         return Promise.resolve();
-      },
-      confirm: (text) => {
-        record({ command: 'dialog.confirm', args: { text } });
-        return Promise.resolve(!!window.__confirmAnswer);
       },
     },
   };
@@ -407,7 +407,7 @@ for (const [label, raw, eol] of [
   await page.keyboard.type('x');
   await page.keyboard.press('Control+w');
   await page.waitForTimeout(100);
-  check(results, 'Ctrl+W asks before closing a modified document', (await calls()).some((call) => call.command === 'dialog.confirm') && !page.url().endsWith('/index.html'));
+  check(results, 'Ctrl+W asks before closing a modified document', (await calls()).some((call) => call.command === 'dialog.message') && !page.url().endsWith('/index.html'));
   await page.evaluate(() => { window.__confirmAnswer = true; });
   await page.focus('#md-editor .cm-content');
   await page.keyboard.press('Control+w');
@@ -430,7 +430,7 @@ for (const name of ['other.md', 'report.docx']) {
   check(results, `Ctrl+O sends ${name} to open_in_new_window`, opened.length === 1 && opened[0].args.token === 'tok-other');
   const names = all.map((call) => call.command);
   check(results, `Ctrl+O with ${name} keeps this document`,
-    page.url().endsWith('/markdown/markdown.html') && !names.includes('dialog.confirm') &&
+    page.url().endsWith('/markdown/markdown.html') && !names.includes('dialog.message') &&
     !names.includes('recovery_end') && !names.includes('close_document'), names.join(' '));
   await context.close();
 }
@@ -551,8 +551,10 @@ const FINDER_FILES = [{ token: 'tok-finder-1', name: 'a.docx' }, { token: 'tok-f
   await page.keyboard.type('x');
   await page.evaluate(() => window.__listeners['confirm-close'].forEach((handler) => handler({})));
   await page.waitForTimeout(100);
-  const confirm = (await calls()).find((call) => call.command === 'dialog.confirm');
-  check(results, 'closing a never saved document asks first (Spanish)', confirm && confirm.args.text.includes('cambios sin guardar')
+  const confirm = (await calls()).find((call) => call.command === 'dialog.message' && call.args.options.buttons);
+  const buttons = confirm?.args.options.buttons;
+  check(results, 'closing a never saved document asks first (Spanish)',
+    buttons?.yes === 'Guardar' && buttons.no === 'No guardar' && buttons.cancel === 'Cancelar'
     && !(await calls()).some((call) => call.command === 'force_close'));
   const labels = await page.evaluate(() => [...document.querySelectorAll('.toolbar button')].map((b) => b.textContent));
   check(results, 'New Markdown\'s toolbar is in Spanish', labels.join('|') === 'Cerrar|Vista previa|Guardar|Guardar como…|Exportar como HTML', labels.join('|'));
@@ -851,15 +853,25 @@ const leftForStart = async (page, calls) => page.url().endsWith('/index.html')
   await page.evaluate(() => window.__listeners['confirm-close'].forEach((handler) => handler({})));
   await page.waitForTimeout(100);
   let names = (await calls()).map((call) => call.command);
-  check(results, 'closing the window asks first', names.includes('dialog.confirm') && !names.includes('force_close'));
+  check(results, 'closing the window asks first', names.includes('dialog.message') && !names.includes('force_close'));
   await page.evaluate(() => { window.__confirmAnswer = true; });
   await page.evaluate(() => window.__listeners['confirm-close'].forEach((handler) => handler({})));
   await page.waitForTimeout(100);
   names = (await calls()).map((call) => call.command);
   check(results, 'a confirmed close closes', names.includes('force_close'));
+  await context.close();
+}
+{
+  const { context, page, calls } = await openPage({ name: 'notes.md', data: utf8('one') });
+  await startEditing(page);
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' two');
+  await page.evaluate(() => { window.__saveOnClose = true; });
   await page.click('#md-close');
   await page.waitForURL('**/index.html');
-  check(results, 'Close goes back to the start screen', page.url().endsWith('/index.html'));
+  const saved = await savedCalls(calls);
+  check(results, 'Save on Close writes the edited text before returning to the start screen',
+    saved.length === 1 && saved[0].args.data === utf8('one two') && page.url().endsWith('/index.html'));
   await context.close();
 }
 

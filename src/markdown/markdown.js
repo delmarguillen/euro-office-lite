@@ -41,7 +41,7 @@
       close: 'Close', edit: 'Edit', preview: 'Preview', save: 'Save', saveAs: 'Save as…',
       source: 'Markdown text', previewTitle: 'Preview',
       unsavedChanges: 'Unsaved changes',
-      unsavedDiscardClose: 'The current document has unsaved changes. Discard them and close?',
+      saveBeforeClose: 'Save changes before closing?', dontSave: 'Don’t save', cancel: 'Cancel',
       openFailed: 'Could not open file',
       recoverFailedMsg: 'The recovered document could not be opened. It is still offered on the start screen.',
       openErrorMsg: 'The file could not be opened.',
@@ -64,7 +64,7 @@
       close: 'Cerrar', edit: 'Editar', preview: 'Vista previa', save: 'Guardar', saveAs: 'Guardar como…',
       source: 'Texto Markdown', previewTitle: 'Vista previa',
       unsavedChanges: 'Cambios sin guardar',
-      unsavedDiscardClose: 'El documento actual tiene cambios sin guardar. ¿Descartarlos y cerrar?',
+      saveBeforeClose: '¿Desea guardar los cambios antes de cerrar?', dontSave: 'No guardar', cancel: 'Cancelar',
       openFailed: 'No se pudo abrir el archivo',
       recoverFailedMsg: 'No se pudo abrir el documento recuperado. Se sigue ofreciendo en la pantalla de inicio.',
       openErrorMsg: 'No se pudo abrir el archivo.',
@@ -140,6 +140,7 @@
   // recovery copy (markdown_recovery_reload); null otherwise.
   var reloadedPage = null;
   var saving = false;
+  var editRevision = 0;
   // The Save under way, its dialog included: Close and Quit wait for it while
   // it writes.
   var saveRun = Promise.resolve();
@@ -324,6 +325,7 @@
   }
 
   function onTextChanged() {
+    editRevision++;
     reportModified(false);
     scheduleRender();
     scheduleRecoveryCopy();
@@ -416,11 +418,6 @@
     clearTimeout(recoveryTimer);
     recoveryTimer = null;
     return recoveryWrite;
-  }
-
-  async function discardRecoveryCopy() {
-    await stopRecoveryCopies();
-    await invoke('recovery_end', { discard: true }).catch(function() {});
   }
 
   // CodeMirror starts from the textarea's text, which stays as it was. It
@@ -516,6 +513,7 @@
     try {
       await copyBeforeWrite(data);
       var name = await invoke('save_markdown', { data: data, token: target ? target.token : null });
+      if (!name) throw new Error('save not acknowledged');
       written = true;
       return name;
     } finally {
@@ -548,27 +546,13 @@
       await invoke('set_window_title', { name: name }).catch(function() {});
       // The new title carries no mark: report the state again even if unchanged.
       await reportModified(true);
+      return true;
     } catch (error) {
       log('save failed: ' + errorText(error));
       await tauri.dialog.message(saveErrorText(error), { title: t('saveError'), kind: 'error' });
     } finally {
       saving = false;
     }
-  }
-
-  // Close, the window's close button and Quit decide once the document is on
-  // screen and no save is writing: the write can still fail, or end with
-  // other text on screen. A reloaded page is not on screen until the write
-  // the page before it left running has ended (startReloaded).
-  async function confirmDiscard() {
-    await started;
-    // A write always ends inside its saveRun, so this cannot spin.
-    while (Text.closeAction(saveState, currentText()) === 'wait') {
-      await saveRun.catch(function() {});
-    }
-    if (Text.closeAction(saveState, currentText()) === 'close') return true;
-    return tauri.dialog.confirm(t('unsavedDiscardClose'),
-      { title: t('unsavedChanges'), kind: 'warning' });
   }
 
   async function leaveToStart() {
@@ -580,27 +564,63 @@
     window.location.href = START_PAGE;
   }
 
-  async function closeDocument() {
-    if (!(await confirmDiscard())) return;
-    await discardRecoveryCopy();
-    await leaveToStart();
-  }
-
-  // The window's close button, sent by the backend while the document is
-  // modified (the same event bridge.js answers for the editors).
+  // One decision across Close, the window button and Quit. A write (or its
+  // picker) already in progress must finish successfully. A second save or
+  // an edit while waiting invalidates the decision, even after an undo.
   var closeDialogOpen = false;
-  tauri.event.listen('confirm-close', async function() {
-    if (closeDialogOpen) return;
+  async function requestClose(closeWindow) {
+    if (closeDialogOpen || leaving) return;
     closeDialogOpen = true;
     try {
-      if (!(await confirmDiscard())) return;
-      // The exit itself drops the copy (main.rs, RunEvent::Exit).
+      await started;
+      if (leaving) return;
+      var revision = editRevision;
+      var pending = saveRun;
+      var discard = false;
+      if (saving && !(await pending)) return;
+      if (editRevision !== revision || pending !== saveRun || leaving) return;
+      if (isModified()) {
+        var buttons = { yes: t('save'), no: t('dontSave'), cancel: t('cancel') };
+        var choice = await tauri.dialog.message(t('saveBeforeClose'),
+          { title: t('unsavedChanges'), kind: 'warning', buttons: buttons });
+        if (editRevision !== revision || pending !== saveRun || leaving) return;
+        discard = choice === buttons.no;
+        if (!discard) {
+          if (choice !== buttons.yes) return;
+          pending = save(false);
+          if (!(await pending)) return;
+        }
+      }
+      function canLeave() {
+        return !leaving && !saving && pending === saveRun && revision === editRevision &&
+          (discard || Text.closeAction(saveState, currentText()) === 'close');
+      }
+      if (!canLeave()) return;
       await stopRecoveryCopies();
-      await invoke('force_close');
+      if (!canLeave()) return;
+      document.body.inert = true;
+      if (closeWindow) {
+        // The exit itself drops the copy (main.rs, RunEvent::Exit).
+        await invoke('force_close');
+        leaving = true;
+      } else {
+        await invoke('recovery_end', { discard: true }).catch(function() {});
+        await leaveToStart();
+      }
+    } catch (error) {
+      log('close failed: ' + errorText(error));
     } finally {
+      if (!leaving && recoveryStopped) {
+        document.body.inert = false;
+        recoveryStopped = false;
+        scheduleRecoveryCopy();
+      }
       closeDialogOpen = false;
     }
-  });
+  }
+
+  function closeDocument() { return requestClose(false); }
+  tauri.event.listen('confirm-close', function() { return requestClose(true); });
 
   // Another document opens in a new window, as from the editors (bridge.js,
   // _eoOpenInNewWindow). This one stays as it is, saved or not.
@@ -987,7 +1007,7 @@
     document.getElementById('md-export').addEventListener('click', exportHtml);
   }
 
-  // Close waits for the document itself (confirmDiscard).
+  // Close waits for the document itself (requestClose).
   document.getElementById('md-close').addEventListener('click', closeDocument);
 
   tauri.event.listen('pending-open-file', drainPendingOpens);

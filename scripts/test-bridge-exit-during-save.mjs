@@ -91,7 +91,7 @@ for (const docType of ['word', 'pdf']) {
     editThenBeginSave(run);
     const { done } = await startCall(run, save);
     check(results, `${docType} save running: unsaved`, unsaved(run), JSON.stringify(run.backend));
-    run.pending.save.resolve();
+    run.pending.save.resolve('ok');
     await done;
     check(results, `${docType} save that works: saved`, !unsaved(run), JSON.stringify(run.backend));
     run.bridge.stopTimers();
@@ -143,7 +143,7 @@ for (const docType of ['word', 'pdf']) {
   run.bridge.sandbox.AscDesktopEditor.onDocumentModifiedChanged(false);
   const { done } = await startCall(run, save);
   check(results, 'save with no changes: nothing pending', !unsaved(run), JSON.stringify(run.backend));
-  run.pending.save.resolve();
+  run.pending.save.resolve('ok');
   await done;
   run.bridge.stopTimers();
 }
