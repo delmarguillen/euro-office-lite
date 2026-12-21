@@ -68,25 +68,31 @@ async function setup() {
 
 const target = { name: 'saved.docx', token: 'saved' };
 
-{
+for (const injectStaleIndex of [false, true]) {
   const r = await setup();
   r.edit('A');
   const first = r.save();
   await tick();
-  r.editor.canSave = false;
-  r.editor.asc_Save(false, true);
-  check(results, 'SDK refusal overwrote LastUserSavedIndex without starting a second write',
-    r.editor.LastUserSavedIndex === 1 && r.picks.length === 1 && r.editor.write === first);
+  const label = injectStaleIndex ? 'stale index' : 'refused save';
+  if (injectStaleIndex) {
+    // Inject the stale state independently of the SDK's refusal guard.
+    r.editor.LastUserSavedIndex = r.history.Index;
+  } else {
+    r.editor.canSave = false;
+    r.editor.asc_Save(false, true);
+    check(results, 'SDK patch 0015 keeps the original restore point on refusal',
+      r.editor.LastUserSavedIndex === 0 && r.picks.length === 1 && r.editor.write === first);
+  }
   r.edit('B');
   r.picks[0](null);
   await first;
   r.undo();
   await tick();
-  check(results, 'undo B after the cancellation leaves A unsaved',
+  check(results, label + ' - undo B after the cancellation leaves A unsaved',
     r.history.UserSavedIndex === 0 && r.modified && r.disk === 'original');
   r.undo();
   await tick();
-  check(results, 'undo A reaches the original and is clean', !r.modified);
+  check(results, label + ' - undo A reaches the original and is clean', !r.modified);
   r.stop();
 }
 
