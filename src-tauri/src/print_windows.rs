@@ -8,7 +8,8 @@ use windows::Storage::{FileAccessMode, Streams::IRandomAccessStream};
 use windows::Win32::Foundation::{GlobalFree, HWND};
 use windows::Win32::Graphics::Gdi::{
     DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC,
-    LOGPIXELSX, LOGPIXELSY, PHYSICALOFFSETX, PHYSICALOFFSETY, SRCCOPY,
+    HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
+    PHYSICALWIDTH, SRCCOPY, VERTRES,
 };
 use windows::Win32::Graphics::{
     Direct2D::Common::D2D_COLOR_F,
@@ -334,11 +335,59 @@ fn render_page(page: &PdfPage, renderer: &mut Option<Renderer>) -> Result<Bitmap
     Ok(Bitmap { size, w, h, bytes })
 }
 
+#[derive(Clone, Copy)]
+struct PaperAxis {
+    dpi: i32,
+    offset: i32,
+    paper: i32,
+    printable: i32,
+}
+
+fn placement(
+    size: windows::Foundation::Size,
+    x: PaperAxis,
+    y: PaperAxis,
+) -> Result<(i32, i32, i32, i32)> {
+    for a in [x, y] {
+        if a.paper <= 0 || a.printable <= 0 || a.offset < 0 || a.offset > a.paper - a.printable {
+            return Err("Invalid printer capabilities".into());
+        }
+    }
+    let (left, width) = axis(size.Width, x.dpi, x.offset)?;
+    let (top, height) = axis(size.Height, y.dpi, y.offset)?;
+    // Preserve actual size and the physical origin for matching paper.
+    // Drivers round the reported paper dimensions to device pixels.
+    if width.saturating_sub(x.paper) <= 1 && height.saturating_sub(y.paper) <= 1 {
+        return Ok((left, top, width, height));
+    }
+    // The system dialog has a single paper orientation for the job.
+    // Fit only oversized pages to the printable area, never enlarge or
+    // rotate them. The printable origin is already the DC's (0, 0).
+    let factor =
+        (f64::from(x.printable) / f64::from(width)).min(f64::from(y.printable) / f64::from(height));
+    let w = ((f64::from(width) * factor).round() as i32).clamp(1, x.printable);
+    let h = ((f64::from(height) * factor).round() as i32).clamp(1, y.printable);
+    Ok(((x.printable - w) / 2, (y.printable - h) / 2, w, h))
+}
+
 fn print_page(dc: HDC, bitmap: Bitmap) -> Result<()> {
     let Bitmap { size, w, h, bytes } = bitmap;
     let caps = |index| unsafe { GetDeviceCaps(Some(dc), index) };
-    let (x, width) = axis(size.Width, caps(LOGPIXELSX), caps(PHYSICALOFFSETX))?;
-    let (y, height) = axis(size.Height, caps(LOGPIXELSY), caps(PHYSICALOFFSETY))?;
+    let (x, y, width, height) = placement(
+        size,
+        PaperAxis {
+            dpi: caps(LOGPIXELSX),
+            offset: caps(PHYSICALOFFSETX),
+            paper: caps(PHYSICALWIDTH),
+            printable: caps(HORZRES),
+        },
+        PaperAxis {
+            dpi: caps(LOGPIXELSY),
+            offset: caps(PHYSICALOFFSETY),
+            paper: caps(PHYSICALHEIGHT),
+            printable: caps(VERTRES),
+        },
+    )?;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -402,6 +451,49 @@ mod tests {
         let last = render(&pdf, 4, &mut renderer)?;
         assert!(last.bytes.chunks_exact(4).any(|pixel| pixel[0] < 200));
         Ok(())
+    }
+
+    #[test]
+    fn selected_paper_preserves_actual_size_or_fits_oversized_pages() {
+        use windows::Foundation::Size;
+        let x = PaperAxis {
+            dpi: 300,
+            offset: 60,
+            paper: 2550,
+            printable: 2400,
+        };
+        let y = PaperAxis {
+            dpi: 300,
+            offset: 40,
+            paper: 3300,
+            printable: 3200,
+        };
+        let rect = |w, h| {
+            placement(
+                Size {
+                    Width: w,
+                    Height: h,
+                },
+                x,
+                y,
+            )
+            .unwrap()
+        };
+        assert_eq!(rect(816., 1056.), (-60, -40, 2550, 3300));
+        assert_eq!(rect(816., 1056.32), (-60, -40, 2550, 3301));
+        assert_eq!(rect(1280., 720.), (0, 925, 2400, 1350));
+        assert_eq!(rect(1056., 816.), (0, 672, 2400, 1855));
+        let (l, t, w, h) = rect(793.73, 1122.53);
+        assert!(l > 0 && t == 0 && w <= 2400 && h == 3200);
+        assert!((f64::from(w) / f64::from(h) - 210. / 297.).abs() < 0.001);
+        let a4x = PaperAxis { paper: 2480, ..x };
+        let a4y = PaperAxis { paper: 3508, ..y };
+        let a4 = Size {
+            Width: 793.73,
+            Height: 1122.53,
+        };
+        assert_eq!(placement(a4, a4x, a4y).unwrap(), (-60, -40, 2480, 3508));
+        assert!(placement(a4, PaperAxis { printable: 0, ..x }, y).is_err());
     }
 
     #[test]

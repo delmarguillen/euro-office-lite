@@ -39,6 +39,7 @@ function (args, editor, win, need) {
   }
 
   var lines = ["system-link=selected"];
+  var dialogArgs;
   async function replay(label, options, outcome) {
     var calls = [];
     var failures = 0;
@@ -46,6 +47,7 @@ function (args, editor, win, need) {
       if (cmd === "print_document") return;
       if (cmd === "print_to_printer") calls.push("direct:" + params.printer);
       else if (cmd === "print_with_system_dialog") {
+        dialogArgs = params;
         calls.push(params && params.requested ? "dialog" : "implicit");
         if (outcome === "error") throw Error("dialog failed");
         return outcome;
@@ -65,6 +67,18 @@ function (args, editor, win, need) {
     }
     await replay("direct", { printer: name, usesystemdialog: false });
     await replay("quick", { printer: name, quickPrint: true });
+    // Each case starts a fresh process. Only the recorder saw print_document,
+    // so Rust has no PDF to display or spool. Verify the actual IPC argument
+    // reaches the explicit-request gate, without opening the native dialog.
+    var ipc = window.__TAURI__.core.invoke;
+    if (await ipc("print_with_system_dialog", {}) !== "unavailable") throw Error("implicit print gate");
+    try {
+      await ipc("print_with_system_dialog", dialogArgs);
+      throw Error("explicit print gate was skipped");
+    } catch (error) {
+      if (String(error) !== "No printed PDF to open") throw error;
+      lines.push("ipc=explicit-no-pdf");
+    }
     window.eoPrintProbe = lines;
   }
   window.eoPrintProbe = ["running"];

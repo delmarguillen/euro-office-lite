@@ -13,5 +13,6 @@ match_4 = '^unavailable=dialog;errors=1;busy=false$'
 match_5 = '^error=dialog;errors=1;busy=false$'
 match_6 = '^direct=direct:Harness virtual printer;errors=0;busy=false$'
 match_7 = '^quick=direct:Harness virtual printer;errors=0;busy=false$'
+match_8 = '^ipc=explicit-no-pdf$'
 expect = "state-as-expected"
 screenshot = "on-failure"
