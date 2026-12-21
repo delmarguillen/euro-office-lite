@@ -242,4 +242,47 @@ for (const lang of ['es', 'fr', 'de', 'it', 'pt', 'ru', 'uk', 'zh', 'ja']) {
   run.stop();
 }
 
+// A spreadsheet save, even one meant only for recovery, would commit an
+// active cell. A leftover user-save flag would request a disk write.
+for (const guard of ['cell', 'shape', 'user save', 'busy', 'pdf', 'no user-save mode']) {
+  const run = await open({ type: guard === 'pdf' ? 'pdf' : 'cell', answer: b => b.cancel });
+  let calls = 0;
+  run.api.asc_Save = () => { calls++; };
+  run.api.canSave = guard !== 'busy';
+  run.api.IsUserSave = guard === 'user save';
+  run.api.asc_getCellEditMode = () => guard === 'cell';
+  run.api.asc_getIsTrackShape = () => guard === 'shape';
+  run.history.Is_UserSaveMode = () => guard !== 'no user-save mode';
+  run.history.Have_Changes = () => true;
+  routes.home(run);
+  await settle();
+  check(results, guard + ' prevents a speculative save before Cancel',
+    calls === 0 && run.prompts.length === 1 && run.modified && !run.exits.length);
+  run.stop();
+}
+
+for (const type of ['cell', 'slide']) {
+  let recovered = false;
+  const run = await open({ type, answer: b => {
+    if (!recovered) run.api.asc_Save(true);
+    return b.yes;
+  } });
+  run.api.canSave = true;
+  run.api.IsUserSave = false;
+  run.api.asc_getCellEditMode = run.api.asc_getIsTrackShape = () => false;
+  run.history.Is_UserSaveMode = () => true;
+  run.history.Have_Changes = () => !recovered;
+  const save = run.api.asc_Save;
+  run.api.asc_Save = recovery => {
+    if (!recovery) return save();
+    recovered = true;
+    run.desktop.onDocumentModifiedChanged(true);
+  };
+  routes.file(run);
+  await settle();
+  check(results, type + ' recovery notification cannot swallow Save on close',
+    recovered && run.prompts.length === 1 && run.writes.join() === 'edited content' && run.exits.join() === 'start');
+  run.stop();
+}
+
 finish(results);

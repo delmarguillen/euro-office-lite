@@ -145,4 +145,66 @@ for (const injectStaleIndex of [false, true]) {
   r.stop();
 }
 
+// Local autosave resets SavedIndex, reports the document as still modified
+// and prepends a description to the current point. It never writes the file.
+// Let the recovery timer tick while the native close dialog is up.
+for (const choice of ['yes', 'no', 'cancel', 'edit before discard', 'edit before save',
+  'undo then save', 'undo then discard', 'undo then cancel', 'undo then edit', 'dialog error']) {
+  const r = await setup();
+  r.edit('A');
+  const { editor, history, bridge } = r;
+  editor.canSave = true;
+  editor.IsUserSave = false;
+  const forced = choice.startsWith('undo') || choice === 'dialog error';
+  history.ForceSave = forced;
+  const timer = editor._autoSaveInner = function() {
+    if (history.Have_Changes(true)) this.asc_Save(true);
+  };
+  let recoveries = 0;
+  let prompts = 0;
+  const onSave = editor._onSaveCallback;
+  editor._onSaveCallback = function() {
+    if (this.IsUserSave) return onSave.call(this);
+    recoveries++;
+    const items = history.Points[history.Index].Items;
+    if (items[0]?.description) items.shift();
+    items.unshift({ description: true });
+    history.Reset_SavedIndex(false);
+    this.UpdateInterfaceState();
+    this.canSave = true;
+  };
+  bridge.sandbox.__TAURI__.dialog.message = async (_, { buttons }) => {
+    prompts++;
+    editor._autoSaveInner();
+    if (choice === 'dialog error') throw Error('dialog failed');
+    if (forced) {
+      editor._autoSaveInner();
+      if (choice === 'undo then edit') {
+        r.edit('B');
+        editor._autoSaveInner();
+        return buttons.no;
+      }
+      return choice === 'undo then save' ? buttons.yes : choice === 'undo then discard' ? buttons.no : buttons.cancel;
+    }
+    if (choice.startsWith('edit')) {
+      r.edit('B');
+      return choice.endsWith('discard') ? buttons.no : buttons.yes;
+    }
+    return buttons[choice];
+  };
+  bridge.emit('confirm-close');
+  await tick();
+  const saved = choice === 'yes' || choice === 'undo then save';
+  const shouldClose = saved || choice === 'no' || choice === 'undo then discard';
+  const picked = r.picks.length;
+  if (picked) r.picks[0](target);
+  await tick();
+  check(results, 'recovery during close - ' + choice,
+    prompts === 1 && recoveries === (choice === 'undo then edit' ? 2 : 1) &&
+    editor._autoSaveInner === timer && picked === Number(saved) &&
+    r.exits === Number(shouldClose) && r.disk === (saved ? 'A' : 'original') &&
+    (shouldClose || (r.modified && history.UserSavedIndex === 0)));
+  r.stop();
+}
+
 finish(results);

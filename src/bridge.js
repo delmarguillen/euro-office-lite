@@ -5361,6 +5361,58 @@ listen('file-opened', (event) => {
   }
 });
 
+// The local SDK's recovery timer calls asc_Save(true) synchronously. It can
+// prepend a history description and report the same edits as modified again.
+// Send that batch before taking the dialog snapshot. Keep comparing the full
+// revision afterwards, even when only the modified notification changed.
+function _eoFlushCloseRecovery(ref) {
+  var api = ref.editor;
+  var type = window.AscDesktopEditor._currentDocType;
+  if (type !== 'word' && type !== 'slide' && type !== 'cell') return;
+  if (!api || api.canSave !== true || api.IsUserSave !== false || api.__eoReviewViewNotLeft) return;
+  if (_eoSavesPending || !ref.history || typeof ref.history.Is_UserSaveMode !== 'function' ||
+      !ref.history.Is_UserSaveMode()) return;
+  // Spreadsheet asc_Save closes the active cell even on a recovery save.
+  // Match the spreadsheet timer's exclusions before calling it.
+  if (type === 'cell') {
+    if (_eoEditingCell || !api.asc_getCellEditMode || !api.asc_getIsTrackShape) return;
+    if (api.asc_getCellEditMode() || api.asc_getIsTrackShape()) return;
+  }
+  if (!_eoHasPendingChanges(api)) return;
+  try {
+    api.asc_Save(true);
+    return ref.history.ForceSave && ref.history.SavedIndex === ref.history.Index;
+  } finally {
+    // Recovery alone cannot make this an unmodified document.
+    if (_eoSameEditor(ref) && !window.AscDesktopEditor._isModified) _eoRestoreModified(true);
+  }
+}
+
+// After undo and a new edit, ForceSave can keep Have_Changes(true) true
+// even for the point just sent to recovery. Skip only those repeated ticks
+// for this prompt. A new edit must still reach recovery while it is open.
+async function _eoAskBeforeClose(ref, buttons, repeatRecovery) {
+  var api = ref.editor;
+  var tick = api && api._autoSaveInner;
+  var own = api && Object.prototype.hasOwnProperty.call(api, '_autoSaveInner');
+  function recoverNewEdits() {
+    if (ref.history.SavedIndex !== ref.index || !_eoSameRevision(ref)) {
+      return tick.apply(this, arguments);
+    }
+  }
+  try {
+    if (repeatRecovery && typeof tick === 'function') api._autoSaveInner = recoverNewEdits;
+    return await window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
+      title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
+    });
+  } finally {
+    if (api && api._autoSaveInner === recoverNewEdits) {
+      if (own) api._autoSaveInner = tick;
+      else delete api._autoSaveInner;
+    }
+  }
+}
+
 // All four exits share the first request and its destination. sdkjs calls
 // LocalFileSave synchronously for a normal user save. A refusal or a deferred
 // start provides no write to wait for and must leave the editor open.
@@ -5379,10 +5431,11 @@ async function _eoRequestClose(closeWindow) {
 
     var discard = false;
     if (!writes.length && _eoHasUnsavedChanges()) {
+      var repeatRecovery = _eoFlushCloseRecovery(revision);
+      if (!_eoSameEditor(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
+      revision = _eoRevision();
       var buttons = { yes: _t('shortcutSave'), no: _t('dontSave'), cancel: _t('languageKeep') };
-      var choice = await window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
-        title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
-      });
+      var choice = await _eoAskBeforeClose(revision, buttons, repeatRecovery);
       if (!_eoSameRevision(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
       // Tauri returns the exact custom label. Esc, dismissal and unknown
       // results never authorize discarding the document.
