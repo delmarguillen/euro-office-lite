@@ -24,10 +24,10 @@ env:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     strategy:
       matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+        target: [x86_64-apple-darwin]
 
     steps:
       - name: Checkout
