@@ -1,0 +1,45 @@
+Origin: own, related to Euro-Office/sdkjs#370 and ONLYOFFICE/sdkjs@92f36bb77d
+
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -2697,6 +2697,17 @@
+ 		return false;
+ 	};
+ 	cStrucTable.prototype.changeTableRef = function () {
++		// A later rename resolves names by position. Rebind the positions while the names still match.
++		const table = this.wb.getTableByName(this.tableName);
++		if (table) {
++			const refs = [this.oneColumnIndex, this.colStartIndex, this.colEndIndex, this.hdtcstartIndex, this.hdtcendIndex];
++			for (let i = 0; i < refs.length; i++) {
++				const ref = refs[i];
++				if (!ref) continue;
++				const index = table.getTableIndexColumnByName(ref.name);
++				if (index != null) ref.index = index;
++			}
++		}
+ 		if (!this.isDynamic) {
+ 			this._updateArea(null, false);
+ 		}
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -1888,11 +1888,16 @@
+ 			// TODO do notify below only when we rename the table?
+ 			if (isDefnameTable /*&& notifyData.type === c_oNotifyType.RenameTableColumn*/) {
+ 				// we are getting table info and notify all range listeners that intersects with the table ref
+-				let table = wb.getTableByName(nameIndex);
++				const match = wb.getTableByName(nameIndex, true);
++				const table = match && match.table;
+ 				if (table) {
+ 					let tableRef = table.Ref;
+-					let sheetId = defNameObj.parsedRef && defNameObj.parsedRef.outStack && 
++					let sheetId = defNameObj.parsedRef && defNameObj.parsedRef.outStack &&
+ 						defNameObj.parsedRef.outStack[0] && defNameObj.parsedRef.outStack[0].getWsId && defNameObj.parsedRef.outStack[0].getWsId();
++					// Change replay can notify listeners before the defined name has been parsed.
++					if (sheetId == null || sheetId === false) {
++						sheetId = wb.aWorksheets[match.index].getId();
++					}
+ 					let areaMap = sheetId !== undefined && this.sheetListeners[sheetId] && this.sheetListeners[sheetId].areaMap;
+ 					let cellMap = sheetId !== undefined && this.sheetListeners[sheetId] && this.sheetListeners[sheetId].cellMap;
+ 

@@ -20,3 +20,5 @@ patches/web-apps/0018-paragraph-line-spacing-in-points.patch -text
 # Unified diff context adds a space before the source tabs. Preserve LF.
 patches/sdkjs/0022-apply-proofing-language.patch -text
 patches/sdkjs/0023-absolute-line-spacing-twips.patch -text whitespace=-space-before-tab
+patches/sdkjs/0024-table-column-references.patch -text whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof
+patches/doctrenderer-sdkjs/0004-table-column-references.patch -text whitespace=-space-before-tab
