@@ -38,19 +38,21 @@ function openScores() {
       range.setValue(name);
       ws().checkChangeTablesContent(range.bbox);
     }
+    // The range operation creates its own history point.
     AscCommon.History.Clear();
-    AscCommon.History.Create_NewPoint();
     ws().getRange3(0, 1, 3, 4).addCellsShiftRight();
   `);
   return run;
 }
 
-function verify(run, label, north = 'Points - North', delta = 0) {
+function verify(run, label, north = 'Points - North', delta = 0, shifted = true) {
+  const headers = shifted ? ['G1', 'I1', 'J1'] : ['C1', 'E1', 'F1'];
+  const total = shifted ? 'J2' : 'F2';
   same(label + ' moved headers', run(`
-    ['G1','I1','J1'].map(address => ws().getRange2(address).getValue())
+    ${JSON.stringify(headers)}.map(address => ws().getRange2(address).getValue())
   `), [north, 'Points - South', 'Total']);
   same(label + ' references', run(`
-    ['A7','A8','A10','J2'].map(address => ws().getRange2(address).getFormula())
+    ['A7','A8','A10','${total}'].map(address => ws().getRange2(address).getFormula())
   `), [
     'SUM(Table1[' + north + '])',
     'SUM(Table1[Points - South])',
@@ -58,7 +60,7 @@ function verify(run, label, north = 'Points - North', delta = 0) {
     'Table1[[#This Row],[' + north + ']]+Table1[[#This Row],[Points - South]]'
   ]);
   same(label + ' recalculated cells', run(`
-    ['A7','A8','A9','A10','J2'].map(address => ws().getRange2(address).getValue())
+    ['A7','A8','A9','A10','${total}'].map(address => ws().getRange2(address).getValue())
   `), [60 + delta, 18, 78 + delta, 84 + delta, 15 + delta].map(String));
 }
 
@@ -73,16 +75,28 @@ verify(live, 'edit moved cell', 'Revised', 5);
 const reopened = openCellEditor({ sdkjsRoot, data: live('api.asc_nativeGetFile()') });
 verify(reopened, 'reopen', 'Revised', 5);
 
-const replay = openScores();
-replay(`
-  const changes = api.wbModel.SerializeHistory()[0];
-  // This headless workbook has no drawing layer.
-  api.wb.recalculateDrawingObjects = function () {};
-  AscCommon.History.Undo();
-`);
-same('undo restores header', replay("ws().getRange2('C1').getValue()"), 'Points - North');
-replay('api.wbModel.DeserializeHistory(changes)');
-verify(replay, 'replay insertion');
-replay("ws().getRange2('G2').setValue('15')");
-verify(replay, 'edit after replay', 'Points - North', 5);
+for (const action of ['redo', 'deserialize']) {
+  const run = openScores();
+  run(`
+    // This headless workbook has no drawing layer.
+    api.wb.recalculateDrawingObjects = function () {};
+  `);
+  if (action === 'deserialize') run('const changes = api.wbModel.SerializeHistory()[0]');
+  run('AscCommon.History.Undo()');
+  verify(run, action + ' after undo', 'Points - North', 0, false);
+  if (action === 'redo') {
+    run('AscCommon.History.Redo()');
+  } else {
+    run('api.wbModel.DeserializeHistory(changes)');
+  }
+  verify(run, action + ' after insertion');
+  run("rename('C1', 'Extra')");
+  verify(run, action + ' rename new column');
+  run("rename('G1', 'Revised')");
+  verify(run, action + ' rename referenced column', 'Revised');
+  run("ws().getRange2('G2').setValue('15')");
+  verify(run, action + ' edit moved cell', 'Revised', 5);
+  const data = run('api.asc_nativeGetFile()');
+  verify(openCellEditor({ sdkjsRoot, data }), action + ' reopen', 'Revised', 5);
+}
 finish();
