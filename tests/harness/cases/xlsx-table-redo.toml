@@ -1,0 +1,19 @@
+description = "XLSX: undo and redo a table insertion and check formulas and cached values on disk"
+generate = "mktablerefs.py"
+input = "items.xlsx"
+platforms = "linux windows"
+action = "open-edit-save"
+do = "sheet-insert-columns.js"
+keys_before = "ctrl+z ctrl+y ctrl+Home Down Down Down Down Down Down Down Down Down Down"
+type = "Replayed"
+keys_after = "Return"
+check = "zip-match"
+match_1 = 'xl/tables/table1.xml ref="A1:J4"'
+match_2 = 'xl/worksheets/sheet1.xml <c r="A7"[^>]*><f[^>]*>SUM\(Items\[Points - North\]\)</f><v>60</v>'
+match_3 = 'xl/worksheets/sheet1.xml <c r="A8"[^>]*><f[^>]*>SUM\(Items\[Points - South\]\)</f><v>18</v>'
+match_4 = 'xl/worksheets/sheet1.xml <c r="A9"[^>]*><f[^>]*>SUM\(Items\[Total\]\)</f><v>78</v>'
+match_5 = 'xl/worksheets/sheet1.xml <c r="J2"[^>]*><f[^>]*>[^<]*Points - North[^<]*Points - South[^<]*</f><v>15</v>'
+match_6 = 'xl/sharedStrings.xml Replayed'
+expect = "saved-as-expected"
+control_expect = "saved-missing-content"
+screenshot = "on-failure"

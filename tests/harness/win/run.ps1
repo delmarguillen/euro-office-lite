@@ -938,6 +938,10 @@ function Observe-OpenDocument($options, $run) {
         $run.Observed = 'opens'
         return
     }
+    if ($action -eq 'open-edit-save' -and (Get-CaseValue $run.Case 'do')) {
+        if (-not (Invoke-CaseDo $run 'do')) { return }
+        Start-Sleep -Seconds 1
+    }
     if ($action -eq 'open-edit-save' -and -not (Edit-Document $run)) {
         $run.Observed = 'not-in-foreground'
         return

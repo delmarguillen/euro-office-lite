@@ -1808,7 +1808,13 @@ observe_open_document() {
     pptx_edit_save "$pid" "$doc" "$source" "$sha_before" "$log_file"
     return
   fi
-  [ "$action" = open-edit-save ] && edit_document "$pid"
+  if [ "$action" = open-edit-save ]; then
+    if [ -n "$(case_value do)" ]; then
+      run_do do "$(dirname "$doc")" || return
+      sleep 1
+    fi
+    edit_document "$pid"
+  fi
   save_document "$pid" "$doc" "$sha_before" "$log_file" || return
   check_saved "$doc" "$source"
 }

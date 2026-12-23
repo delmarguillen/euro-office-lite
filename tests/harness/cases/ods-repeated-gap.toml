@@ -1,0 +1,15 @@
+description = "ODS: edit B1 without losing data after 4999 repeated empty rows"
+generate = "mkgap.py"
+input = "gap.ods"
+action = "open-edit-save"
+keys_before = "ctrl+Home Right"
+type = "EditedGap"
+keys_after = "Return"
+check = "zip-match"
+match_1 = 'content.xml >EditedGap<'
+match_2 = 'content.xml table:number-rows-repeated="4999"'
+match_3 = 'content.xml >after<'
+match_4 = 'content.xml office:value="7"'
+expect = "saved-as-expected"
+control_expect = "saved-missing-content"
+screenshot = "on-failure"
