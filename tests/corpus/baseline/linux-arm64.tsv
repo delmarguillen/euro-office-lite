@@ -3,10 +3,10 @@ env				fonts.bundled	16
 env				fonts.check	ok
 env				host.arch	aarch64
 env				pdf_x2t.arch	aarch64
-env				pdf_x2t.sha256	27ed9ee523531e4c66573169700e701bb169c0ec2655d778de6ead85d58218f0
+env				pdf_x2t.sha256	681b16f0bc3b35da56ac3d900d901829b73c05e256f56a350b9d45ec06cb8cd6
 env				pdf_x2t.version	OOX/binary file converter. Version: 10.0.0.169
 env				sidecar.arch	aarch64
-env				sidecar.sha256	27ed9ee523531e4c66573169700e701bb169c0ec2655d778de6ead85d58218f0
+env				sidecar.sha256	681b16f0bc3b35da56ac3d900d901829b73c05e256f56a350b9d45ec06cb8cd6
 env				sidecar.version	OOX/binary file converter. Version: 10.0.0.169
 env				x2t_same_file	yes
 report	@empty:empty.csv	plain	open	status	expected-fail
