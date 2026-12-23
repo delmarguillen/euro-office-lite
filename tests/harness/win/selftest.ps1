@@ -517,7 +517,7 @@ function Invoke-PageFunction($run, [string]$spec) {
     if ($name -eq 'start-click.js') {
         [System.IO.File]::AppendAllLines((Find-InstanceLog $run.ProcessId), [string[]]@('[RECOVER] load session=1', '[EO] Document ready: docType=word'))
     }
-    if ('close-tip.js', 'start-click.js', 'word-update-fields.js', 'sheet-style-border.js' -contains $name) { return ('OK ' + $name) }
+    if ('close-tip.js', 'start-click.js', 'word-update-fields.js', 'sheet-style-border.js', 'sheet-insert-columns.js' -contains $name) { return ('OK ' + $name) }
     return (Get-FakeState $run.Case)
 }
 
@@ -692,6 +692,21 @@ function Save-FakeDocument {
     }
     if ($name -like '*.pptx') {
         New-Zip $Fake.File @{ 'ppt/slides/slide1.xml' = '<a:t>Harness slide text' + $Fake.Typed + '</a:t>' }
+        return
+    }
+    if ($name -eq 'gap.ods') {
+        $gap = '<table:table-row table:number-rows-repeated="4999"/>'
+        New-Zip $Fake.File @{ 'content.xml' = '<text:p>' + $Fake.Typed + '</text:p>' + $gap + '<text:p>after</text:p><table:table-cell office:value="7"/>' }
+        return
+    }
+    if ($name -eq 'items.xlsx' -and $Fake.Scripts -contains 'sheet-insert-columns.js') {
+        $sheet = (Read-ZipPart $Fake.File 'xl/worksheets/sheet1.xml').Replace('r="F2"', 'r="J2"')
+        $table = '<table ref="A1:J4"><tableColumn name="' + $Fake.Typed + '"/></table>'
+        New-Zip $Fake.File @{
+            'xl/tables/table1.xml' = $table
+            'xl/worksheets/sheet1.xml' = $sheet
+            'xl/sharedStrings.xml' = '<t>' + $Fake.Typed + '</t>'
+        }
         return
     }
     if ($name -like '*.ods') {
