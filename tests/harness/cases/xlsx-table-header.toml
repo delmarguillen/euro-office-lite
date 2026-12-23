@@ -1,0 +1,19 @@
+# macOS has no inspector probe for table insertion. Change an existing header
+# by keyboard and check both the calculated column and the outside references.
+description = "XLSX: rename a referenced header by keyboard and check the saved totals"
+generate = "mktablerefs.py"
+input = "items.xlsx"
+platforms = "macos"
+action = "open-edit-save"
+keys_before = "ctrl+Home Right Right"
+type = "Revenue"
+keys_after = "Return"
+check = "zip-match"
+match_1 = 'xl/tables/table1.xml ref="A1:F4"'
+match_2 = 'xl/worksheets/sheet1.xml <c r="A7"[^>]*><f[^>]*>SUM\(Items\[Revenue\]\)</f><v>60</v>'
+match_3 = 'xl/worksheets/sheet1.xml <c r="A8"[^>]*><f[^>]*>SUM\(Items\[Points - South\]\)</f><v>18</v>'
+match_4 = 'xl/worksheets/sheet1.xml <c r="A9"[^>]*><f[^>]*>SUM\(Items\[Total\]\)</f><v>78</v>'
+match_5 = 'xl/worksheets/sheet1.xml <c r="F2"[^>]*><f[^>]*>[^<]*Revenue[^<]*Points - South[^<]*</f><v>15</v>'
+match_6 = 'xl/tables/table1.xml name="Revenue"'
+expect = "saved-as-expected"
+screenshot = "on-failure"
