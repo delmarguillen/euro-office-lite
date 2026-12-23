@@ -9,7 +9,7 @@
 #     tests/test_body_placeholder.py, tests/test_page_break.py, tests/test_time_formats.py,
 #     tests/test_keep_with_next.py, tests/test_notes_master.py, tests/test_style_parent_cycle.py,
 #     tests/test_rtf_formfield.py, tests/test_currency_bracket.py, tests/test_vml_textbox_revisions.py,
-#     tests/test_vml_textbox_nested.py, tests/test_odp_language.py),
+#     tests/test_vml_textbox_nested.py, tests/test_odp_language.py, tests/test_ods_row_gaps.py),
 #   - the ODF round trip of the 23 files of tests/roundtrip/src, compared feature by
 #     feature (check_fixes.py) between
 #       official  the official zip,
@@ -152,6 +152,7 @@ run_test "Body placeholder test" test_body_placeholder.py body-placeholder
 run_test "ODP proofing language test" test_odp_language.py odp-language
 run_test "Page break test" test_page_break.py page-break
 run_test "Time format test" test_time_formats.py time-formats
+run_test "ODS row gap test" test_ods_row_gaps.py ods-row-gaps
 run_test "Keep with next test" test_keep_with_next.py keep-with-next
 run_test "Notes master test" test_notes_master.py notes-master
 run_test "Style parent cycle test" test_style_parent_cycle.py style-parent-cycle

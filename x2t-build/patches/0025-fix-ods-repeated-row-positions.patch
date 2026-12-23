@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Wed, 23 Dec 2026 09:12:00 -0600
+Subject: [PATCH 25/25] fix(OdfFile): keep row positions across repeated ODS gaps
+
+A gap can precede data. Count empty repetitions without declaring the
+sheet finished, including wide runs emitted when saving an ODS. Limit
+each run before converting the unsigned count to a sheet coordinate.
+
+Origin: own, related to Euro-Office/core#599
+---
+diff --git a/OdfFile/Reader/Format/table.cpp b/OdfFile/Reader/Format/table.cpp
+--- a/OdfFile/Reader/Format/table.cpp
++++ b/OdfFile/Reader/Format/table.cpp
+@@ -449,10 +449,18 @@
+ void table_table_cell::add_text(const std::wstring & Text)
+ {
+ }
++// A typed value need not have a display paragraph.
++static bool has_cell_value(const table_table_cell_attlist & cell)
++{
++	const auto & value = cell.common_value_and_type_attlist_;
++	return value.office_value_ || value.office_string_value_ || value.office_boolean_value_ ||
++		value.office_date_value_ || value.office_time_value_;
++}
++
+ bool table_table_cell::empty(bool bWithStyle)
+ {
+ 	if (!content_.elements_.empty()) return false;
+-	if (attlist_.table_formula_) return false;
++	if (attlist_.table_formula_ || has_cell_value(attlist_)) return false;
+ 	
+ 	if (bWithStyle && attlist_.table_style_name_) return false;
+ 	
+@@ -487,7 +495,7 @@
+ bool table_covered_table_cell::empty()
+ {
+ 	if (!content_.elements_.empty()) return false;
+-	if (attlist_.table_formula_) return false;
++	if (attlist_.table_formula_ || has_cell_value(attlist_)) return false;
+ 
+ 	return true;
+ }
+@@ -655,7 +663,7 @@
+ 
+ 		if (!prev_cell || !next_cell) break;
+ 
+-		if (!prev_cell->content_.elements_.empty() || !next_cell->content_.elements_.empty()) break;
++		if (!prev_cell->empty(false) || !next_cell->empty(false)) break;
+ 
+ 		if (prev_cell->attlist_.table_style_name_.get_value_or(L"") != next_cell->attlist_.table_style_name_.get_value_or(L"")) break;
+ 
+diff --git a/OdfFile/Reader/Format/table_xlsx.cpp b/OdfFile/Reader/Format/table_xlsx.cpp
+--- a/OdfFile/Reader/Format/table_xlsx.cpp
++++ b/OdfFile/Reader/Format/table_xlsx.cpp
+@@ -90,7 +90,7 @@
+ 	int row = Context.current_table_row() + 1;
+ 	if (row >= oox::max_table_rows) return;
+ 
+-	int rows_repeated = (std::min)((int)attlist_.table_number_rows_repeated_, oox::max_table_rows - row);
++	int rows_repeated = (std::min<unsigned int>)(attlist_.table_number_rows_repeated_, oox::max_table_rows - row);
+ 
+ 	int col = 0;
+ 	for (size_t i = 0; (i < content_.size()) && (col < oox::max_table_columns); i++)
+@@ -114,20 +114,23 @@
+ }
+ void table_table_row::xlsx_convert(oox::xlsx_conversion_context & Context)
+ {
+-	bool bEndTable = Context.get_table_context().state()->get_end_table();
+-	
+-	if (attlist_.table_number_rows_repeated_ > 1 && empty())
+-	{
+-		Context.get_table_context().state()->add_empty_row(attlist_.table_number_rows_repeated_, bHeader);
++	const int first = Context.current_table_row() + 1;
++	if (first >= oox::max_table_rows)
+ 		return;
+-	}
+-	if (attlist_.table_number_rows_repeated_ > 0x0f00 && empty_content_cells(false) || bEndTable)//0xf000 - conv_KDZO3J3xLIbZ5fC0HR0__xlsx.ods
+-	{
+-		activate_content_validations(Context); //check for validations
+-
+-		Context.get_table_context().state()->set_end_table();
+-		Context.get_table_context().state()->add_empty_row(attlist_.table_number_rows_repeated_, bHeader);
+-		return;		//conv_hSX8n3lVbhALjt0aafg__xlsx.ods, conv_MA2CauoNfX_7ejKS5eg__xlsx.ods
++
++	const unsigned int count = (std::min<unsigned int>)(attlist_.table_number_rows_repeated_, oox::max_table_rows - first);
++	if (count > 1 && empty())
++	{
++		Context.get_table_context().state()->add_empty_row(count, bHeader);
++		return;
++	}
++
++	// A large empty block is a gap, not necessarily the end of the sheet.
++	if (attlist_.table_number_rows_repeated_ > 0x0f00 && empty_content_cells(false))
++	{
++		activate_content_validations(Context);
++		Context.get_table_context().state()->add_empty_row(count, bHeader);
++		return;
+ 	}
+ 
+     std::wostream & strm = Context.current_sheet().sheetData();
+@@ -210,12 +213,11 @@
+ 	{
+ 		row_height = default_row_height;
+ 	}
+-	int row_current = Context.current_table_row() + 1;
+ 
+     bool hidden = attlist_.table_visibility_.get_type() == table_visibility::Collapse;
+ 	bool filter = attlist_.table_visibility_.get_type() == table_visibility::Filter;
+ 
+-    for (unsigned int i = 0; i < attlist_.table_number_rows_repeated_; ++i)
++    for (unsigned int i = 0; i < count; ++i)
+     {
+         Context.get_table_context().state()->start_row(rowStyleName, defaultCellStyleName, bHeader);
+ 		
+@@ -288,20 +290,21 @@
+ 		if (Context.get_table_context().state()->is_empty_row() && Context.get_table_context().state()->group_rows_.empty())
+ 		{
+             skip_next_row = true;  
+-			if (attlist_.table_number_rows_repeated_ > 0xf000)
+-				break;//Notification_of_delivery.ods (1st sheet)
+-		}
+-		if (content_.size() > 0 && attlist_.table_number_rows_repeated_ > 1000)
+-		{
+-			table_table_cell * table_cell = dynamic_cast<table_table_cell *>(content_[0].get());
+-			if ((table_cell) && (table_cell->attlist_.table_number_columns_repeated_ > 1000))
+-			{
+-				break;//Notification_of_delivery.ods (2nd sheet)
+-			}
+-		}
+-    }
+-
+-    Context.get_table_metrics().add_rows(attlist_.table_number_rows_repeated_, !hidden ? row_height : 0.0);
++		}
++		// A wide repeated row can also have data after the leading blank cells.
++		// Only fast-forward if there is no data, and account for every skipped row.
++		if (i == 0 && count > 1000 && !content_.empty())
++		{
++			table_table_cell *cell = dynamic_cast<table_table_cell *>(content_[0].get());
++			if (cell && cell->attlist_.table_number_columns_repeated_ > 1000 && empty_content_cells(false))
++			{
++				Context.get_table_context().state()->add_empty_row(count - 1, bHeader);
++				break;
++			}
++		}
++    }
++
++    Context.get_table_metrics().add_rows(count, !hidden ? row_height : 0.0);
+ 
+ }
+ 
