@@ -35,22 +35,46 @@ fn physical_bytes() -> Option<u64> {
     Some(status.ullTotalPhys)
 }
 
-// A Linux process may have a smaller allowance than the machine. Check
-// the unified hierarchy, including a parent slice's limit.
+// Check both standard Linux memory controller layouts, including parent
+// slices. In a hybrid hierarchy either controller may supply the limit.
+#[cfg(target_os = "linux")]
+fn group_limit(groups: &str, read: impl Fn(&std::path::Path) -> Option<u64>) -> Option<u64> {
+    use std::path::{Component, Path};
+
+    let mut lowest = None;
+    for line in groups.lines() {
+        let mut fields = line.splitn(3, ':');
+        let (Some(id), Some(controllers), Some(group)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        let (root, name) = if id == "0" && controllers.is_empty() {
+            ("/sys/fs/cgroup", "memory.max")
+        } else if controllers.split(',').any(|c| c == "memory") {
+            ("/sys/fs/cgroup/memory", "memory.limit_in_bytes")
+        } else {
+            continue;
+        };
+        let Some(relative) = group.strip_prefix('/') else { continue };
+        let path = Path::new(relative);
+        if path.components().any(|c| !matches!(c, Component::Normal(_))) {
+            continue;
+        }
+        for parent in path.ancestors() {
+            if let Some(bytes) = read(&Path::new(root).join(parent).join(name)) {
+                lowest = Some(bytes.min(lowest.unwrap_or(bytes)));
+            }
+        }
+    }
+    lowest
+}
+
 #[cfg(target_os = "linux")]
 fn group_bytes() -> Option<u64> {
     let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    let group = groups.lines().find_map(|line| line.strip_prefix("0::/"))?;
-    let path = std::path::Path::new(group);
-    if path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-        return None;
-    }
-    path.ancestors()
-        .filter_map(|parent| {
-            let file = std::path::Path::new("/sys/fs/cgroup").join(parent).join("memory.max");
-            std::fs::read_to_string(file).ok()?.trim().parse::<u64>().ok()
-        })
-        .min()
+    group_limit(&groups, |path| {
+        let value = std::fs::read_to_string(path).ok()?;
+        value.trim().parse().ok()
+    })
 }
 
 pub(crate) fn limit() -> u64 {
@@ -84,7 +108,7 @@ fn repetition(element: &BytesStart<'_>, key: &[u8]) -> (u64, bool) {
 // One running balance for every sheet and row group in the workbook.
 // No per-cell allocations proportional to the expanded row or column count.
 // The usual ODF checks still own malformed input and encrypted parts.
-pub(crate) fn too_many_cells(input: impl BufRead, mut remaining: u64) -> bool {
+pub(crate) fn too_many_cells(input: impl BufRead, mut remaining: u64) -> Result<bool, quick_xml::Error> {
     let mut reader = Reader::from_reader(input);
     reader.config_mut().expand_empty_elements = true;
     let mut buffer = Vec::new();
@@ -123,12 +147,20 @@ pub(crate) fn too_many_cells(input: impl BufRead, mut remaining: u64) -> bool {
             Ok(Event::Text(t)) if !t.iter().all(u8::is_ascii_whitespace) => {
                 charge = pending.take().unwrap_or(0);
             }
-            Ok(Event::CData(_) | Event::GeneralRef(_)) => charge = pending.take().unwrap_or(0),
-            Ok(Event::Eof) | Err(_) => return false,
+            Ok(Event::CData(t)) if !t.iter().all(u8::is_ascii_whitespace) => {
+                charge = pending.take().unwrap_or(0);
+            }
+            Ok(Event::GeneralRef(r)) if pending.is_some() => {
+                if !r.resolve_char_ref()?.is_some_and(|c| c.is_ascii_whitespace()) {
+                    charge = pending.take().unwrap_or(0);
+                }
+            }
+            Ok(Event::Eof) => return Ok(false),
+            Err(error) => return Err(error),
             _ => {}
         }
         let Some(left) = remaining.checked_sub(charge) else {
-            return true;
+            return Ok(true);
         };
         remaining = left;
     }
@@ -139,7 +171,49 @@ mod tests {
     use super::*;
 
     fn over(xml: &str, budget: u64) -> bool {
-        too_many_cells(xml.as_bytes(), budget)
+        too_many_cells(xml.as_bytes(), budget).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_limits_include_legacy_unified_and_parent_controllers() {
+        let read = |p: &std::path::Path| match p.to_str()? {
+            "/sys/fs/cgroup/memory/user/memory.limit_in_bytes" => Some(905 * MIB),
+            "/sys/fs/cgroup/memory/user/app/memory.limit_in_bytes" => Some(4096 * MIB),
+            "/sys/fs/cgroup/slice/memory.max" => Some(2048 * MIB),
+            _ => None,
+        };
+        let legacy = "6:cpu,memory:/user/app";
+        let unified = "0::/slice/session";
+        assert_eq!(group_limit(legacy, read), Some(905 * MIB));
+        assert_eq!(group_limit(unified, read), Some(2048 * MIB));
+        assert_eq!(group_limit(&format!("{unified}\n{legacy}"), read), Some(905 * MIB));
+        assert_eq!(group_limit("5:cpu:/user/app\n0::/../slice", read), None);
+    }
+
+    #[test]
+    fn an_interrupted_scan_does_not_admit_a_partial_workbook() {
+        use std::io::{self, BufReader, Read};
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read failed"))
+            }
+        }
+        let tail = dense(1001);
+        let input = b"<sheet>".as_slice().chain(Broken).chain(tail.as_bytes());
+        let result = too_many_cells(BufReader::new(input), 524_288);
+        assert!(matches!(result, Err(quick_xml::Error::Io(_))));
+    }
+
+    #[test]
+    fn equivalent_whitespace_in_empty_tails_costs_nothing() {
+        for space in [" ", "&#x20;", "&#9;", "<![CDATA[]]>", "<![CDATA[ \n]]>"] {
+            let xml = format!(r#"<table-cell style-name="s" number-columns-repeated="1024">{space}</table-cell>"#);
+            assert!(!over(&xml, 0), "{space}");
+        }
+        assert!(over("<table-cell>&#x37;</table-cell>", 0));
+        assert!(over("<table-cell><![CDATA[7]]></table-cell>", 0));
     }
 
     #[test]
