@@ -799,6 +799,7 @@ var _UI_STRINGS = {
     openTextMsg: 'The file could not be opened. Its text cannot be read safely: it is not valid in its encoding, or it has NUL characters, as binary data and some UTF-16 files do. Saving it as UTF-8 in a text editor makes it readable.',
     openTextOutsideBmpMsg: 'The file could not be opened. It has characters, such as emoji, that this version cannot read from a text file on this system without losing them.',
     openConverterMsg: 'The file could not be opened. The converter stopped before it finished. The file may be fine: try again.',
+    openOdsLimitMsg: 'This spreadsheet contains too many cells for this computer. Try opening it on a computer with more memory.',
     insertFailedMsg: 'The file could not be compared or merged with this document: it could not be converted.',
     openingFile: 'Opening {name}…', preparingFonts: 'Preparing fonts…', creatingDocument: 'Creating document…',
     removeNoteSeparator: 'Note lines',
@@ -875,6 +876,7 @@ var _UI_STRINGS = {
     openTextMsg: 'No se pudo abrir el archivo. Su texto no se puede leer con seguridad: no es válido en su codificación, o tiene caracteres NUL, como los datos binarios y algunos archivos UTF-16. Si lo guarda como UTF-8 en un editor de texto, se podrá leer.',
     openTextOutsideBmpMsg: 'No se pudo abrir el archivo. Tiene caracteres, como emojis, que esta versión no puede leer de un archivo de texto en este sistema sin perderlos.',
     openConverterMsg: 'No se pudo abrir el archivo. El conversor se detuvo antes de terminar. Puede que el archivo esté bien: inténtelo de nuevo.',
+    openOdsLimitMsg: 'Esta hoja de cálculo contiene demasiadas celdas para este equipo. Intente abrirla en un equipo con más memoria.',
     insertFailedMsg: 'No se pudo comparar ni combinar el archivo con este documento: no se pudo convertir.',
     openingFile: 'Abriendo {name}…', preparingFonts: 'Preparando fuentes…', creatingDocument: 'Creando documento…',
     removeNoteSeparator: 'Líneas de notas',
@@ -950,6 +952,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Impossible d\'ouvrir le fichier. Son texte ne peut pas être lu en toute sécurité : il n\'est pas valide dans son encodage, ou il contient des caractères NUL, comme les données binaires et certains fichiers UTF-16. L\'enregistrer en UTF-8 dans un éditeur de texte le rend lisible.',
     openTextOutsideBmpMsg: 'Impossible d\'ouvrir le fichier. Il contient des caractères, comme des émojis, que cette version ne peut pas lire depuis un fichier texte sur ce système sans les perdre.',
     openConverterMsg: 'Impossible d\'ouvrir le fichier. Le convertisseur s\'est arrêté avant d\'avoir terminé. Le fichier est peut-être intact : réessayez.',
+    openOdsLimitMsg: 'Cette feuille de calcul contient trop de cellules pour cet ordinateur. Essayez de l’ouvrir sur un ordinateur disposant de plus de mémoire.',
     insertFailedMsg: 'Impossible de comparer ou de fusionner le fichier avec ce document : il n\'a pas pu être converti.',
     openingFile: 'Ouverture de {name}…', preparingFonts: 'Préparation des polices…', creatingDocument: 'Création du document…',
     removeNoteSeparator: 'Lignes de notes',
@@ -1025,6 +1028,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Die Datei konnte nicht geöffnet werden. Ihr Text kann nicht sicher gelesen werden: Er ist in seiner Kodierung nicht gültig oder enthält NUL-Zeichen, wie Binärdaten und manche UTF-16-Dateien. Wenn Sie die Datei in einem Texteditor als UTF-8 speichern, wird sie lesbar.',
     openTextOutsideBmpMsg: 'Die Datei konnte nicht geöffnet werden. Sie enthält Zeichen, etwa Emojis, die diese Version auf diesem System nicht aus einer Textdatei lesen kann, ohne sie zu verlieren.',
     openConverterMsg: 'Die Datei konnte nicht geöffnet werden. Der Konverter wurde beendet, bevor er fertig war. Die Datei ist möglicherweise in Ordnung: Versuchen Sie es erneut.',
+    openOdsLimitMsg: 'Diese Tabelle enthält zu viele Zellen für diesen Computer. Versuchen Sie, sie auf einem Computer mit mehr Arbeitsspeicher zu öffnen.',
     insertFailedMsg: 'Die Datei konnte nicht mit diesem Dokument verglichen oder zusammengeführt werden: Sie konnte nicht konvertiert werden.',
     openingFile: '{name} wird geöffnet…', preparingFonts: 'Schriftarten werden vorbereitet…', creatingDocument: 'Dokument wird erstellt…',
     removeNoteSeparator: 'Trennlinien',
@@ -1100,6 +1104,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Impossibile aprire il file. Il suo testo non può essere letto in modo sicuro: non è valido nella sua codifica, oppure contiene caratteri NUL, come i dati binari e alcuni file UTF-16. Salvandolo come UTF-8 in un editor di testo diventa leggibile.',
     openTextOutsideBmpMsg: 'Impossibile aprire il file. Contiene caratteri, come le emoji, che questa versione non può leggere da un file di testo su questo sistema senza perderli.',
     openConverterMsg: 'Impossibile aprire il file. Il convertitore si è interrotto prima di terminare. Il file potrebbe essere integro: riprova.',
+    openOdsLimitMsg: 'Questo foglio di calcolo contiene troppe celle per questo computer. Prova ad aprirlo su un computer con più memoria.',
     insertFailedMsg: 'Impossibile confrontare o unire il file con questo documento: non è stato possibile convertirlo.',
     openingFile: 'Apertura di {name}…', preparingFonts: 'Preparazione dei caratteri…', creatingDocument: 'Creazione del documento…',
     removeNoteSeparator: 'Linee delle note',
@@ -1175,6 +1180,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Não foi possível abrir o arquivo. Seu texto não pode ser lido com segurança: não é válido na codificação dele ou tem caracteres NUL, como dados binários e alguns arquivos UTF-16. Salvá-lo como UTF-8 em um editor de texto o torna legível.',
     openTextOutsideBmpMsg: 'Não foi possível abrir o arquivo. Ele tem caracteres, como emojis, que esta versão não consegue ler de um arquivo de texto neste sistema sem perdê-los.',
     openConverterMsg: 'Não foi possível abrir o arquivo. O conversor parou antes de terminar. O arquivo pode estar bom: tente novamente.',
+    openOdsLimitMsg: 'Esta planilha contém células demais para este computador. Tente abri-la em um computador com mais memória.',
     insertFailedMsg: 'Não foi possível comparar ou mesclar o arquivo com este documento: não foi possível convertê-lo.',
     openingFile: 'Abrindo {name}…', preparingFonts: 'Preparando fontes…', creatingDocument: 'Criando documento…',
     removeNoteSeparator: 'Linhas de notas',
@@ -1250,6 +1256,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Не удалось открыть файл. Его текст невозможно безопасно прочитать: он недопустим в своей кодировке или содержит символы NUL, как двоичные данные и некоторые файлы UTF-16. Если сохранить его в текстовом редакторе в кодировке UTF-8, его можно будет прочитать.',
     openTextOutsideBmpMsg: 'Не удалось открыть файл. В нём есть символы, например эмодзи, которые эта версия не может прочитать из текстового файла в этой системе без потерь.',
     openConverterMsg: 'Не удалось открыть файл. Конвертер остановился, не завершив работу. Возможно, с файлом всё в порядке: повторите попытку.',
+    openOdsLimitMsg: 'В этой таблице слишком много ячеек для этого компьютера. Попробуйте открыть её на компьютере с бо́льшим объёмом оперативной памяти.',
     insertFailedMsg: 'Не удалось сравнить файл с этим документом или объединить с ним: его не удалось преобразовать.',
     openingFile: 'Открытие {name}…', preparingFonts: 'Подготовка шрифтов…', creatingDocument: 'Создание документа…',
     removeNoteSeparator: 'Линии сносок',
@@ -1325,6 +1332,7 @@ var _UI_STRINGS = {
     openTextMsg: 'Не вдалося відкрити файл. Його текст неможливо безпечно прочитати: він недійсний у своєму кодуванні або містить символи NUL, як двійкові дані та деякі файли UTF-16. Якщо зберегти його в текстовому редакторі в кодуванні UTF-8, його можна буде прочитати.',
     openTextOutsideBmpMsg: 'Не вдалося відкрити файл. У ньому є символи, наприклад емодзі, які ця версія не може прочитати з текстового файлу в цій системі без втрат.',
     openConverterMsg: 'Не вдалося відкрити файл. Конвертер зупинився, не завершивши роботу. Можливо, з файлом усе гаразд: спробуйте ще раз.',
+    openOdsLimitMsg: 'У цій таблиці забагато клітинок для цього комп’ютера. Спробуйте відкрити її на комп’ютері з більшим обсягом оперативної пам’яті.',
     insertFailedMsg: 'Не вдалося порівняти файл із цим документом або об\'єднати з ним: його не вдалося перетворити.',
     openingFile: 'Відкриття {name}…', preparingFonts: 'Підготовка шрифтів…', creatingDocument: 'Створення документа…',
     removeNoteSeparator: 'Лінії виносок',
@@ -1400,6 +1408,7 @@ var _UI_STRINGS = {
     openTextMsg: '无法打开文件。无法安全读取其文本：其内容在所用编码中无效，或包含 NUL 字符（二进制数据和某些 UTF-16 文件就是如此）。在文本编辑器中将其另存为 UTF-8 即可读取。',
     openTextOutsideBmpMsg: '无法打开文件。文件包含表情符号等字符，此版本在此系统上无法在不丢失这些字符的情况下从文本文件中读取它们。',
     openConverterMsg: '无法打开文件。转换器在完成之前已停止。文件可能没有问题：请重试。',
+    openOdsLimitMsg: '此电子表格的单元格数量超出了本机的处理能力。请尝试在内存更大的计算机上打开。',
     insertFailedMsg: '无法将该文件与此文档进行比较或合并：无法转换该文件。',
     openingFile: '正在打开 {name}…', preparingFonts: '正在准备字体…', creatingDocument: '正在创建文档…',
     removeNoteSeparator: '脚注/尾注线',
@@ -1475,6 +1484,7 @@ var _UI_STRINGS = {
     openTextMsg: 'ファイルを開けませんでした。テキストを安全に読み取れません。エンコードとして無効か、バイナリデータや一部の UTF-16 ファイルのように NUL 文字が含まれています。テキストエディターで UTF-8 として保存すると読み取れるようになります。',
     openTextOutsideBmpMsg: 'ファイルを開けませんでした。絵文字などの文字が含まれており、このバージョンではこのシステム上でテキストファイルから文字を失わずに読み取ることができません。',
     openConverterMsg: 'ファイルを開けませんでした。コンバーターが完了前に停止しました。ファイルに問題がない可能性があります。もう一度お試しください。',
+    openOdsLimitMsg: 'このスプレッドシートはセルが多すぎるため、このコンピューターでは開けません。メモリの多いコンピューターで開いてみてください。',
     insertFailedMsg: 'ファイルをこのドキュメントと比較または統合できませんでした。変換できませんでした。',
     openingFile: '{name} を開いています…', preparingFonts: 'フォントを準備しています…', creatingDocument: 'ドキュメントを作成しています…',
     removeNoteSeparator: '注の区切り線',
@@ -1743,6 +1753,7 @@ function _eoOpenErrorCause(error) {
   if (_eoErrorStartsWith(error, 'text-outside-bmp')) return 'openTextOutsideBmpMsg';
   if (_eoErrorStartsWith(error, 'empty-file')) return 'openEmptyMsg';
   if (_eoErrorStartsWith(error, 'x2t-stopped')) return 'openConverterMsg';
+  if (_eoErrorStartsWith(error, 'ods-cell-limit')) return 'openOdsLimitMsg';
   return null;
 }
 

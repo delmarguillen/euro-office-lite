@@ -21,6 +21,7 @@ mod new_document_format;
 mod new_window;
 mod note_separator;
 mod odf_links;
+mod ods_budget;
 mod open_phases;
 mod package_family;
 mod package_relationships;

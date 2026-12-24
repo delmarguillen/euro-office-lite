@@ -643,6 +643,7 @@ fn package_images_copy(
         PackageImages::Unchanged => Ok(None),
         PackageImages::Copy(copy) => Ok(Some(copy)),
         PackageImages::NotAllowed => Err(not_valid_error(path)),
+        PackageImages::TooManyCells => Err("ods-cell-limit".to_string()),
     }
 }
 
@@ -901,6 +902,23 @@ mod tests {
     // An ODF package as x2t tells one: the mimetype part, and its content.
     fn odf_package(mimetype: &str) -> Vec<u8> {
         zip_of(&[("mimetype", mimetype.as_bytes()), ODF_CONTENT])
+    }
+
+    #[test]
+    fn oversized_odf_sheets_are_refused_before_conversion_and_leave_no_copy() {
+        let body = br#"<?xml version="1.0" encoding="UTF-8"?>
+            <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table>
+            <table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384" office:value="7"/></table:table-row>
+            </table:table></office:spreadsheet></office:body></office:document>"#;
+        let package = zip_of(&[("mimetype", b"application/vnd.oasis.opendocument.spreadsheet"), ("content.xml", body)]);
+        for name in ["dense.ODS", "dense.ots", "renamed.xlsx", "dense.fods"] {
+            let bytes: &[u8] = if name.ends_with(".fods") { body } else { &package };
+            let (original, work_dir) = original_and_work_dir(name, bytes);
+            let result = prepare_editor_input(&original, &work_dir, None, None);
+            assert_eq!(result.err().as_deref(), Some("ods-cell-limit"), "{name}");
+            assert_eq!(std::fs::read(original).unwrap(), bytes);
+            assert_eq!(files_in(&work_dir), 0);
+        }
     }
 
     // The harness case docx-xlsx-content.

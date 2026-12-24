@@ -35,7 +35,7 @@ windows = { version = "=0.61.3", features = [
     "Win32_System_WinRT_Pdf", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common", "Data_Pdf", "Storage_Streams",
     "Win32_Graphics_Gdi", "Win32_Storage_Xps",
-    "Win32_System_WinRT", "Win32_UI_Controls_Dialogs",
+    "Win32_System_WinRT", "Win32_UI_Controls_Dialogs", "Win32_System_SystemInformation",
 ] }
 
 # Pinned to the version wry links, so PlatformWebview::inner() hands back a

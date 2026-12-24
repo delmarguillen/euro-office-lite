@@ -36,6 +36,7 @@ function showsOnly(env, key, title) {
 }
 
 const OPEN_CAUSES = [
+  ['an oversized ODS', 'ods-cell-limit', 'openOdsLimitMsg'],
   ['a text that is not valid in its encoding', 'text-not-readable: not valid UTF-16 text: odd length of 5 bytes', 'openTextMsg'],
   ['a text with a NUL', 'text-not-readable: NUL character at code unit 11', 'openTextMsg'],
   ['a TXT outside the BMP', 'text-outside-bmp: a TXT with a character outside the BMP', 'openTextOutsideBmpMsg'],
@@ -102,6 +103,7 @@ async function compare(failure) {
 }
 
 const INSERT_CAUSES = [
+  ['an oversized ODS', 'ods-cell-limit', 'openOdsLimitMsg'],
   ['a TXT x2t is given no options for', 'x2t conversion failed (exit code 89): ', 'insertFailedMsg'],
   ['a text with a NUL', 'text-not-readable: NUL character at code unit 11', 'openTextMsg'],
   ['an empty file', 'empty-file', 'openEmptyMsg'],
@@ -117,7 +119,7 @@ for (const [name, error, key] of INSERT_CAUSES) {
 }
 
 const NEW_KEYS = [
-  'openTextMsg', 'openTextOutsideBmpMsg', 'openEmptyMsg', 'openConverterMsg',
+  'openTextMsg', 'openTextOutsideBmpMsg', 'openEmptyMsg', 'openConverterMsg', 'openOdsLimitMsg',
   'saveNoSpaceMsg', 'saveConverterMsg', 'insertFailedMsg',
 ];
 const env = await setup({});
@@ -126,6 +128,8 @@ const missing = NEW_KEYS.filter((key) => {
   return typeof text !== 'string' || text.length === 0;
 });
 check(results, 'English has every new message', missing.length === 0, missing.join());
+const untranslated = env.bridge.run('Object.keys(_UI_STRINGS).filter(lang => !_UI_STRINGS[lang].openOdsLimitMsg?.trim())');
+check(results, 'Every language explains the ODS cell limit', untranslated.length === 0, untranslated.join());
 env.bridge.stopTimers();
 
 finish(results);

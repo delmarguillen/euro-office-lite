@@ -40,6 +40,7 @@ pub enum PackageImages {
     // x2t reads this copy instead; the caller removes it afterwards.
     Copy(PathBuf),
     NotAllowed,
+    TooManyCells,
 }
 
 struct NotAnalysable;
@@ -69,6 +70,21 @@ pub fn prepare(path: &Path, content: &ContentSample, temp_dir: &Path) -> Package
     if !part_names_are_unique(&mut raw, archive.central_directory_start(), archive.len()) {
         return PackageImages::NotAllowed;
     }
+    // Check the same private copy that will go to x2t, including an ODS
+    // under another spreadsheet extension. Stream before building any
+    // replacement XML. Unreadable/encrypted parts still follow the normal
+    // package checks below.
+    if crate::x2t_task::is_spreadsheet_format(crate::x2t_task::detect_format(path)) {
+        let index = (0..archive.len()).find(|&i| {
+            archive.name_for_index(i).is_some_and(|s| s.eq_ignore_ascii_case("content.xml"))
+        });
+        if let Some(part) = index.and_then(|i| archive.by_index(i).ok()) {
+            let xml = std::io::BufReader::new(part.take(LIMITS.part_bytes + 1));
+            if crate::ods_budget::too_many_cells(xml, crate::ods_budget::limit()) {
+                return PackageImages::TooManyCells;
+            }
+        }
+    }
     let Ok(rewritten) = rewritten_parts(&mut archive, &LIMITS) else {
         return PackageImages::NotAllowed;
     };
@@ -87,6 +103,14 @@ pub fn prepare(path: &Path, content: &ContentSample, temp_dir: &Path) -> Package
 // fragment or empty is emptied. The content check (converter.rs) only lets a
 // flat ODF extension through with a flat ODF in it.
 fn prepare_flat(path: &Path, temp_dir: &Path) -> PackageImages {
+    if has_extension(path, &["fods"]) {
+        if let Ok(file) = std::fs::File::open(path) {
+            let xml = std::io::BufReader::new(file.take(LIMITS.part_bytes + 1));
+            if crate::ods_budget::too_many_cells(xml, crate::ods_budget::limit()) {
+                return PackageImages::TooManyCells;
+            }
+        }
+    }
     let Some(xml) = read_file(path, LIMITS.part_bytes) else {
         return PackageImages::NotAllowed;
     };
