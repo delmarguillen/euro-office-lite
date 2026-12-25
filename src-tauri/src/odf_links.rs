@@ -1066,6 +1066,28 @@ mod tests {
     }
 
     #[test]
+    fn a_spreadsheet_package_must_still_be_readable_before_counting_cells() {
+        let (dir, temp) = scratch("reopen");
+        let bytes = package(&[
+            ("mimetype", b"application/vnd.oasis.opendocument.spreadsheet", STORED),
+            ("content.xml", b"<document/>", DEFLATED),
+        ]);
+        let sample = ContentSample::of(&bytes);
+        for name in ["book.ods", "template.OTS", "renamed.xlsx"] {
+            let path = dir.join(name);
+            // The caller sampled a readable package. Fail each step of the second read.
+            assert_eq!(prepare(&path, &sample, &temp), PackageImages::NotAllowed, "{name}: missing");
+            std::fs::write(&path, &bytes[..4]).unwrap();
+            assert_eq!(prepare(&path, &sample, &temp), PackageImages::NotAllowed, "{name}: truncated");
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(prepare(&path, &sample, &temp), PackageImages::Unchanged, "{name}: intact");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        }
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0, "no copy");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_zip_whose_central_directory_cannot_be_opened_is_left_to_x2t() {
         let (dir, _, outcome) = prepared("broken.odt", b"PK\x03\x04 nothing else");
         assert_eq!(outcome, PackageImages::Unchanged);
