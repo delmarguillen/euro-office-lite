@@ -46,8 +46,7 @@ pub enum PackageImages {
 struct NotAnalysable;
 
 // Any file the zip library opens as a package, whatever it starts like. A ZIP
-// whose central directory cannot be opened never gets here: the content check
-// (converter.rs) refuses it first.
+// with a broken central directory is normally refused by the content check.
 pub fn prepare(path: &Path, content: &ContentSample, temp_dir: &Path) -> PackageImages {
     if has_flat_odf_extension(path) {
         return prepare_flat(path, temp_dir);
@@ -55,11 +54,15 @@ pub fn prepare(path: &Path, content: &ContentSample, temp_dir: &Path) -> Package
     if !content.may_hold_a_package() {
         return PackageImages::Unchanged;
     }
+    // The package passed the container checks, but this second read can still
+    // fail. A spreadsheet must not reach x2t without its cell budget check.
+    let spreadsheet = crate::x2t_task::is_spreadsheet_format(crate::x2t_task::detect_format(path));
+    let unreadable = if spreadsheet { PackageImages::NotAllowed } else { PackageImages::Unchanged };
     let Ok(file) = std::fs::File::open(path) else {
-        return PackageImages::Unchanged;
+        return unreadable;
     };
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
-        return PackageImages::Unchanged;
+        return unreadable;
     };
     if !has_open_document_extension(path) && !archive.file_names().any(is_open_document) {
         return PackageImages::Unchanged;
@@ -73,7 +76,7 @@ pub fn prepare(path: &Path, content: &ContentSample, temp_dir: &Path) -> Package
     // Check the same private copy that will go to x2t, including an ODS
     // under another spreadsheet extension. Stream before building any
     // replacement XML. Never pass a failed read as an affordable sheet.
-    if crate::x2t_task::is_spreadsheet_format(crate::x2t_task::detect_format(path)) {
+    if spreadsheet {
         let index = (0..archive.len()).find(|&i| {
             archive.name_for_index(i).is_some_and(|s| s.eq_ignore_ascii_case("content.xml"))
         });
