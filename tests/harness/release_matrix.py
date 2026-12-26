@@ -37,6 +37,10 @@ from fetch_release import sha256_of
 from journey import EDITORS, STEPS, TAGS
 
 
+# Keep the reviewed totals independent of the inventory used to build the rows.
+FUNCTIONAL_COUNTS = {'linux': 77, 'windows': 59, 'macos': 48}
+
+
 class Problem(Exception):
     def __init__(self, reason, decision='harness_error'):
         super().__init__(reason)
@@ -567,7 +571,8 @@ def aggregate(root, sha=None, *, reviewed_heads=None):
             runs[system] = run
             inventories[system] = evaluate(subset, Inventory, root / system, run)
     heads = {run['headSha'] for run in runs.values()}
-    if any(sum(cases[s].values()) != n for s, n in [('linux', 74), ('windows', 56), ('macos', 46)]):
+    counts_by_system = {system: sum(items.values()) for system, items in cases.items()}
+    if counts_by_system != FUNCTIONAL_COUNTS:
         errors.append('functional inventory changed')
     if reviewed_heads is not None:
         actual = {system: run['headSha'] for system, run in runs.items()}
