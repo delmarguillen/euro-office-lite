@@ -2856,7 +2856,11 @@ async function _eoWaitForPrint() {
 // whether the document is saved.
 function _eoReportPrintEnd(ref, code, wasModified) {
   if (_eoSavesWaitingForPrint > 0 || _getEditor().editor !== ref.editor) return;
-  if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
+  if (_isWindows) {
+    // A Windows lookup can fail while Close is waiting. EndSave repeats the
+    // modified flag synchronously. Count actual edits, not this notification.
+    _eoEndEditorSave(_eoRevision(), code);
+  } else if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
   }
   if (code === 0) _eoRestoreModified(wasModified);

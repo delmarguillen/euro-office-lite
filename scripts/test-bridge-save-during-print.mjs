@@ -175,6 +175,10 @@ for (const saveAs of [false, true]) {
 // Closing with unsaved edits while quick print is waiting for Windows.
 {
   const run = await printing({ modified: true, windowsQuick: true });
+  // EndSave repeats the SDK's dirty flag without making another edit.
+  run.editorWindow.DesktopOfflineAppDocumentEndSave = (code) => {
+    if (code === 1) run.editor.onDocumentModifiedChanged(true);
+  };
   run.editorWindow.Asc.editor.asc_Save = () => { pressSave(run); };
   run.bridge.sandbox.__TAURI__.dialog.message = async (text, options) => {
     if (options?.buttons?.yes) return options.buttons.yes;
@@ -191,6 +195,22 @@ for (const saveAs of [false, true]) {
   check(results, 'close saves exactly once before closing after a Windows lookup failure',
     run.commands.join() === 'list_printers,write_editor_bin,save_file,force_close' &&
     !run.editor._isPrinting && !run.backendUnsaved() && run.errors.length === 1, run.commands.join());
+  run.bridge.stopTimers();
+}
+
+// A real edit after the close request must still cancel it.
+{
+  const run = await printing({ modified: true, windowsQuick: true });
+  const closing = run.bridge.run('_eoRequestClose(true)');
+  await settleAll();
+  run.editor.onDocumentModifiedChanged(true);
+  if (run.commands.includes('list_printers')) run.dialog.reject(new Error('Printer lookup timed out'));
+  else run.dialog.resolve('cancelled');
+  await closing;
+  await settleAll();
+  check(results, 'a later edit keeps the document open after the timeout',
+    !run.commands.includes('force_close') && run.backendUnsaved() &&
+    !run.editor._isPrinting && run.errors.length === 1, run.commands.join());
   run.bridge.stopTimers();
 }
 
