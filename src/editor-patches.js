@@ -659,6 +659,99 @@
       };
     }
 
+    function _disableWindowsPrint(view) {
+      var buttons = view.btnsPrint || [view.btnPrint];
+      buttons.forEach(function(button) { if (button) button.setDisabled(true); });
+    }
+
+    function _clearWindowsPrinter(view) {
+      if (view.cmbPrinter) {
+        view.cmbPrinter.clearSelection();
+        view.cmbPrinter.setRawValue('');
+      }
+      _disableWindowsPrint(view);
+    }
+    // The printer dropdown renders its own data-value attribute. Escape only
+    // the template copy. The model must keep the exact Windows name for IPC.
+    function _watchPrinterChoice(win, view) {
+      var combo = view.cmbPrinter;
+      if (!combo || combo._eoChoiceHook) return;
+      combo._eoChoiceHook = true;
+      if (combo.itemsTemplate) {
+        var template = combo.itemsTemplate;
+        combo.itemsTemplate = function(data) {
+          var items = data.items.map(function(item) {
+            var value = String(item.value).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+              .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            return Object.assign({}, item, { value: value });
+          });
+          return template.call(this, Object.assign({}, data, { items: items }));
+        };
+      }
+      // web-apps passes the view when it selects the default itself and the
+      // combo when the user clicks a row. Only the latter is a session choice.
+      combo.on('selected', function(sender, record) {
+        if (sender !== combo || !record || !record.value) return;
+        win._eoChosenPrinter = record.value;
+        if (view._eoPrinterRequest) _disableWindowsPrint(view);
+      });
+    }
+
+    // web-apps merges incremental lists and keeps the selected model across
+    // setData. Windows returns a complete snapshot, including an empty list.
+    function _replaceWindowsPrinters(win, controller, view, queues) {
+      var current = win._eoChosenPrinter || queues.current;
+      var printers = queues.list;
+      if (!printers.some(function(row) { return row.name === current; })) current = null;
+      if (controller._state) {
+        controller._state.currentPrinter = null;
+        controller._state.printersList = [];
+      }
+      _clearWindowsPrinter(view);
+      var config = { printers: printers, current_printer: current };
+      if (typeof win.on_native_message === 'function') {
+        win.on_native_message('printer:config', JSON.stringify(config));
+      } else {
+        controller.setPrintersInfo(current, printers, false);
+      }
+    }
+
+    async function _refreshWindowsPrinters(win, controller, view) {
+      var request = {};
+      view._eoPrinterRequest = request;
+      var queues = { current: null, list: [] };
+      try {
+        _watchPrinterChoice(win, view);
+        _clearWindowsPrinter(view);
+        var raw = await window.__TAURI__.core.invoke('list_printers');
+        queues = window._eoWindowsPrinters(raw);
+      } catch (err) {
+        window._eoLog('[EO] Print: list_printers error: ' + err);
+      }
+      if (view._eoPrinterRequest !== request || controller.printSettings !== view) return;
+      view._eoPrinterRequest = null;
+      try {
+        _replaceWindowsPrinters(win, controller, view, queues);
+      } catch (err) {
+        window._eoLog('[EO] Print: updating the printer list failed: ' + err);
+      }
+    }
+
+    function _watchWindowsPrintPanel(win, app) {
+      var controller = app.getController('Print');
+      var view = controller && controller.printSettings;
+      if (!view || view._eoPrinterHook || typeof view.show !== 'function') return;
+      view._eoPrinterHook = true;
+      var show = view.show;
+      view.show = function() {
+        var shown = show.apply(this, arguments);
+        _refreshWindowsPrinters(win, controller, this);
+        return shown;
+      };
+      // A title-bar request can create and show the view in one call.
+      if (view.isVisible && view.isVisible()) _refreshWindowsPrinters(win, controller, view);
+    }
+
     function injectBridgeDeep(win) {
       installPinchZoomGuard(win);
       try {
@@ -1180,11 +1273,7 @@
                     window.AscDesktopEditor.LocalFileOpen();
                   }
                   window._eoNewDocumentShortcut(e);
-                  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'p') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    window.AscDesktopEditor.Print();
-                  }
+                  window._eoPrintShortcut(e, win);
                 }, true);
 
                 saveAsPatched = true;
@@ -1266,64 +1355,25 @@
                 if (!app || !app.getController) continue;
                 try {
                   var lm = app.getController('LeftMenu');
-                  if (lm && lm.mode) {
-
-                    if (lm.leftMenu && lm.leftMenu.showMenu) {
-                      var origShowMenu = lm.leftMenu.showMenu;
-                      var printApp = app;
-                      lm.leftMenu.showMenu = function(tag) {
-                        if (tag === 'file:printpreview') {
-                          var isWindows = navigator.platform && navigator.platform.indexOf('Win') !== -1;
-                          if (isWindows) {
-                            window.__TAURI__.core.invoke('list_printers').then(function(rawJson) {
-                              try {
-                                var pluginPrinters = typeof rawJson === 'string' ? JSON.parse(rawJson) : rawJson;
-                                if (!Array.isArray(pluginPrinters)) pluginPrinters = [pluginPrinters];
-                                var defaultPrinter = null;
-                                var printers = [];
-                                for (var pi = 0; pi < pluginPrinters.length; pi++) {
-                                  var pp = pluginPrinters[pi];
-                                  var pName = pp.Name || pp.name || pp.id || ('Printer ' + pi);
-                                  printers.push({
-                                    name: pName,
-                                    color_supported: pp.ColorSupported || pp.color_supported || false,
-                                    duplex_supported: pp.DuplexSupported || pp.duplex_supported || false
-                                  });
-                                  if (pp.IsDefault || pp.is_default) defaultPrinter = pName;
-                                }
-                                if (!defaultPrinter && printers.length > 0) defaultPrinter = printers[0].name;
-                                var configJson = JSON.stringify({ printers: printers, current_printer: defaultPrinter });
-                                window._eoLog('[PRINT] printers=' + printers.length + ' default=' + (defaultPrinter || 'none'));
-                                if (win.on_native_message) {
-                                  win.on_native_message('printer:config', configJson);
-                                }
-                              } catch(pe) {
-                                window._eoLog('[EO] Print: error parsing the printer list: ' + pe);
-                              }
-                            }).catch(function(err) {
-                              window._eoLog('[EO] Print: list_printers error: ' + err);
-                            });
-                          } else {
-                            window._eoLog('[EO] Print: no printer list here; printing asks the system print dialog');
-                          }
+                  if (lm && lm.mode && lm.leftMenu && lm.leftMenu.showMenu) {
+                    var origShowMenu = lm.leftMenu.showMenu;
+                    var printApp = app;
+                    var isWindows = navigator.platform && navigator.platform.indexOf('Win') !== -1;
+                    if (isWindows) _watchWindowsPrintPanel(win, printApp);
+                    lm.leftMenu.showMenu = function(tag) {
+                      var shown = origShowMenu.apply(this, arguments);
+                      try {
+                        if (isWindows) {
+                          _watchWindowsPrintPanel(win, printApp);
+                        } else if (_isLinuxFrame(win)) {
+                          _enablePrintButtonsOnShow(printApp);
+                          if (tag === 'file:printpreview') _enablePrintButtons(printApp);
                         }
-                        var shown = origShowMenu.apply(this, arguments);
-                        if (_isLinuxFrame(win)) {
-                          try {
-                            // Every way into the File menu comes through
-                            // here, so the panel is hooked before File >
-                            // Print can show it. This time it is already
-                            // shown when the title bar asked for it.
-                            _enablePrintButtonsOnShow(printApp);
-                            if (tag === 'file:printpreview') _enablePrintButtons(printApp);
-                          } catch(be) {
-                            window._eoLog('[EO] Print: the Print button stays disabled: ' + be);
-                          }
-                        }
-                        return shown;
-                      };
-                    }
-
+                      } catch(be) {
+                        window._eoLog('[EO] Print: the print panel could not be updated: ' + be);
+                      }
+                      return shown;
+                    };
                     printSetupDone = true;
                     clearInterval(printSetupInterval);
                     return;
@@ -1660,11 +1710,7 @@
         e.stopPropagation();
         window.AscDesktopEditor.LocalFileOpen();
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key === 'p') {
-        e.preventDefault();
-        e.stopPropagation();
-        window.AscDesktopEditor.Print();
-      }
+      window._eoPrintShortcut(e);
       window._eoNewDocumentShortcut(e);
     }, true);
 
