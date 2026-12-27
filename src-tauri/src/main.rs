@@ -643,11 +643,6 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(window_state::plugin());
 
-    #[cfg(target_os = "windows")]
-    {
-        builder = builder.plugin(tauri_plugin_printer_v2::init());
-    }
-
     #[cfg(target_os = "macos")]
     {
         builder = builder.menu(app_quit::macos_menu);

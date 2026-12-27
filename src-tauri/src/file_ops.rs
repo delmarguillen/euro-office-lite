@@ -1324,74 +1324,35 @@ fn start_viewer(pdf: &Path) -> Result<(), String> {
     result.map(|_| ()).map_err(|e| e.to_string())
 }
 
-// The query the printer plugin ran to list the printers, so its JSON output,
-// which the print panel and print_to_printer read, stays the same.
-const PRINTER_LIST_QUERY: &str = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
-Get-Printer | Select-Object Name, DriverName, JobCount, PrintProcessor, PortName, ShareName, \
-ComputerName, PrinterStatus, Shared, Type, Priority | ConvertTo-Json";
-
-// CREATE_NO_WINDOW: without it PowerShell flashes a console window.
-#[cfg(windows)]
-const PRINTER_LIST_CREATION_FLAGS: u32 = 0x0800_0000;
-
-// PowerShell printing the printer list as JSON, without a console window and
-// without the user's profile, which could print to the same output.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn printer_list_command() -> std::process::Command {
-    let mut command = std::process::Command::new("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", PRINTER_LIST_QUERY]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(PRINTER_LIST_CREATION_FLAGS);
+// List queues for the panel and mark only the configured Windows default.
+#[cfg(any(target_os = "windows", test))]
+fn printer_list_json(names: &[String], default: Option<&str>) -> String {
+    let mut entries = Vec::with_capacity(names.len());
+    for name in names {
+        entries.push(serde_json::json!({
+            "Name": name,
+            "IsDefault": default == Some(name.as_str()),
+        }));
     }
-    command
+    serde_json::Value::Array(entries).to_string()
 }
 
-// Runs the printer list query and returns its JSON text. Blocks while
-// PowerShell runs.
-#[cfg(target_os = "windows")]
-fn read_printer_list() -> Result<String, String> {
-    let output = printer_list_command().output().map_err(|e| e.to_string())?;
-    if !output.status.success() {
-        return Err(format!("the printer list ended with {}", output.status));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
-}
-
-// The printers Windows lists, as Get-Printer JSON, for the print panel.
 #[tauri::command]
 pub async fn list_printers() -> Result<String, String> {
-    list_printers_here().await
-}
-
-#[cfg(target_os = "windows")]
-async fn list_printers_here() -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(read_printer_list)
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[cfg(not(target_os = "windows"))]
-async fn list_printers_here() -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let queues = discover_printers(true).await?;
+        Ok(printer_list_json(&queues.names, queues.default.as_deref()))
+    }
+    #[cfg(not(target_os = "windows"))]
     Err("Listing printers is only available on Windows".to_string())
 }
 
-// Printer names in the list list_printers reads from Windows: Get-Printer
-// as JSON, one object for a single printer and an array for several.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) fn printer_names(listed: &str) -> Vec<String> {
-    let entries = match serde_json::from_str::<serde_json::Value>(listed.trim()) {
-        Ok(serde_json::Value::Array(items)) => items,
-        Ok(single) => vec![single],
-        Err(_) => Vec::new(),
-    };
-    entries
-        .iter()
-        .filter_map(|entry| entry.get("Name").or_else(|| entry.get("name")))
-        .filter_map(|name| name.as_str())
-        .map(str::to_string)
-        .collect()
+#[cfg(target_os = "windows")]
+async fn discover_printers(panel: bool) -> Result<crate::print_windows::printers::Queues, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::print_windows::printers::discover(panel))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 // A printer is only printed to when Windows lists it under exactly that name.
@@ -1411,53 +1372,45 @@ pub async fn print_to_printer(
     printer: String,
 ) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
+    let title = print_title(state.current_file.lock().unwrap().as_deref());
     let result = match last_printed_pdf(last_print.as_deref(), &state.temp_dir) {
-        Ok(pdf) => send_to_printer(&printer, &pdf).await,
+        Ok(pdf) => send_to_printer(&printer, &pdf, title).await,
         Err(e) => Err(e),
     };
-    match &result {
-        Ok(()) => log_event(&state, "[PRINT] sent to printer"),
-        Err(e) => log_event(&state, &format!("[PRINT] printer refused: {}", e)),
+    match result {
+        Ok(true) => {
+            log_event(&state, "[PRINT] sent to printer");
+            if let Some(pdf) = last_print {
+                let _ = std::fs::remove_file(pdf);
+                *state.last_print_pdf.lock().unwrap() = None;
+            }
+            Ok("ok".into())
+        }
+        Ok(false) => {
+            log_event(&state, "[PRINT] printer cancelled");
+            Ok("cancelled".into())
+        }
+        Err(error) => {
+            log_event(&state, &format!("[PRINT] printer refused: {}", error));
+            Err(error)
+        }
     }
-    // As the plugin call this replaces did, the PDF goes once the printer has
-    // it; a refused request leaves it in place.
-    if let (Ok(()), Some(pdf)) = (&result, last_print) {
-        let _ = std::fs::remove_file(pdf);
-        *state.last_print_pdf.lock().unwrap() = None;
-    }
-    result.map(|()| "ok".to_string())
 }
 
-// Runs the SumatraPDF copy the printer plugin unpacks into the system temp
-// folder at startup. No shell sits between the arguments and the program.
 #[cfg(target_os = "windows")]
-async fn send_to_printer(printer: &str, pdf: &Path) -> Result<(), String> {
-    let listed = list_printers_here().await?;
-    let names = printer_names(&listed);
-    let printer = listed_printer(printer, &names)?;
-
-    let sumatra = std::env::temp_dir().join("sm.exe");
+async fn send_to_printer(printer: &str, pdf: &Path, title: String) -> Result<bool, String> {
+    let queues = discover_printers(false).await?;
+    let printer = listed_printer(printer, &queues.names)?;
     let target = pdf.to_path_buf();
-    let status = tauri::async_runtime::spawn_blocking(move || {
-        std::process::Command::new(&sumatra)
-            .arg("-print-to")
-            .arg(&printer)
-            .args(["-print-settings", "{}", "-silent"])
-            .arg(&target)
-            .status()
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::print_windows::print_direct(&printer, &target, &title).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("the print program ended with {}", status))
-    }
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn send_to_printer(_printer: &str, _pdf: &Path) -> Result<(), String> {
+async fn send_to_printer(_printer: &str, _pdf: &Path, _title: String) -> Result<bool, String> {
     Err("Printing to a named printer is only available on Windows".to_string())
 }
 
@@ -3060,40 +3013,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn printer_list_runs_powershell_without_a_window() {
-        let command = printer_list_command();
-        assert_eq!(command.get_program(), "powershell");
-        let args: Vec<_> = command.get_args().collect();
-        assert_eq!(args, ["-NoProfile", "-NonInteractive", "-Command", PRINTER_LIST_QUERY]);
-        assert!(PRINTER_LIST_QUERY.ends_with("| ConvertTo-Json"));
-        #[cfg(windows)]
-        assert_eq!(PRINTER_LIST_CREATION_FLAGS, 0x0800_0000);
+    fn two_printers() -> Vec<String> {
+        vec!["Microsoft Print to PDF".into(), "Office \"Laser\"".into()]
     }
 
-    // What Get-Printer | ConvertTo-Json prints, trimmed to the fields read here.
-    const TWO_PRINTERS: &str = r#"[
-        {"Name": "Microsoft Print to PDF", "DriverName": "Microsoft Print To PDF"},
-        {"Name": "Office \"Laser\"", "DriverName": "Generic"}
-    ]"#;
-
     #[test]
-    fn printer_list_reads_one_or_several_printers() {
-        assert_eq!(
-            printer_names(TWO_PRINTERS),
-            vec!["Microsoft Print to PDF".to_string(), "Office \"Laser\"".to_string()]
-        );
-        assert_eq!(
-            printer_names("{\"Name\": \"Only one\"}\r\n"),
-            vec!["Only one".to_string()]
-        );
-        assert!(printer_names("").is_empty());
-        assert!(printer_names("Unsupported OS").is_empty());
+    fn printer_list_marks_only_the_real_default() {
+        let names = two_printers();
+        assert_eq!(printer_list_json(&[], None), "[]");
+        for default in [None, Some("Removed"), Some("microsoft print to pdf")] {
+            let json = printer_list_json(&names[..1], default);
+            let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert_eq!(rows, serde_json::json!([
+                {"Name": "Microsoft Print to PDF", "IsDefault": false}
+            ]));
+        }
+        let json = printer_list_json(&names, Some(&names[1]));
+        let rows: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(rows, serde_json::json!([
+            {"Name": "Microsoft Print to PDF", "IsDefault": false},
+            {"Name": "Office \"Laser\"", "IsDefault": true}
+        ]));
     }
 
     #[test]
     fn printing_takes_a_listed_printer() {
-        let names = printer_names(TWO_PRINTERS);
+        let names = two_printers();
         assert_eq!(
             listed_printer("Microsoft Print to PDF", &names).unwrap(),
             "Microsoft Print to PDF"
@@ -3103,7 +3048,7 @@ mod tests {
 
     #[test]
     fn printing_refuses_any_other_printer_name() {
-        let names = printer_names(TWO_PRINTERS);
+        let names = two_printers();
         for requested in [
             "Missing printer",
             "",

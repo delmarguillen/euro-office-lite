@@ -1,15 +1,30 @@
-//! Windows system print dialog, independent of the quick-print path.
+//! Windows printing through a named printer or the system print dialog.
+pub(crate) mod printers;
+
 use std::mem::size_of;
 use std::path::Path;
 use windows::core::Interface;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Data::Pdf::{PdfDocument, PdfPage};
+use windows::Foundation::Size;
 use windows::Storage::{FileAccessMode, Streams::IRandomAccessStream};
-use windows::Win32::Foundation::{GlobalFree, HWND};
+use windows::Win32::Foundation::{
+    GetLastError, GlobalFree, SetLastError, ERROR_CANCELLED, ERROR_PRINT_CANCELLED, ERROR_SUCCESS,
+    HWND,
+};
+use windows::Win32::Graphics::Gdi::{
+    CreateDCW, DEVMODEW, DMORIENT_LANDSCAPE, DMORIENT_PORTRAIT, DMPAPER_A2, DMPAPER_A3, DMPAPER_A4,
+    DMPAPER_A5, DMPAPER_A6, DMPAPER_LEGAL, DMPAPER_LETTER, DMPAPER_STATEMENT, DMPAPER_TABLOID,
+    DM_FORMNAME, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER, DM_PAPERLENGTH, DM_PAPERSIZE,
+    DM_PAPERWIDTH, SP_USERABORT,
+};
 use windows::Win32::Graphics::Gdi::{
     DeleteDC, GetDeviceCaps, StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HDC,
     HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY,
     PHYSICALWIDTH, SRCCOPY, VERTRES,
+};
+use windows::Win32::Graphics::Printing::{
+    ClosePrinter, DocumentPropertiesW, OpenPrinterW, PRINTER_HANDLE,
 };
 use windows::Win32::Graphics::{
     Direct2D::Common::D2D_COLOR_F,
@@ -84,8 +99,159 @@ fn open_pdf(path: &Path) -> Result<PdfDocument> {
     Ok(PdfDocument::LoadFromStreamAsync(&stream)?.get()?)
 }
 
-// Only a confirmed PrintDlg can supply a printer DC. Use it for the whole
-// job so the driver's paper settings, orientation and copies stay together.
+struct Printer(PRINTER_HANDLE);
+
+impl Drop for Printer {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = ClosePrinter(self.0);
+        }
+    }
+}
+
+struct PrinterDc(HDC);
+
+impl Drop for PrinterDc {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteDC(self.0);
+        }
+    }
+}
+
+// PDF sizes are DIPs. Drivers take custom forms in tenths of a millimetre,
+// with width and length in portrait order even for a landscape job.
+fn paper_request(size: Size) -> Result<(i16, i16, i16)> {
+    fn tenths(dip: f32) -> Result<i16> {
+        let n = (f64::from(dip) * 254.0 / 96.0).round();
+        if !(1.0..=f64::from(i16::MAX)).contains(&n) {
+            return Err("Invalid printer paper size".into());
+        }
+        Ok(n as i16)
+    }
+    let w = tenths(size.Width)?;
+    let h = tenths(size.Height)?;
+    let orientation = if w > h {
+        DMORIENT_LANDSCAPE
+    } else {
+        DMORIENT_PORTRAIT
+    };
+    Ok((w.min(h), w.max(h), orientation as i16))
+}
+
+fn set_paper(mode: &mut DEVMODEW, size: Size) -> Result<()> {
+    let (width, height, orientation) = paper_request(size)?;
+    // Allow for page dimensions rounded to whole PDF points.
+    let forms: [(i16, i16, u32); 9] = [
+        (2100, 2970, DMPAPER_A4),
+        (2159, 2794, DMPAPER_LETTER),
+        (2159, 3556, DMPAPER_LEGAL),
+        (2794, 4318, DMPAPER_TABLOID),
+        (1397, 2159, DMPAPER_STATEMENT),
+        (4200, 5940, DMPAPER_A2),
+        (2970, 4200, DMPAPER_A3),
+        (1480, 2100, DMPAPER_A5),
+        (1050, 1480, DMPAPER_A6),
+    ];
+    mode.dmFields &= !(DM_FORMNAME | DM_PAPERSIZE | DM_PAPERWIDTH | DM_PAPERLENGTH);
+    mode.dmFormName.fill(0);
+    mode.dmFields |= DM_ORIENTATION;
+    // DocumentPropertiesW returned a printer DEVMODE, so the printer arm is active.
+    let fields = unsafe { &mut mode.Anonymous1.Anonymous1 };
+    fields.dmOrientation = orientation;
+    fields.dmPaperSize = 0;
+    fields.dmPaperWidth = 0;
+    fields.dmPaperLength = 0;
+    for (w, h, paper) in forms {
+        if (width - w).abs() <= 2 && (height - h).abs() <= 2 {
+            fields.dmPaperSize = paper as i16;
+            mode.dmFields |= DM_PAPERSIZE;
+            return Ok(());
+        }
+    }
+    fields.dmPaperWidth = width;
+    fields.dmPaperLength = height;
+    mode.dmFields |= DM_PAPERWIDTH | DM_PAPERLENGTH;
+    Ok(())
+}
+
+fn direct_dc(printer: &str, size: Size) -> Result<PrinterDc> {
+    if printer.is_empty() || printer.contains('\0') {
+        return Err("Invalid printer name".into());
+    }
+    let name = HSTRING::from(printer);
+    let device = PCWSTR(name.as_ptr());
+    let mut handle = PRINTER_HANDLE::default();
+    unsafe { OpenPrinterW(device, &mut handle, None)? };
+    let printer = Printer(handle);
+    // Keep the driver's private data after the aligned public DEVMODE.
+    // DocumentProperties merges our paper request without changing defaults.
+    let len = unsafe { DocumentPropertiesW(None, printer.0, device, None, None, 0) };
+    if len < size_of::<DEVMODEW>() as i32 || len > 2 * i32::from(u16::MAX) {
+        return Err("Invalid printer settings size".into());
+    }
+    let slots = (len as usize).div_ceil(size_of::<DEVMODEW>());
+    let mut buffer = vec![DEVMODEW::default(); slots];
+    let mode = buffer.as_mut_ptr();
+    const IDOK: i32 = 1;
+    let read =
+        unsafe { DocumentPropertiesW(None, printer.0, device, Some(mode), None, DM_OUT_BUFFER.0) };
+    if read != IDOK || !valid_mode(&buffer[0], len) {
+        return Err("Could not read printer settings".into());
+    }
+    set_paper(&mut buffer[0], size)?;
+    let mode = buffer.as_mut_ptr();
+    let merged = unsafe {
+        DocumentPropertiesW(
+            None,
+            printer.0,
+            device,
+            Some(mode),
+            Some(mode),
+            (DM_IN_BUFFER | DM_OUT_BUFFER).0,
+        )
+    };
+    if merged != IDOK || !valid_mode(&buffer[0], len) {
+        return Err("Printer rejected page settings".into());
+    }
+    let dc = unsafe {
+        CreateDCW(
+            PCWSTR::null(),
+            device,
+            PCWSTR::null(),
+            Some(buffer.as_ptr()),
+        )
+    };
+    if dc.is_invalid() {
+        return Err("Could not create printer device context".into());
+    }
+    Ok(PrinterDc(dc))
+}
+
+fn valid_mode(mode: &DEVMODEW, len: i32) -> bool {
+    usize::from(mode.dmSize) >= size_of::<DEVMODEW>()
+        && i32::from(mode.dmSize) + i32::from(mode.dmDriverExtra) <= len
+}
+
+// Direct and quick print use one named DC per job. No dialog or default
+// printer fallback if the selected device disappears or rejects the job.
+pub fn print_direct(printer: &str, path: &Path, title: &str) -> Result<bool> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let _apartment = Apartment;
+    let pdf = open_pdf(path)?;
+    let count = pdf.PageCount()?;
+    if count == 0 {
+        return Err("Empty PDF".into());
+    }
+    let mut renderer = None;
+    let first = render(&pdf, 0, &mut renderer)?;
+    let dc = direct_dc(printer, first.size)?;
+    spool(dc.0, title, Layout::Direct, first, 1..count, |index| {
+        render(&pdf, index, &mut renderer).map_err(|e| e.to_string())
+    })
+}
+
+// Use the confirmed dialog DC for the entire job, including driver options.
 pub fn print(owner: isize, path: &Path, title: &str, trace: fn(&str)) -> Result<bool> {
     trace("[PRINT] loading PDF for the system dialog");
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
@@ -156,34 +322,65 @@ fn dialog(
     }
     trace("[PRINT] Windows print dialog accepted");
     let mut pages = page_range(count, d.nFromPage, d.nToPage, d.Flags.contains(PD_PAGENUMS))?;
+    let first = page(pages.next().ok_or("Missing page")?)?;
+    spool(d.hDC, title, Layout::Dialog, first, pages, page)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Dialog,
+    Direct,
+}
+
+fn spool(
+    dc: HDC,
+    title: &str,
+    layout: Layout,
+    first: Bitmap,
+    pages: std::ops::Range<u32>,
+    mut page: impl FnMut(u32) -> std::result::Result<Bitmap, String>,
+) -> Result<bool> {
     let name = HSTRING::from(title);
     let info = DOCINFOW {
         cbSize: size_of::<DOCINFOW>() as i32,
         lpszDocName: PCWSTR(name.as_ptr()),
         ..Default::default()
     };
-    // Do not start a job if the renderer or first page is unavailable.
-    let first = page(pages.next().ok_or("Missing page")?)?;
-    let dc = d.hDC;
-    // The dialog supplies a single DC for the job. Validate its geometry
-    // and the first page before creating anything in the spooler.
+    // Validate the first page against the actual DC before creating a job.
     let (x, y) = paper_caps(dc);
-    let first_rect = placement(first.size, x, y)?;
-    if unsafe { StartDocW(dc, &info) } <= 0 {
-        return Err("Could not start print job".into());
+    let (first, rect) = layout.prepare(first, x, y)?;
+    if !spool_step(|| unsafe { StartDocW(dc, &info) }, "start print job")? {
+        return Ok(false);
     }
     let job = Job(dc);
-    print_page(dc, first, first_rect)?;
-    for index in pages {
-        let next = page(index)?;
-        let rect = placement(next.size, x, y)?;
-        print_page(dc, next, rect)?;
+    if !print_page(dc, first, rect)? {
+        return Ok(false);
     }
-    if unsafe { EndDoc(dc) } <= 0 {
-        return Err("Could not finish print job".into());
+    for index in pages {
+        let (next, rect) = layout.prepare(page(index)?, x, y)?;
+        if !print_page(dc, next, rect)? {
+            return Ok(false);
+        }
+    }
+    if !spool_step(|| unsafe { EndDoc(dc) }, "finish print job")? {
+        return Ok(false);
     }
     std::mem::forget(job);
     Ok(true)
+}
+
+// A virtual printer can show its own Save As prompt even in direct mode.
+fn spool_step(call: impl FnOnce() -> i32, action: &str) -> Result<bool> {
+    unsafe { SetLastError(ERROR_SUCCESS) };
+    let result = call();
+    if result > 0 {
+        return Ok(true);
+    }
+    let error = unsafe { GetLastError() };
+    if result == SP_USERABORT || error == ERROR_CANCELLED || error == ERROR_PRINT_CANCELLED {
+        return Ok(false);
+    }
+    Err(format!("Could not {action} (GDI {result}, Windows {})", error.0).into())
 }
 
 // PDF dimensions are in 96-dpi units. The DC's origin is at the printable
@@ -227,7 +424,7 @@ fn render(pdf: &PdfDocument, index: u32, renderer: &mut Option<Renderer>) -> Res
 
 // Use the software device for reproducible output without a GPU or a
 // desktop-scale conversion. The target texture dimensions are pixels.
-// Reuse one device per job, created only after the user has accepted.
+// Reuse one device per job, created on the first page request.
 struct Renderer {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -310,7 +507,7 @@ fn render_page(page: &PdfPage, renderer: &mut Option<Renderer>) -> Result<Bitmap
         ..desc
     })?;
     let stride = w as usize * 4;
-    let mut bytes = Vec::with_capacity(stride * h as usize);
+    let mut bytes = Vec::new();
     unsafe {
         r.renderer.RenderPageToSurface(
             page,
@@ -322,10 +519,14 @@ fn render_page(page: &PdfPage, renderer: &mut Option<Renderer>) -> Result<Bitmap
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         r.context
             .Map(&stage, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+        // Mapping waits for the copy. Release the render target before
+        // allocating another full BGRA page for GDI.
+        drop(image);
         let pitch = map.RowPitch as usize;
         // Each mapped BGRA row may contain padding. The staging texture
         // has exactly h rows and must remain mapped until the copy ends.
         if !map.pData.is_null() && pitch >= stride {
+            bytes.reserve_exact(stride * h as usize);
             for row in 0..h as usize {
                 bytes.extend_from_slice(std::slice::from_raw_parts(
                     map.pData.cast::<u8>().add(row * pitch),
@@ -383,14 +584,61 @@ fn placement(
     if x.fits(width) && y.fits(height) {
         return Ok((left, top, width, height));
     }
-    // The system dialog has a single paper orientation for the job.
-    // Fit only oversized pages to the printable area, never enlarge or
-    // rotate them. The printable origin is already the DC's (0, 0).
-    let factor =
-        (f64::from(usable_w) / f64::from(width)).min(f64::from(usable_h) / f64::from(height));
+    Ok(fit(width, height, usable_w, usable_h))
+}
+
+// Center in the printable area without enlarging smaller pages.
+fn fit(width: i32, height: i32, usable_w: i32, usable_h: i32) -> PageRect {
+    let factor = (f64::from(usable_w) / f64::from(width))
+        .min(f64::from(usable_h) / f64::from(height))
+        .min(1.0);
     let w = ((f64::from(width) * factor).round() as i32).clamp(1, usable_w);
     let h = ((f64::from(height) * factor).round() as i32).clamp(1, usable_h);
-    Ok(((usable_w - w) / 2, (usable_h - h) / 2, w, h))
+    ((usable_w - w) / 2, (usable_h - h) / 2, w, h)
+}
+
+type PageRect = (i32, i32, i32, i32);
+
+impl Layout {
+    fn prepare(self, mut page: Bitmap, x: PaperAxis, y: PaperAxis) -> Result<(Bitmap, PageRect)> {
+        if self == Layout::Direct {
+            // A mixed-orientation PDF still has one driver DC. Compare
+            // physical lengths, since horizontal and vertical DPI may differ.
+            let paper_w = i64::from(x.paper) * i64::from(y.dpi);
+            let paper_h = i64::from(y.paper) * i64::from(x.dpi);
+            if paper_w > paper_h && page.size.Width < page.size.Height {
+                page.rotate(true);
+            } else if paper_w < paper_h && page.size.Width > page.size.Height {
+                page.rotate(false);
+            }
+        }
+        // The editor already scaled the PDF. With matching paper, even a
+        // full-bleed background must not move or shrink the page content.
+        let rect = placement(page.size, x, y)?;
+        Ok((page, rect))
+    }
+}
+
+impl Bitmap {
+    // Rotate whole BGRA pixels without resampling. The render textures
+    // have already been released before this temporary copy is needed.
+    fn rotate(&mut self, clockwise: bool) {
+        let w = self.w as usize;
+        let h = self.h as usize;
+        let mut rotated = vec![0; self.bytes.len()];
+        for (i, pixel) in self.bytes.chunks_exact(4).enumerate() {
+            let (x, y) = (i % w, i / w);
+            let dest = if clockwise {
+                x * h + (h - 1 - y)
+            } else {
+                (w - 1 - x) * h + y
+            };
+            rotated[dest * 4..dest * 4 + 4].copy_from_slice(pixel);
+        }
+        self.bytes = rotated;
+        std::mem::swap(&mut self.w, &mut self.h);
+        std::mem::swap(&mut self.size.Width, &mut self.size.Height);
+    }
 }
 
 fn paper_caps(dc: HDC) -> (PaperAxis, PaperAxis) {
@@ -411,7 +659,7 @@ fn paper_caps(dc: HDC) -> (PaperAxis, PaperAxis) {
     )
 }
 
-fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<()> {
+fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<bool> {
     let Bitmap { w, h, bytes, .. } = bitmap;
     let (x, y, width, height) = rect;
     let info = BITMAPINFO {
@@ -426,11 +674,11 @@ fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<()>
         ..Default::default()
     };
     // The buffer holds exactly h top-down rows of w BGRA pixels.
-    unsafe {
-        if StartPage(dc) <= 0 {
-            return Err("Could not start page".into());
-        }
-        let lines = StretchDIBits(
+    if !spool_step(|| unsafe { StartPage(dc) }, "start page")? {
+        return Ok(false);
+    }
+    let draw = || unsafe {
+        StretchDIBits(
             dc,
             x,
             y,
@@ -444,17 +692,299 @@ fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<()>
             &info,
             DIB_RGB_COLORS,
             SRCCOPY,
-        );
-        if lines <= 0 || EndPage(dc) <= 0 {
-            return Err("Could not print page".into());
-        }
+        )
+    };
+    if !spool_step(draw, "draw page")? {
+        return Ok(false);
     }
-    Ok(())
+    spool_step(|| unsafe { EndPage(dc) }, "finish page")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_names_stay_in_the_enumeration_buffer() {
+        let name = r#"\\server\Büro "A4" 🖨"#;
+        let size = size_of::<windows::Win32::Graphics::Printing::PRINTER_INFO_4W>();
+        let mut bytes = vec![0u8; size];
+        for unit in name.encode_utf16().chain([0]) {
+            bytes.extend_from_slice(&unit.to_ne_bytes());
+        }
+        let address = bytes.as_ptr() as usize + size;
+        bytes[..size_of::<usize>()].copy_from_slice(&address.to_ne_bytes());
+        assert_eq!(printers::queue_names(&bytes, 1).unwrap(), [name]);
+        assert!(printers::queue_names(&[], 0).unwrap().is_empty());
+        assert!(printers::queue_names(&[], 1).is_err());
+        assert!(printers::queue_names(&bytes[..bytes.len() - 2], 1).is_err());
+        bytes[..size_of::<usize>()].fill(0);
+        assert!(printers::queue_names(&bytes, 1).is_err());
+    }
+
+    #[test]
+    fn late_discovery_cannot_dispatch_or_start_another_worker() {
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let (release, held) = mpsc::channel();
+        let lookup = printers::query(&SLOT, true, Duration::ZERO, move || {
+            held.recv().unwrap();
+            Ok(printers::Queues {
+                names: vec!["Late".into()],
+                default: Some("Late".into()),
+            })
+        });
+        assert_eq!(lookup.unwrap_err(), "Printer lookup timed out");
+        for panel in [true, false] {
+            let retry = printers::query(&SLOT, panel, Duration::from_secs(3), || {
+                panic!("lookup already running")
+            });
+            let expected = if panel {
+                "Printer lookup timed out"
+            } else {
+                "Printer lookup already in progress"
+            };
+            assert_eq!(retry.unwrap_err(), expected);
+        }
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn printer_lookup_propagates_failure_then_allows_a_fresh_retry() {
+        use std::sync::Mutex;
+        use std::time::Duration;
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let limit = Duration::from_secs(3);
+        let failed = printers::query(&SLOT, false, limit, || Err("Offline".into()));
+        assert_eq!(failed.unwrap_err(), "Offline");
+        let retry = printers::query(&SLOT, false, limit, || {
+            Ok(printers::Queues {
+                names: Vec::new(),
+                default: None,
+            })
+        });
+        assert!(retry.unwrap().names.is_empty());
+    }
+
+    // Single A4 page with a 2.25 pt frame. The second variant adds the
+    // unpainted Helvetica space at the top left seen in issue #95.
+    fn frame_pdf(space: bool) -> Result<PdfDocument> {
+        use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+        let mut page = String::from("2.25 w 56.7 44.77 481.9 739.3 re S\n");
+        if space {
+            page.push_str("BT /F1 12 Tf 0 841.9 Td <20> Tj ET\n");
+        }
+        let content = format!("<< /Length {} >>\nstream\n{page}endstream", page.len());
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.3 841.9] \
+             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            &content,
+        ];
+        let mut data = String::from("%PDF-1.4\n");
+        let mut table = String::from("xref\n0 6\n0000000000 65535 f \n");
+        for (i, object) in objects.iter().enumerate() {
+            table.push_str(&format!("{:010} 00000 n \n", data.len()));
+            data.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+        }
+        let start = data.len();
+        data.push_str(&table);
+        data.push_str(&format!(
+            "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+        ));
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream.GetOutputStreamAt(0)?)?;
+        writer.WriteBytes(data.as_bytes())?;
+        assert_eq!(writer.StoreAsync()?.get()? as usize, data.len());
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        Ok(PdfDocument::LoadFromStreamAsync(&stream)?.get()?)
+    }
+
+    fn axis_600(paper: i32, offset: i32, trailing: i32) -> PaperAxis {
+        PaperAxis {
+            dpi: 600,
+            paper,
+            offset,
+            printable: paper - offset - trailing,
+        }
+    }
+
+    // Measure the middle of each stroke in physical paper coordinates.
+    fn margins(page: &Bitmap, rect: PageRect, x: PaperAxis, y: PaperAxis) -> [f64; 4] {
+        let (left, top, width, height) = rect;
+        let (w, h) = (page.w as usize, page.h as usize);
+        let dark = |col: usize, row: usize| page.bytes[(row * w + col) * 4] < 128;
+        let midpoint = |length: usize, horizontal: bool, far: bool| {
+            let range = if far {
+                length / 2..length
+            } else {
+                0..length / 2
+            };
+            let mut n = 0i32;
+            let mut sum = 0.0;
+            for i in range {
+                let black = if horizontal {
+                    dark(i, h / 2)
+                } else {
+                    dark(w / 2, i)
+                };
+                if black {
+                    n += 1;
+                    sum += i as f64 + 0.5;
+                }
+            }
+            assert!(n > 0);
+            sum / f64::from(n) / length as f64
+        };
+        let px = |f: f64| f64::from(x.offset + left) + f * f64::from(width);
+        let py = |f: f64| f64::from(y.offset + top) + f * f64::from(height);
+        [
+            px(midpoint(w, true, false)) * 25.4 / f64::from(x.dpi),
+            py(midpoint(h, false, false)) * 25.4 / f64::from(y.dpi),
+            (f64::from(x.paper) - px(midpoint(w, true, true))) * 25.4 / f64::from(x.dpi),
+            (f64::from(y.paper) - py(midpoint(h, false, true))) * 25.4 / f64::from(y.dpi),
+        ]
+    }
+
+    #[test]
+    fn direct_a4_frame_ignores_space_at_origin_and_fits_letter() -> Result<()> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+        let _apartment = Apartment;
+        let x = axis_600(4961, 84, 96);
+        let y = axis_600(7016, 131, 103);
+        let mut renderer = None;
+        for space in [false, true] {
+            let pdf = frame_pdf(space)?;
+            let page = render(&pdf, 0, &mut renderer)?;
+            let (page, rect) = Layout::Direct.prepare(page, x, y)?;
+            assert_eq!(rect, (-84, -131, 4961, 7016));
+            let actual = margins(&page, rect, x, y);
+            for (mm, target) in actual.into_iter().zip([20., 20.4, 20., 15.79]) {
+                assert!((mm - target).abs() <= 0.2, "{actual:?}");
+            }
+            let letter_x = axis_600(5100, 100, 100);
+            let letter_y = axis_600(6600, 100, 100);
+            let (_, (l, t, w, h)) = Layout::Direct.prepare(page, letter_x, letter_y)?;
+            assert_eq!((t, h), (0, 6400));
+            assert!((2 * l + w - 4900).abs() <= 1);
+            assert!((f64::from(w) / f64::from(h) - 210. / 297.).abs() < 0.001);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn named_job_requests_first_sheet_without_stale_form_fields() -> Result<()> {
+        let mut mode = DEVMODEW {
+            dmFields: DM_FORMNAME | DM_PAPERWIDTH | DM_PAPERLENGTH,
+            ..Default::default()
+        };
+        mode.dmFormName[0] = 65;
+        let a4 = Size {
+            Width: 793.73,
+            Height: 1122.53,
+        };
+        set_paper(&mut mode, a4)?;
+        assert!(mode.dmFields.contains(DM_PAPERSIZE | DM_ORIENTATION));
+        assert_eq!(mode.dmFormName[0], 0);
+        let fields = unsafe { mode.Anonymous1.Anonymous1 };
+        assert_eq!(fields.dmPaperSize, DMPAPER_A4 as i16);
+        assert_eq!(fields.dmOrientation, DMORIENT_PORTRAIT as i16);
+        let letter = Size {
+            Width: 1056.,
+            Height: 816.,
+        };
+        set_paper(&mut mode, letter)?;
+        let fields = unsafe { mode.Anonymous1.Anonymous1 };
+        assert_eq!(fields.dmPaperSize, DMPAPER_LETTER as i16);
+        assert_eq!(fields.dmOrientation, DMORIENT_LANDSCAPE as i16);
+        let custom = Size {
+            Width: 384.,
+            Height: 576.,
+        };
+        set_paper(&mut mode, custom)?;
+        let fields = unsafe { mode.Anonymous1.Anonymous1 };
+        assert_eq!(fields.dmPaperSize, 0);
+        assert_eq!((fields.dmPaperWidth, fields.dmPaperLength), (1016, 1524));
+        assert!(!mode.dmFields.contains(DM_PAPERSIZE));
+        assert!(mode.dmFields.contains(DM_PAPERWIDTH | DM_PAPERLENGTH));
+        assert!(set_paper(
+            &mut mode,
+            Size {
+                Width: f32::NAN,
+                ..a4
+            }
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ink_outside_the_printable_area_does_not_rescale_the_page() -> Result<()> {
+        let x = axis_600(5100, 100, 100);
+        let y = axis_600(6600, 100, 100);
+        for (col, row) in [(0usize, 50usize), (99, 50), (50, 0), (50, 99)] {
+            let page = Bitmap {
+                size: Size {
+                    Width: 816.,
+                    Height: 1056.,
+                },
+                w: 100,
+                h: 100,
+                bytes: vec![255; 40000],
+            };
+            let (mut page, rect) = Layout::Direct.prepare(page, x, y)?;
+            assert_eq!(rect, (-100, -100, 5100, 6600));
+            page.bytes[(row * 100 + col) * 4] = 0;
+            let (page, rect) = Layout::Dialog.prepare(page, x, y)?;
+            assert_eq!(rect, (-100, -100, 5100, 6600));
+            let (_, direct) = Layout::Direct.prepare(page, x, y)?;
+            assert_eq!(direct, rect);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_orientation_rotates_pixel_rows_without_another_scale() -> Result<()> {
+        let page = Bitmap {
+            size: Size {
+                Width: 1056.,
+                Height: 816.,
+            },
+            w: 3,
+            h: 2,
+            bytes: (1..=6).flat_map(|i| [i; 4]).collect(),
+        };
+        let x = axis_600(5100, 0, 0);
+        let y = axis_600(6600, 0, 0);
+        let (page, rect) = Layout::Direct.prepare(page, x, y)?;
+        assert_eq!(rect, (0, 0, 5100, 6600));
+        assert_eq!((page.w, page.h), (2, 3));
+        fn colors(page: &Bitmap) -> Vec<u8> {
+            page.bytes.iter().step_by(4).copied().collect()
+        }
+        assert_eq!(colors(&page), [3, 6, 2, 5, 1, 4]);
+        let (page, rect) = Layout::Direct.prepare(page, y, x)?;
+        assert_eq!(rect, (0, 0, 6600, 5100));
+        assert_eq!(colors(&page), [1, 2, 3, 4, 5, 6]);
+        Ok(())
+    }
+
+    #[test]
+    fn driver_cancellation_is_distinct_from_failure() -> Result<()> {
+        assert!(spool_step(|| 1, "start")?);
+        assert!(!spool_step(|| SP_USERABORT, "start")?);
+        let cancel = || {
+            unsafe { SetLastError(ERROR_CANCELLED) };
+            -1
+        };
+        assert!(!spool_step(cancel, "start")?);
+        assert!(spool_step(|| -1, "start").is_err());
+        Ok(())
+    }
 
     #[test]
     fn renders_a_page_without_a_printer() -> Result<()> {

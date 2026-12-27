@@ -4,8 +4,7 @@
     "validate:frontend:prod": "node scripts/validate-frontend-prod.mjs"
   },
   "dependencies": {
-    "@tauri-apps/cli": "^2.11.2",
-    "tauri-plugin-printer-v2": "^0.2.4"
+    "@tauri-apps/cli": "^2.11.2"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
