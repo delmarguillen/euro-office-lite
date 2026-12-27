@@ -1,4 +1,6 @@
 //! Windows system print dialog, independent of the quick-print path.
+pub(crate) mod printers;
+
 use std::mem::size_of;
 use std::path::Path;
 use windows::core::Interface;
@@ -455,6 +457,69 @@ fn print_page(dc: HDC, bitmap: Bitmap, rect: (i32, i32, i32, i32)) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_names_stay_in_the_enumeration_buffer() {
+        let name = r#"\\server\Büro "A4" 🖨"#;
+        let size = size_of::<windows::Win32::Graphics::Printing::PRINTER_INFO_4W>();
+        let mut bytes = vec![0u8; size];
+        for unit in name.encode_utf16().chain([0]) {
+            bytes.extend_from_slice(&unit.to_ne_bytes());
+        }
+        let address = bytes.as_ptr() as usize + size;
+        bytes[..size_of::<usize>()].copy_from_slice(&address.to_ne_bytes());
+        assert_eq!(printers::queue_names(&bytes, 1).unwrap(), [name]);
+        assert!(printers::queue_names(&[], 0).unwrap().is_empty());
+        assert!(printers::queue_names(&[], 1).is_err());
+        assert!(printers::queue_names(&bytes[..bytes.len() - 2], 1).is_err());
+        bytes[..size_of::<usize>()].fill(0);
+        assert!(printers::queue_names(&bytes, 1).is_err());
+    }
+
+    #[test]
+    fn late_discovery_cannot_dispatch_or_start_another_worker() {
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let (release, held) = mpsc::channel();
+        let lookup = printers::query(&SLOT, true, Duration::ZERO, move || {
+            held.recv().unwrap();
+            Ok(printers::Queues {
+                names: vec!["Late".into()],
+                default: Some("Late".into()),
+            })
+        });
+        assert_eq!(lookup.unwrap_err(), "Printer lookup timed out");
+        for panel in [true, false] {
+            let retry = printers::query(&SLOT, panel, Duration::from_secs(3), || {
+                panic!("lookup already running")
+            });
+            let expected = if panel {
+                "Printer lookup timed out"
+            } else {
+                "Printer lookup already in progress"
+            };
+            assert_eq!(retry.unwrap_err(), expected);
+        }
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn printer_lookup_propagates_failure_then_allows_a_fresh_retry() {
+        use std::sync::Mutex;
+        use std::time::Duration;
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let limit = Duration::from_secs(3);
+        let failed = printers::query(&SLOT, false, limit, || Err("Offline".into()));
+        assert_eq!(failed.unwrap_err(), "Offline");
+        let retry = printers::query(&SLOT, false, limit, || {
+            Ok(printers::Queues {
+                names: Vec::new(),
+                default: None,
+            })
+        });
+        assert!(retry.unwrap().names.is_empty());
+    }
 
     #[test]
     fn renders_a_page_without_a_printer() -> Result<()> {
