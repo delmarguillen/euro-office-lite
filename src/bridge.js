@@ -5173,6 +5173,7 @@ window.AscDesktopEditor = {
     var printerName = window.AscDesktopEditor._pendingPrinter;
     var systemDialog = false;
     var quick = false;
+    var panel = false;
     if (optionsJson) {
       try {
         var parsed = JSON.parse(optionsJson);
@@ -5180,6 +5181,8 @@ window.AscDesktopEditor = {
           // The system link also carries the printer selected in the panel.
           systemDialog = _isWindows && parsed.nativeOptions.usesystemdialog === true;
           quick = parsed.nativeOptions.quickPrint === true;
+          panel = _isWindows && !quick && !systemDialog &&
+            (parsed.nativeOptions.usesystemdialog === false || 'printer' in parsed.nativeOptions);
           if (parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
         }
       } catch(e) {}
@@ -5210,6 +5213,7 @@ window.AscDesktopEditor = {
         if (_getEditor().editor !== ref.editor) return;
         wasModified = _eoUnsavedChanges;
       }
+      if (panel && !printerName) throw new Error('No printer selected');
       if (_isWindows && quick && !printerName && !systemDialog) {
         var queues = window._eoWindowsPrinters(await invoke('list_printers'));
         if (_getEditor().editor !== ref.editor) return;
