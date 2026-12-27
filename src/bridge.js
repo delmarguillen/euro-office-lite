@@ -2859,7 +2859,10 @@ function _eoReportPrintEnd(ref, code, wasModified) {
   if (_isWindows) {
     // A Windows lookup can fail while Close is waiting. EndSave repeats the
     // modified flag synchronously. Count actual edits, not this notification.
+    // Protect edits made during a lookup before EndSave can report clean.
+    _eoRestoreModified(wasModified || _eoUnsavedChanges);
     _eoEndEditorSave(_eoRevision(), code);
+    return;
   } else if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
   }

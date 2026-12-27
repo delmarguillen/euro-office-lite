@@ -41,6 +41,7 @@ async function printing({ modified, windowsQuick = false }) {
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
       list_printers: record('list_printers', dialog.promise),
+      print_to_printer: record('print_to_printer', 'ok'),
       print_with_system_dialog: record('print_with_system_dialog', dialog.promise),
       current_document: () => ({ token: 'tok-current', name: 'report.docx' }),
       force_close: record('force_close', 'ok'),
@@ -211,6 +212,38 @@ for (const saveAs of [false, true]) {
   check(results, 'a later edit keeps the document open after the timeout',
     !run.commands.includes('force_close') && run.backendUnsaved() &&
     !run.editor._isPrinting && run.errors.length === 1, run.commands.join());
+  run.bridge.stopTimers();
+}
+
+// A clean document may be edited while Windows is still choosing a queue.
+// A clean notification from print completion cannot certify those edits.
+for (const failed of [false, true]) {
+  const run = await printing({ modified: false, windowsQuick: true });
+  const label = failed ? 'lookup failed' : 'print finished';
+  let outcome;
+  run.editorWindow.DesktopOfflineAppDocumentEndSave = (code) => {
+    outcome = code;
+    run.editor.onDocumentModifiedChanged(false);
+  };
+  run.editor.onDocumentModifiedChanged(true);
+  let prompts = 0;
+  run.bridge.sandbox.__TAURI__.dialog.message = async (_text, options) => {
+    if (options?.buttons?.yes) {
+      prompts++;
+      return options.buttons.cancel;
+    }
+  };
+  const closing = run.bridge.run('_eoRequestClose(true)');
+  await settleAll();
+  if (failed) run.dialog.reject(new Error('Timeout'));
+  else if (run.commands.includes('list_printers')) {
+    run.dialog.resolve(JSON.stringify([{ Name: 'Office', IsDefault: true }]));
+  } else run.dialog.resolve('cancelled');
+  await closing;
+  await settleAll();
+  check(results, label + ': the edit during printing still requires confirmation',
+    outcome === Number(failed) && prompts === 1 && !run.commands.includes('force_close') && run.pageUnsaved() &&
+    run.backendUnsaved() && !run.editor._isPrinting, run.commands.join());
   run.bridge.stopTimers();
 }
 
