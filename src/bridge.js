@@ -2857,11 +2857,21 @@ async function _eoWaitForPrint() {
 function _eoReportPrintEnd(ref, code, wasModified) {
   if (_eoSavesWaitingForPrint > 0 || _getEditor().editor !== ref.editor) return;
   if (_isWindows) {
-    // A Windows lookup can fail while Close is waiting. EndSave repeats the
-    // modified flag synchronously. Count actual edits, not this notification.
-    // Protect edits made during a lookup before EndSave can report clean.
-    _eoRestoreModified(wasModified || _eoUnsavedChanges);
-    _eoEndEditorSave(_eoRevision(), code);
+    var current = _eoRevision();
+    var history = current.history;
+    // A print counts as pending, so a genuine undo cannot clear the mark
+    // until now. Require both the editor and the user history to agree.
+    if (!window.AscDesktopEditor._isModified && !_eoEditingCell && !_eoUnwritten &&
+        history && !_eoDetachedHistories.has(history) && !_eoWrites.size &&
+        typeof history.Is_UserSaveMode === 'function' && history.Is_UserSaveMode() &&
+        typeof history.Have_Changes === 'function' && history.Have_Changes(undefined, true) === false) {
+      _eoMarkSavedChanges();
+    } else {
+      _eoRestoreModified(wasModified || _eoUnsavedChanges);
+    }
+    // Print bypasses asc_Save, but EndSave on error still restores its index.
+    if (code && history) current.editor.LastUserSavedIndex = history.UserSavedIndex;
+    _eoEndEditorSave(current, code);
     return;
   } else if (ref.ew && ref.ew.DesktopOfflineAppDocumentEndSave) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
@@ -5442,12 +5452,13 @@ listen('file-opened', (event) => {
 // prepend a history description and report the same edits as modified again.
 // Send that batch before taking the dialog snapshot. Keep comparing the full
 // revision afterwards, even when only the modified notification changed.
-function _eoFlushCloseRecovery(ref) {
+function _eoFlushCloseRecovery(ref, waitingForPrint) {
   var api = ref.editor;
   var type = window.AscDesktopEditor._currentDocType;
   if (type !== 'word' && type !== 'slide' && type !== 'cell') return;
   if (!api || api.canSave !== true || api.IsUserSave !== false || api.__eoReviewViewNotLeft) return;
-  if (_eoSavesPending || !ref.history || typeof ref.history.Is_UserSaveMode !== 'function' ||
+  if (_eoWrites.size || (_eoSavesPending && !waitingForPrint)) return;
+  if (!ref.history || typeof ref.history.Is_UserSaveMode !== 'function' ||
       !ref.history.Is_UserSaveMode()) return;
   // Spreadsheet asc_Save closes the active cell even on a recovery save.
   // Match the spreadsheet timer's exclusions before calling it.
@@ -5467,8 +5478,8 @@ function _eoFlushCloseRecovery(ref) {
 
 // After undo and a new edit, ForceSave can keep Have_Changes(true) true
 // even for the point just sent to recovery. Skip only those repeated ticks
-// for this prompt. A new edit must still reach recovery while it is open.
-async function _eoAskBeforeClose(ref, buttons, repeatRecovery) {
+// during the print wait or prompt. A new edit must still reach recovery.
+async function _eoWithCloseRecovery(ref, repeatRecovery, wait) {
   var api = ref.editor;
   var tick = api && api._autoSaveInner;
   var own = api && Object.prototype.hasOwnProperty.call(api, '_autoSaveInner');
@@ -5479,9 +5490,7 @@ async function _eoAskBeforeClose(ref, buttons, repeatRecovery) {
   }
   try {
     if (repeatRecovery && typeof tick === 'function') api._autoSaveInner = recoverNewEdits;
-    return await window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
-      title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
-    });
+    return await wait();
   } finally {
     if (api && api._autoSaveInner === recoverNewEdits) {
       if (own) api._autoSaveInner = tick;
@@ -5503,16 +5512,29 @@ async function _eoRequestClose(closeWindow) {
     // A print may itself be queued behind a picker. The write leaves
     // _eoWrites before the print ends, but its result still governs Quit.
     var writes = Array.from(_eoWrites);
-    if (_eoPrintRunning) await _eoPrintRunning.ended;
+    var repeatRecovery = false;
+    var print = _eoPrintRunning;
+    if (print && _isWindows && !writes.length && window.AscDesktopEditor._isModified) {
+      // The print itself can be counted as pending. Send recovery before
+      // taking the snapshot so a timer tick cannot invalidate this close.
+      repeatRecovery = _eoFlushCloseRecovery(revision, true);
+      if (!_eoSameEditor(revision) || serial !== _eoSaveSerial || print !== _eoPrintRunning) return;
+      revision = _eoRevision();
+      await _eoWithCloseRecovery(revision, repeatRecovery, function() { return print.ended; });
+    } else if (print) await print.ended;
     if (!_eoSameRevision(revision) || serial !== _eoSaveSerial) return;
 
     var discard = false;
     if (!writes.length && _eoHasUnsavedChanges()) {
-      var repeatRecovery = _eoFlushCloseRecovery(revision);
+      repeatRecovery = repeatRecovery || _eoFlushCloseRecovery(revision);
       if (!_eoSameEditor(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
       revision = _eoRevision();
       var buttons = { yes: _t('shortcutSave'), no: _t('dontSave'), cancel: _t('languageKeep') };
-      var choice = await _eoAskBeforeClose(revision, buttons, repeatRecovery);
+      var choice = await _eoWithCloseRecovery(revision, repeatRecovery, function() {
+        return window.__TAURI__.dialog.message(_t('saveBeforeClose'), {
+          title: _t('unsavedChanges'), kind: 'warning', buttons: buttons
+        });
+      });
       if (!_eoSameRevision(revision) || serial !== _eoSaveSerial || _eoPrintRunning) return;
       // Tauri returns the exact custom label. Esc, dismissal and unknown
       // results never authorize discarding the document.

@@ -7,9 +7,12 @@ const results = [];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const local = 'src/sdkjs/word/Local/api.js';
 
-async function setup() {
+async function setup(platform) {
   const r = { disk: 'original', picks: [], exits: 0, modified: false };
-  const bridge = await loadBridge({ invoke: {
+  const bridge = await loadBridge({ platform, invoke: {
+    list_printers: () => new Promise((resolve, reject) => { r.queues = { resolve, reject }; }),
+    print_document: () => 'ok',
+    print_to_printer: () => { r.printed = true; return 'ok'; },
     current_document: () => ({ name: 'old.docx' }),
     set_document_modified: ({ modified }) => { r.modified = modified; },
     write_editor_bin: ({ data }) => { r.bin = Buffer.from(data, 'base64').toString(); return 'ok'; },
@@ -147,25 +150,19 @@ for (const injectStaleIndex of [false, true]) {
 
 // Local autosave resets SavedIndex, reports the document as still modified
 // and prepends a description to the current point. It never writes the file.
-// Let the recovery timer tick while the native close dialog is up.
-for (const choice of ['yes', 'no', 'cancel', 'edit before discard', 'edit before save',
-  'undo then save', 'undo then discard', 'undo then cancel', 'undo then edit', 'dialog error']) {
-  const r = await setup();
-  r.edit('A');
-  const { editor, history, bridge } = r;
+function installRecovery(r, forced) {
+  const { editor, history } = r;
   editor.canSave = true;
   editor.IsUserSave = false;
-  const forced = choice.startsWith('undo') || choice === 'dialog error';
   history.ForceSave = forced;
   const timer = editor._autoSaveInner = function() {
     if (history.Have_Changes(true)) this.asc_Save(true);
   };
-  let recoveries = 0;
-  let prompts = 0;
+  r.recoveries = 0;
   const onSave = editor._onSaveCallback;
   editor._onSaveCallback = function() {
     if (this.IsUserSave) return onSave.call(this);
-    recoveries++;
+    r.recoveries++;
     const items = history.Points[history.Index].Items;
     if (items[0]?.description) items.shift();
     items.unshift({ description: true });
@@ -173,6 +170,86 @@ for (const choice of ['yes', 'no', 'cancel', 'edit before discard', 'edit before
     this.UpdateInterfaceState();
     this.canSave = true;
   };
+  return timer;
+}
+
+async function quickPrint(r) {
+  const printing = r.bridge.sandbox.AscDesktopEditor.Print(JSON.stringify({ nativeOptions: { quickPrint: true } }));
+  await tick();
+  return async failed => {
+    if (failed) r.queues.reject(Error('lookup timed out'));
+    else r.queues.resolve(JSON.stringify([{ Name: 'Office', IsDefault: true }]));
+    await printing;
+    await tick();
+  };
+}
+
+for (const failed of [false, true]) {
+  const label = failed ? 'Windows timeout' : 'Windows print';
+  for (const action of ['clean', 'undo', 'edit']) {
+    const r = await setup('Win32');
+    if (action === 'undo') r.edit('A');
+    const finishPrint = await quickPrint(r);
+    if (action === 'undo') r.undo();
+    if (action === 'edit') r.edit('A');
+    await finishPrint(failed);
+    const dirty = action === 'edit';
+    check(results, label + ' preserves the user save point after ' + action,
+      !!r.printed === !failed && r.modified === dirty && r.history.UserSavedIndex === 0 &&
+      r.history.Have_Changes(undefined, true) === dirty);
+    if (dirty) r.undo();
+    r.edit('B');
+    r.undo();
+    await tick();
+    await r.bridge.run('_eoRequestClose(true)');
+    check(results, label + ' permits a clean close after another edit and undo - ' + action,
+      !r.modified && r.exits === 1 && r.disk === 'original');
+    r.stop();
+  }
+
+  for (const action of ['save', 'forced', 'cancel', 'edit']) {
+    const r = await setup('Win32');
+    r.edit('A');
+    const timer = installRecovery(r, action === 'forced');
+    let prompts = 0;
+    r.bridge.sandbox.__TAURI__.dialog.message = async (_, { buttons }) => {
+      if (!buttons?.yes) return;
+      prompts++;
+      r.editor._autoSaveInner();
+      return action === 'cancel' ? buttons.cancel : buttons.yes;
+    };
+    const finishPrint = await quickPrint(r);
+    const closing = r.bridge.run('_eoRequestClose(true)');
+    r.editor._autoSaveInner();
+    if (action === 'edit') {
+      r.edit('B');
+      r.editor._autoSaveInner();
+    }
+    await tick();
+    check(results, label + ' holds close during recovery - ' + action,
+      !prompts && !r.picks.length && !r.exits && r.modified);
+    await finishPrint(failed);
+    const saved = action === 'save' || action === 'forced';
+    if (r.picks.length) r.picks[0](target);
+    await closing;
+    await tick();
+    check(results, label + ' with recovery during close - ' + action,
+      prompts === Number(action !== 'edit') && r.recoveries === (action === 'edit' ? 2 : 1) &&
+      r.editor._autoSaveInner === timer && r.picks.length === Number(saved) &&
+      r.exits === Number(saved) && r.disk === (saved ? 'A' : 'original') && r.modified === !saved);
+    r.stop();
+  }
+}
+
+// Let the recovery timer tick while the native close dialog is up.
+for (const choice of ['yes', 'no', 'cancel', 'edit before discard', 'edit before save',
+  'undo then save', 'undo then discard', 'undo then cancel', 'undo then edit', 'dialog error']) {
+  const r = await setup();
+  r.edit('A');
+  const { editor, history, bridge } = r;
+  const forced = choice.startsWith('undo') || choice === 'dialog error';
+  const timer = installRecovery(r, forced);
+  let prompts = 0;
   bridge.sandbox.__TAURI__.dialog.message = async (_, { buttons }) => {
     prompts++;
     editor._autoSaveInner();
@@ -200,7 +277,7 @@ for (const choice of ['yes', 'no', 'cancel', 'edit before discard', 'edit before
   if (picked) r.picks[0](target);
   await tick();
   check(results, 'recovery during close - ' + choice,
-    prompts === 1 && recoveries === (choice === 'undo then edit' ? 2 : 1) &&
+    prompts === 1 && r.recoveries === (choice === 'undo then edit' ? 2 : 1) &&
     editor._autoSaveInner === timer && picked === Number(saved) &&
     r.exits === Number(shouldClose) && r.disk === (saved ? 'A' : 'original') &&
     (shouldClose || (r.modified && history.UserSavedIndex === 0)));
