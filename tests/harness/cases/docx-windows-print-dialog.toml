@@ -13,6 +13,12 @@ match_4 = '^unavailable=dialog;errors=1;busy=false$'
 match_5 = '^error=dialog;errors=1;busy=false$'
 match_6 = '^direct=direct:Harness virtual printer;errors=0;busy=false$'
 match_7 = '^quick=direct:Harness virtual printer;errors=0;busy=false$'
-match_8 = '^ipc=explicit-no-pdf$'
+match_8 = '^direct-cancel=direct:Harness virtual printer;errors=0;busy=false$'
+match_9 = '^quick-error=direct:Harness virtual printer;errors=1;busy=false$'
+match_10 = '^ipc=explicit-no-pdf$'
+match_11 = '^shortcut=panel;jobs=0$'
+match_12 = '^no-queues=lookup;errors=1;busy=false$'
+match_13 = '^timeout=lookup;errors=1;busy=false$'
+match_14 = '^retry=lookup,direct:Harness virtual printer;errors=0;busy=false$'
 expect = "state-as-expected"
 screenshot = "on-failure"

@@ -6,16 +6,34 @@ function (args, editor, win, need) {
   if (window.eoPrintProbe) return window.eoPrintProbe;
 
   var name = "Harness virtual printer";
-  var link = panel.btnPrintSystemDialog && panel.btnPrintSystemDialog[0];
-  if (!link || !link.getClientRects().length) {
-    app.getController("LeftMenu").leftMenu.showMenu("file:printpreview");
-    return ["opening"];
-  }
-
   var desktop = need(win, "AscDesktopEditor");
   var shell = window.AscDesktopEditor;
   var framePrint = desktop.Print;
   var shellPrint = shell.Print;
+  // Exercise the actual capture listener, not the function that it should
+  // call. A synthetic event does not cover the OS keyboard path.
+  if (!window.eoPrintKey) {
+    var issued = 0;
+    var key = new win.KeyboardEvent("keydown", {
+      bubbles: true, cancelable: true, key: "p", code: "KeyP", ctrlKey: true
+    });
+    var intercept = function () { issued++; };
+    try {
+      desktop.Print = shell.Print = intercept;
+      if (desktop.Print !== intercept || shell.Print !== intercept) throw Error("key guard");
+      win.document.dispatchEvent(key);
+    } finally {
+      desktop.Print = framePrint;
+      shell.Print = shellPrint;
+    }
+    if (!key.defaultPrevented || issued) {
+      window.eoPrintProbe = ["shortcut blocked=" + key.defaultPrevented + ";jobs=" + issued];
+      return window.eoPrintProbe;
+    }
+    window.eoPrintKey = true;
+  }
+  var link = panel.btnPrintSystemDialog && panel.btnPrintSystemDialog[0];
+  if (!link || !link.getClientRects().length) return ["waiting for print panel"];
   var combo = panel.cmbPrinter;
   var selected = combo.getSelectedRecord;
   var requests = [];
@@ -38,15 +56,28 @@ function (args, editor, win, need) {
     return window.eoPrintProbe;
   }
 
-  var lines = ["system-link=selected"];
+  var lines = ["shortcut=panel;jobs=0", "system-link=selected"];
   var dialogArgs;
   async function replay(label, options, outcome) {
     var calls = [];
     var failures = 0;
     async function record(cmd, params) {
-      if (cmd === "print_document") return;
-      if (cmd === "print_to_printer") calls.push("direct:" + params.printer);
-      else if (cmd === "print_with_system_dialog") {
+      if (cmd === "list_printers") {
+        calls.push("lookup");
+        if (outcome === "empty") return "[]";
+        if (outcome === "timeout") throw Error("lookup timed out");
+        return JSON.stringify([{ Name: "Other" }, { Name: name, IsDefault: true }]);
+      }
+      if (cmd === "print_document") {
+        if (outcome === "empty" || outcome === "timeout") calls.push("unexpected-pdf");
+        return;
+      }
+      if (cmd === "print_to_printer") {
+        calls.push("direct:" + params.printer);
+        if (outcome === "error") throw Error("printer failed");
+        return outcome || "ok";
+      }
+      if (cmd === "print_with_system_dialog") {
         dialogArgs = params;
         calls.push(params && params.requested ? "dialog" : "implicit");
         if (outcome === "error") throw Error("dialog failed");
@@ -67,6 +98,11 @@ function (args, editor, win, need) {
     }
     await replay("direct", { printer: name, usesystemdialog: false });
     await replay("quick", { printer: name, quickPrint: true });
+    await replay("direct-cancel", { printer: name }, "cancelled");
+    await replay("quick-error", { printer: name, quickPrint: true }, "error");
+    await replay("no-queues", { quickPrint: true }, "empty");
+    await replay("timeout", { quickPrint: true }, "timeout");
+    await replay("retry", { quickPrint: true });
     // Each case starts a fresh process. Only the recorder saw print_document,
     // so Rust has no PDF to display or spool. Verify the actual IPC argument
     // reaches the explicit-request gate, without opening the native dialog.
