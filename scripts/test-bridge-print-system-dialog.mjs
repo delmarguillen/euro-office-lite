@@ -173,4 +173,13 @@ for (const [chosen, later, expected] of [
   test.bridge.stopTimers();
 }
 
+for (const printer of [null, '']) {
+  const test = await printingBridge('unavailable', 'ok', 'Win32');
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer, usesystemdialog: false } }));
+  check(results, 'a Windows panel with no destination stops before conversion (' + JSON.stringify(printer) + ')',
+    !test.calls.length && test.errors.length === 1 && !desktop._isPrinting, test.calls.join());
+  test.bridge.stopTimers();
+}
+
 finish(results);
