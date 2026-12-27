@@ -1634,7 +1634,7 @@ function _eoWithAllSheets(args, printType, ignorePrintArea) {
 
 // What the print panel picked. sdkjs leaves it in the editor window for the
 // native print of the desktop app to read (_printDesktop in cell/api.js). It
-// is taken out as it is read: Ctrl+P prints without the panel and must not
+// is taken out as it is read: printing without the panel must not
 // print what an earlier panel picked. The quick print leaves a choice there
 // too, but nobody picked it: it counts as no choice.
 function _eoTakePrintPanelChoice(ref) {
@@ -1654,7 +1654,7 @@ function _eoIsQuickPrint(picked) {
   return !!nativeOptions && nativeOptions.quickPrint === true;
 }
 
-// A spreadsheet printed without the panel (Ctrl+P, the quick print) prints
+// A spreadsheet printed without the panel (such as quick print) prints
 // every visible sheet, each within its print area.
 function _eoWithSheetsOfPrintPanel(args, picked) {
   if (!picked) return _eoWithAllSheets(args, EO_PRINT_ENTIRE_WORKBOOK, false);
@@ -2785,6 +2785,44 @@ var _eoPrintRunning = null;
 var _eoSavesWaitingForPrint = 0;
 // Whether the print that runs has already refused another one with a notice.
 var _eoPrintBusyTold = false;
+
+// Both the shell and the editor frame capture the shortcut. On Windows the
+// desktop message follows the Print icon through Main.onPrint and its guards.
+function _eoPrintShortcut(e, frame) {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey) return;
+  if (!_isWindows) {
+    if (e.key !== 'p') return;
+    e.preventDefault();
+    e.stopPropagation();
+    window.AscDesktopEditor.Print();
+    return;
+  }
+  if (!e.ctrlKey || e.altKey || e.metaKey || String(e.key).toLowerCase() !== 'p') return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.repeat) return;
+  var win = frame || _getEditor().ew;
+  if (win && typeof win.on_native_message === 'function') win.on_native_message('file:print');
+}
+window._eoPrintShortcut = _eoPrintShortcut;
+
+function _eoWindowsPrinters(raw) {
+  var rows = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!Array.isArray(rows)) throw new Error('Invalid printer list');
+  var list = [];
+  var current = null;
+  rows.forEach(function(row) {
+    if (!row || typeof row.Name !== 'string' || !row.Name) throw new Error('Invalid printer name');
+    list.push({
+      name: row.Name,
+      color_supported: !!row.ColorSupported,
+      duplex_supported: !!row.DuplexSupported
+    });
+    if (row.IsDefault === true) current = row.Name;
+  });
+  return { current: current, list: list };
+}
+window._eoWindowsPrinters = _eoWindowsPrinters;
 
 function _eoBeginPrint() {
   var print = {};
@@ -5127,12 +5165,14 @@ window.AscDesktopEditor = {
   Print: async function(optionsJson) {
     var printerName = window.AscDesktopEditor._pendingPrinter;
     var systemDialog = false;
+    var quick = false;
     if (optionsJson) {
       try {
         var parsed = JSON.parse(optionsJson);
         if (parsed.nativeOptions) {
           // The system link also carries the printer selected in the panel.
           systemDialog = _isWindows && parsed.nativeOptions.usesystemdialog === true;
+          quick = parsed.nativeOptions.quickPrint === true;
           if (parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
         }
       } catch(e) {}
@@ -5161,6 +5201,17 @@ window.AscDesktopEditor = {
         if (_getEditor().editor !== ref.editor) return;
         wasModified = _eoUnsavedChanges;
       }
+      if (_isWindows && quick && !printerName && !systemDialog) {
+        var queues = window._eoWindowsPrinters(await invoke('list_printers'));
+        if (_getEditor().editor !== ref.editor) return;
+        printerName = ref.ew._eoChosenPrinter || queues.current;
+        if (!queues.list.some(function(row) { return row.name === printerName; })) {
+          throw new Error('No available printer for quick print');
+        }
+      }
+      // A failed exit from Final or Original can leave a partially undone
+      // document. Never serialize that intermediate state for printing.
+      if (ref.editor.__eoReviewViewNotLeft) throw new Error('Review view exit failed');
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.

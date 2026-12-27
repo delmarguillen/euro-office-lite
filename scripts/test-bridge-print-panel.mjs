@@ -36,7 +36,7 @@ const hookBlock = between(
 async function patchedBridge(platform, printers) {
   const bridge = await loadBridge({
     platform,
-    invoke: { list_printers: () => JSON.stringify(printers || []) },
+    invoke: { list_printers: typeof printers === 'function' ? printers : () => JSON.stringify(printers || []) },
   });
   const intervals = new Set();
   bridge.sandbox.setInterval = (fn, ms) => {
@@ -201,6 +201,121 @@ for (const [nameSpace, pathname] of editors) {
   check(results, nameSpace + ' on Windows: Print still waits for a printer',
     frame.buttons().every((button) => button.disabled === true));
   bridge.stop();
+}
+
+// File > Print shows the view directly. A new show supersedes any old
+// request, including a late failure. This is the same view as the icon uses.
+for (const [nameSpace, pathname] of editors) {
+  const requests = [];
+  const bridge = await patchedBridge('Win32', () => new Promise((resolve, reject) => {
+    requests.push({ resolve, reject });
+  }));
+  const frame = editorFrame(bridge, 'Win32', nameSpace, pathname);
+  const print = frame.win[nameSpace].getController('Print');
+  const state = print._state = { printersList: [], currentPrinter: null };
+  const handlers = [];
+  const combo = frame.view.cmbPrinter = {
+    on(name, fn) { if (name === 'selected') handlers.push(fn); },
+    current: null,
+    clearSelection() { this.current = null; },
+    setRawValue(text) { this.text = text; },
+    itemsTemplate(data) { return data.items.map((item) => item.value).join('|'); },
+    select(sender, value) {
+      this.current = value;
+      this.text = value;
+      frame.buttons().forEach((button) => button.setDisabled(false));
+      handlers.forEach((fn) => fn(sender, { value }));
+    },
+  };
+  frame.win.on_native_message = (command, param) => {
+    if (command !== 'printer:config') throw new Error(command);
+    const config = JSON.parse(param);
+    // The upstream controller appends queues. Its combo preserves the old
+    // selection and the programmatic event's sender is the view.
+    state.printersList.push(...config.printers);
+    state.currentPrinter = config.current_printer || state.currentPrinter;
+    if (!combo.current && state.currentPrinter) combo.select(frame.view, state.currentPrinter);
+  };
+  bridge.sandbox._patchPrintPanel(frame.win);
+  await sleep(300);
+  frame.leftMenu.showMenu('file');
+  frame.view.show();
+  const label = nameSpace + ' Windows ';
+  check(results, label + 'cold File > Print requests the list once', requests.length === 1);
+  if (requests.length !== 1) { bridge.stop(); continue; }
+  requests[0].resolve(JSON.stringify([{ Name: 'First' }, { Name: 'Default', IsDefault: true }]));
+  await sleep(0);
+  check(results, label + 'uses the second queue without recording it as a user choice',
+    combo.current === 'Default' && !frame.win._eoChosenPrinter);
+  frame.leftMenu.showMenu('file:printpreview');
+  frame.view.show();
+  check(results, label + 'one request per show and one selection listener',
+    requests.length === 3 && handlers.length === 1);
+  if (requests.length !== 3) { bridge.stop(); continue; }
+  check(results, label + 'old destination cannot be used during refresh',
+    combo.current === null && combo.text === '' && frame.buttons().every((button) => button.disabled));
+  combo.select(combo, 'First');
+  check(results, label + 'manual choice waits for verification',
+    combo.current === 'First' && frame.buttons().every((button) => button.disabled));
+  requests[2].resolve(JSON.stringify([{ Name: 'First' }, { Name: 'New', IsDefault: true }]));
+  await sleep(0);
+  requests[1].reject(new Error('Stale reply'));
+  await sleep(0);
+  check(results, label + 'late result preserves a manual selection and replaces the old snapshot',
+    combo.current === 'First' && frame.buttons().every((button) => !button.disabled) &&
+    state.printersList.map((p) => p.name).join() === 'First,New');
+  frame.view.show();
+  requests[3].resolve(JSON.stringify([{ Name: 'New', IsDefault: true }]));
+  await sleep(0);
+  check(results, label + 'a removed choice never redirects to a different printer',
+    combo.current === null && combo.text === '' && state.currentPrinter === null &&
+    frame.buttons().every((button) => button.disabled));
+  frame.view.show();
+  requests[4].reject(new Error('Lookup timed out'));
+  await sleep(0);
+  check(results, label + 'failure clears the list', state.printersList.length === 0);
+  frame.view.show();
+  requests[5].resolve('[]');
+  await sleep(0);
+  check(results, label + 'empty list leaves printing disabled',
+    state.printersList.length === 0 && frame.buttons().every((button) => button.disabled));
+  frame.view.show();
+  requests[6].resolve(JSON.stringify([{ Name: 'First' }]));
+  await sleep(0);
+  check(results, label + 'retry can restore the exact choice', combo.current === 'First');
+  const item = { value: 'A "B" & <C>' };
+  check(results, label + 'template escapes the attribute without changing the queue name',
+    combo.itemsTemplate({ items: [item] }) === 'A &quot;B&quot; &amp; &lt;C&gt;' && item.value === 'A "B" & <C>');
+  bridge.stop();
+}
+
+check(results, 'both the frame and the shell route the print shortcut through the bridge',
+  source.includes('window._eoPrintShortcut(e, win);') && source.includes('window._eoPrintShortcut(e);'));
+for (const platform of ['Win32', 'Linux x86_64', 'MacIntel']) {
+  const bridge = await loadBridge({ platform });
+  const issued = [];
+  const win = { Asc: { editor: {} }, on_native_message: (cmd) => issued.push(cmd) };
+  bridge.sandbox.AscDesktopEditor._editorWindow = win;
+  bridge.sandbox.AscDesktopEditor.Print = () => issued.push('direct');
+  function shortcut(frame, init = {}) {
+    const event = {
+      key: 'p', ctrlKey: platform !== 'MacIntel', metaKey: platform === 'MacIntel',
+      preventDefault() { this.prevented = true; },
+      stopPropagation() { this.stopped = true; },
+      stopImmediatePropagation() { this.stopped = true; },
+      ...init,
+    };
+    bridge.sandbox._eoPrintShortcut?.(event, frame);
+    return event.prevented && event.stopped;
+  }
+  const first = shortcut(win);
+  const second = shortcut(undefined);
+  shortcut(win, { shiftKey: true });
+  if (platform === 'Win32') shortcut(win, { repeat: true });
+  check(results, platform + ' routes each shortcut once and leaves modified shortcuts alone',
+    first && second && issued.join() === (platform === 'Win32' ? 'file:print,file:print' : 'direct,direct'),
+    issued.join());
+  bridge.stopTimers();
 }
 
 // macOS: nothing changes.
