@@ -27,20 +27,23 @@ async function settleAll() {
 
 // A bridge with report.docx open and a print whose dialog is open: `dialog`
 // closes it, with the answer of the backend or with its error.
-async function printing({ modified }) {
+async function printing({ modified, windowsQuick = false }) {
   const backend = { modified: false, savesPending: 0 };
   const commands = [];
   const errors = [];
   const dialog = deferred();
   const record = (command, answer) => () => { commands.push(command); return answer; };
   const bridge = await loadBridge({
+    platform: windowsQuick ? 'Win32' : 'Linux x86_64',
     invoke: {
       set_document_modified: ({ modified }) => { backend.modified = modified; },
       set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
+      list_printers: record('list_printers', dialog.promise),
       print_with_system_dialog: record('print_with_system_dialog', dialog.promise),
       current_document: () => ({ token: 'tok-current', name: 'report.docx' }),
+      force_close: record('force_close', 'ok'),
       save_file: record('save_file', 'ok'),
       pick_save_target: record('pick_save_target', null),
     },
@@ -57,7 +60,7 @@ async function printing({ modified }) {
   editor._editorWindow = editorWindow;
   editor._currentDocType = 'word';
   if (modified) editor.onDocumentModifiedChanged(true);
-  bridge.run('AscDesktopEditor.Print()');
+  editor.Print(windowsQuick ? JSON.stringify({ nativeOptions: { quickPrint: true } }) : undefined);
   await settleAll();
   const backendUnsaved = () => backend.modified || backend.savesPending > 0;
   const pageUnsaved = () => !!bridge.run('_eoHasUnsavedChanges()');
@@ -150,6 +153,44 @@ function checkSaved(run, when) {
   check(results, 'a print alone: sdkjs is told that it ended',
     run.editorWindow.endSaveCalls.join() === '0', 'end save ' + run.editorWindow.endSaveCalls.join());
   checkStillUnsaved(run, 'a print alone');
+  run.bridge.stopTimers();
+}
+
+// A Windows queue timeout must finish a waiting save without ever sending a job.
+for (const saveAs of [false, true]) {
+  const run = await printing({ modified: true, windowsQuick: true });
+  await pressSave(run, saveAs ? 'saveas=true;' : '');
+  check(results, 'Windows save waits for discovery without serializing the print',
+    run.commands.join() === 'list_printers', run.commands.join());
+  if (run.commands.includes('list_printers')) run.dialog.reject(new Error('Printer lookup timed out'));
+  else run.dialog.resolve('cancelled');
+  await settleAll();
+  check(results, 'Windows timeout releases ' + (saveAs ? 'Save As' : 'Save'),
+    run.commands.includes(saveAs ? 'pick_save_target' : 'save_file') &&
+    !run.commands.includes('print_document') && !run.editor._isPrinting &&
+    run.backend.savesPending === 0 && run.errors.length === 1, run.commands.join());
+  run.bridge.stopTimers();
+}
+
+// Closing with unsaved edits while quick print is waiting for Windows.
+{
+  const run = await printing({ modified: true, windowsQuick: true });
+  run.editorWindow.Asc.editor.asc_Save = () => { pressSave(run); };
+  run.bridge.sandbox.__TAURI__.dialog.message = async (text, options) => {
+    if (options?.buttons?.yes) return options.buttons.yes;
+    run.errors.push(text);
+  };
+  const closing = run.bridge.run('_eoRequestClose(true)');
+  await settleAll();
+  check(results, 'close waits for printer discovery with edits protected',
+    run.commands.join() === 'list_printers' && run.backendUnsaved(), run.commands.join());
+  if (run.commands.includes('list_printers')) run.dialog.reject(new Error('Printer lookup timed out'));
+  else run.dialog.resolve('cancelled');
+  await closing;
+  await settleAll();
+  check(results, 'close saves exactly once before closing after a Windows lookup failure',
+    run.commands.join() === 'list_printers,write_editor_bin,save_file,force_close' &&
+    !run.editor._isPrinting && !run.backendUnsaved() && run.errors.length === 1, run.commands.join());
   run.bridge.stopTimers();
 }
 

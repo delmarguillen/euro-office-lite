@@ -10,7 +10,8 @@ const results = [];
 // A bridge with a document open, whose backend answers the dialog command
 // with `dialogAnswer` and the viewer command with `viewerAnswer` (a string, or
 // a function that throws).
-async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform) {
+async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform, printers = []) {
+  const sent = [];
   const calls = [];
   const record = (command, answer) => (args) => {
     calls.push(command);
@@ -21,7 +22,8 @@ async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform) {
     invoke: {
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
-      print_to_printer: record('print_to_printer', 'ok'),
+      list_printers: record('list_printers', typeof printers === 'function' ? printers : JSON.stringify(printers)),
+      print_to_printer: record('print_to_printer', ({ printer }) => { sent.push(printer); return 'ok'; }),
       print_with_system_dialog: record('print_with_system_dialog', dialogAnswer),
       open_pdf_viewer: record('open_pdf_viewer', viewerAnswer),
     },
@@ -36,7 +38,7 @@ async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform) {
     DesktopOfflineAppDocumentEndSave(code) { this.endSaveCalls.push(code); },
   };
   bridge.sandbox.AscDesktopEditor._editorWindow = editorWindow;
-  return { bridge, calls, errors, editorWindow };
+  return { bridge, calls, errors, editorWindow, sent };
 }
 
 function afterThePdf(calls) {
@@ -114,6 +116,60 @@ for (const outcome of ['printed', 'cancelled', 'unavailable', 'error']) {
     check(results, 'Windows named printer still works after ' + outcome + ' ' + JSON.stringify(mode),
       afterThePdf(test.calls) === 'print_to_printer', test.calls.join(','));
   }
+  test.bridge.stopTimers();
+}
+
+const quick = JSON.stringify({ nativeOptions: { quickPrint: true } });
+const second = [{ Name: 'First' }, { Name: 'Second', IsDefault: true }];
+for (const [label, rows, chosen, expected] of [
+  ['default is second', second, null, 'Second'],
+  ['explicit selection wins', second, 'First', 'First'],
+  ['removed explicit selection', second, 'Removed', null],
+  ['no queues', [], null, null],
+  ['no default', [{ Name: 'Only' }], null, null],
+  ['lookup failed', () => { throw new Error('Offline'); }, null, null],
+]) {
+  const test = await printingBridge('unavailable', 'ok', 'Win32', rows);
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  test.editorWindow._eoChosenPrinter = chosen;
+  await desktop.Print(quick);
+  const expectedCalls = expected
+    ? 'list_printers,write_editor_bin,print_document,print_to_printer'
+    : 'list_printers';
+  check(results, 'Windows quick print with no name: ' + label,
+    test.calls.join() === expectedCalls && test.sent.join() === (expected || '') &&
+    test.errors.length === Number(!expected) && !desktop._isPrinting, test.calls.join());
+  test.bridge.stopTimers();
+}
+
+for (const [chosen, later, expected] of [
+  [null, 'First', 'Second'],
+  ['First', 'Second', 'First'],
+  ['Removed', 'Second', null],
+]) {
+  let release;
+  const test = await printingBridge('unavailable', 'ok', 'Win32', () => new Promise((resolve) => {
+    release = resolve;
+  }));
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  test.editorWindow._eoChosenPrinter = chosen;
+  const pending = desktop.Print(quick);
+  test.editorWindow._eoChosenPrinter = later;
+  release?.(JSON.stringify(second));
+  await pending;
+  check(results, 'changing the panel does not redirect a pending job from ' + (chosen || 'default'),
+    test.sent.join() === (expected || '') && test.errors.length === Number(!expected) &&
+    test.editorWindow._eoChosenPrinter === later && !desktop._isPrinting, test.sent.join());
+  test.bridge.stopTimers();
+}
+
+{
+  const test = await printingBridge('printed', 'ok', 'Win32', second);
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  test.editorWindow.Asc.editor.__eoReviewViewNotLeft = true;
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'First' } }));
+  check(results, 'a failed review exit blocks serialization and dispatch',
+    test.calls.length === 0 && test.errors.length === 1 && !desktop._isPrinting, test.calls.join());
   test.bridge.stopTimers();
 }
 
