@@ -163,9 +163,14 @@ function installRecovery(r, forced) {
   editor._onSaveCallback = function() {
     if (this.IsUserSave) return onSave.call(this);
     r.recoveries++;
-    const items = history.Points[history.Index].Items;
-    if (items[0]?.description) items.shift();
-    items.unshift({ description: true });
+    // Send_Changes describes only points after the recovery index.
+    // Undoing a recovered edit trims the batch without changing older points.
+    const first = history.SavedIndex === null ? 0 : history.SavedIndex + 1;
+    for (let i = first; i <= history.Index; i++) {
+      const items = history.Points[i].Items;
+      if (items[0]?.description) items.shift();
+      items.unshift({ description: true });
+    }
     history.Reset_SavedIndex(false);
     this.UpdateInterfaceState();
     this.canSave = true;
@@ -204,6 +209,30 @@ for (const failed of [false, true]) {
     await r.bridge.run('_eoRequestClose(true)');
     check(results, label + ' permits a clean close after another edit and undo - ' + action,
       !r.modified && r.exits === 1 && r.disk === 'original');
+    r.stop();
+  }
+
+  for (const editAgain of [false, true]) {
+    const r = await setup('Win32');
+    installRecovery(r, false);
+    r.edit('A');
+    r.editor._autoSaveInner();
+    const finishPrint = await quickPrint(r);
+    r.undo();
+    await tick();
+    let prompts = 0;
+    r.bridge.sandbox.__TAURI__.dialog.message = async (_, { buttons }) => {
+      if (buttons?.yes) prompts++;
+      return buttons?.cancel;
+    };
+    const closing = r.bridge.run('_eoRequestClose(true)');
+    r.editor._autoSaveInner();
+    if (editAgain) r.edit('B');
+    await finishPrint(failed);
+    await closing;
+    check(results, label + ' after undoing a recovered edit' + (editAgain ? ' then editing' : ''),
+      r.recoveries === 2 && r.history.SavedIndex === 0 && r.history.UserSavedIndex === 0 &&
+      !prompts && r.exits === Number(!editAgain) && r.modified === editAgain && r.disk === 'original');
     r.stop();
   }
 
