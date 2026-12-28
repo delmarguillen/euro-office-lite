@@ -9,8 +9,16 @@ run(`
   editor.WordControl.m_oLogicDocument = presentation;
   editor.getLogicDocument = editor.private_GetLogicDocument;
   presentation.DrawingDocument.UpdateThumbnailsAttack = function () {};
-  editor.sync_AddComment = function () {};
-  editor.sync_RemoveComment = function () {};
+  const visible = new Map();
+  const events = [];
+  editor.sync_AddComment = function (id, data) {
+    visible.set(id, data.m_sText);
+    events.push(['add', id]);
+  };
+  editor.sync_RemoveComment = function (id) {
+    visible.delete(id);
+    events.push(['remove', id]);
+  };
   for (let i = 0; i < 5; ++i) {
     editor.WordControl.GoToPage(i - 1);
     presentation.addNextSlide(0);
@@ -22,6 +30,7 @@ run(`
   const comment = new AscCommon.CComment(target.slideComments, data);
   comment.setPosition(10, 10);
   target.slideComments.addComment(comment);
+  visible.set(comment.Get_Id(), data.m_sText);
 
   function rectangle(slide, group) {
     const track = new AscFormat.NewShapeTrack('rect', 0, 0, AscFormat.GetDefaultTheme(), null, null, null, 0);
@@ -82,18 +91,26 @@ run(`
     });
   }
 
-  function savedTarget() {
+  function savedTarget(drawing = shape) {
     const writer = new AscCommon.CBinaryFileWriter();
     let targetFile = null;
     writer._WriteString2 = function (type, value) {
       if (type === 0) targetFile = value;
     };
-    writer.Write_Hyperlink2(shape.getCNvProps().hlinkClick);
+    writer.Write_Hyperlink2(drawing.getCNvProps().hlinkClick);
     return targetFile;
   }
 
   function links() {
     return [shape.getCNvProps().hlinkClick.id, hyperlink.GetValue()];
+  }
+
+  function copiedLinks() {
+    const a = presentation.Slides[0].cSld.spTree.find(s => s.getCNvProps().hlinkClick);
+    const e = presentation.Slides[1].cSld.spTree.find(s => s.getDocContent() &&
+      s.getDocContent().Content[0].Content.some(i => i instanceof AscCommonWord.ParaHyperlink));
+    const item = e.getDocContent().Content[0].Content.find(i => i instanceof AscCommonWord.ParaHyperlink);
+    return [a !== shape, item !== hyperlink, a.getCNvProps().hlinkClick.id, item.GetValue(), savedTarget(a)];
   }
 `);
 
@@ -111,8 +128,12 @@ function check(step, expected) {
 
 same('table link outside active cell', run('table.CurCell === table.Content[0].Get_Cell(0)'), true);
 check('original', 'ABCDE');
+const commentId = run('comment.Get_Id()');
+run('events.length = 0');
 run('presentation.shiftSlides(3, [1], false)');
 check('drag B after C', 'ACBDE');
+same('refresh the comment once', run('events'), [['remove', commentId], ['add', commentId]]);
+same('comment visible after drag', run('Array.from(visible)'), [[commentId, 'Review B']]);
 run('presentation.Document_Undo()');
 check('undo', 'ABCDE');
 run('presentation.Document_Redo()');
@@ -128,6 +149,21 @@ run('presentation.shiftSlides(0, [1], true)');
 check('copy B before A', '*ABCDE');
 run('presentation.Document_Undo()');
 check('undo copy', 'ABCDE');
+
+function checkCopiedLinks(step) {
+  const target = 'ppaction://hlinksldjumpslide3';
+  same(step + ' order', run('order()'), '**ABCDE');
+  same(step + ' original links', run('links()'), [target, target]);
+  same(step + ' copied links', run('copiedLinks()'), [true, true, target, target, 'slide4.xml']);
+}
+
+run('presentation.shiftSlides(0, [0, 4], true)');
+checkCopiedLinks('copy A and E before A');
+run('presentation.Document_Undo()');
+check('undo copy with links', 'ABCDE');
+run('presentation.Document_Redo()');
+checkCopiedLinks('redo copy with links');
+run('presentation.Document_Undo()');
 run('presentation.deleteSlides([slides[0]])');
 same('deleting A shifts the target of the text link', run('hyperlink.GetValue()'), 'ppaction://hlinksldjumpslide0');
 run('presentation.Document_Undo()');
@@ -158,7 +194,9 @@ function checkMoveCommand(command, expected) {
 
 checkMoveCommand('presentation.moveSelectedSlidesToStart()', 'BACDE');
 checkMoveCommand('presentation.moveSelectedSlidesToEnd()', 'ACDEB');
+same('visible before deletion', run('visible.has(comment.Get_Id())'), true);
 run('presentation.deleteSlides([target])');
+same('hidden after deletion', run('visible.has(comment.Get_Id())'), false);
 same('intentional deletion', run('order()'), 'ACDE');
 same('removed comment', run('target.slideComments.comments.length'), 0);
 run('presentation.Document_Undo()');
