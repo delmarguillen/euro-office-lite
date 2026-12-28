@@ -23,13 +23,14 @@ run(`
   comment.setPosition(10, 10);
   target.slideComments.addComment(comment);
 
-  function rectangle(slide) {
+  function rectangle(slide, group) {
     const track = new AscFormat.NewShapeTrack('rect', 0, 0, AscFormat.GetDefaultTheme(), null, null, null, 0);
     track.track({}, 40, 40);
     const shape = track.getShape(false, AscTest.DrawingDocument, null);
     shape.setBDeleted(false);
     shape.setParent(slide);
-    slide.addToSpTreeToPos(slide.cSld.spTree.length, shape);
+    if (group) group.addToSpTree(0, shape);
+    else slide.addToSpTreeToPos(slide.cSld.spTree.length, shape);
     return shape;
   }
 
@@ -40,13 +41,30 @@ run(`
   shape.getCNvProps().setHlinkClick(link);
   const text = rectangle(slides[4]);
   if (!text.getDocContent()) text.createTextBody();
-  const paragraph = text.getDocContent().Content[0];
-  const hyperlink = new AscCommonWord.ParaHyperlink();
-  const label = new AscCommonWord.ParaRun(paragraph, false);
-  label.AddText('Go to B');
-  hyperlink.AddToContent(0, label);
-  paragraph.AddToContent(0, hyperlink);
-  hyperlink.SetValue(jump + 1);
+  function textLink(paragraph) {
+    const item = new AscCommonWord.ParaHyperlink();
+    const label = new AscCommonWord.ParaRun(paragraph, false);
+    label.AddText('Go to B');
+    item.AddToContent(0, label);
+    paragraph.AddToContent(0, item);
+    item.SetValue(jump + 1);
+    return item;
+  }
+  const hyperlink = textLink(text.getDocContent().Content[0]);
+  const group = new AscFormat.CGroupShape();
+  group.setParent(slides[3]);
+  group.setBDeleted(false);
+  slides[3].addToSpTreeToPos(0, group);
+  const inner = new AscFormat.CGroupShape();
+  inner.setBDeleted(false);
+  group.addToSpTree(0, inner);
+  const nested = rectangle(slides[3], inner);
+  nested.getCNvProps().setHlinkClick(link.createDuplicate());
+  const frame = presentation.Create_TableGraphicFrame(2, 1, slides[3], null, 100, 20, 0, 0);
+  slides[3].addToSpTreeToPos(1, frame);
+  const table = frame.graphicObject;
+  const cell = table.Content[0].Get_Cell(1);
+  const inTable = textLink(cell.Content.Content[0]);
   AscCommon.History.Clear();
 
   function order() {
@@ -86,9 +104,12 @@ function check(step, expected) {
   same(step + ' comments for the writer', run('comments()'), comments);
   const link = 'ppaction://hlinksldjumpslide' + expected.indexOf('B');
   same(step + ' shape and text links', run('links()'), [link, link]);
+  same(step + ' nested group link', run('nested.getCNvProps().hlinkClick.id'), link);
+  same(step + ' table link', run('inTable.GetValue()'), link);
   same(step + ' serialized target', run('savedTarget()'), 'slide' + (expected.indexOf('B') + 1) + '.xml');
 }
 
+same('table link outside active cell', run('table.CurCell === table.Content[0].Get_Cell(0)'), true);
 check('original', 'ABCDE');
 run('presentation.shiftSlides(3, [1], false)');
 check('drag B after C', 'ACBDE');
@@ -116,12 +137,27 @@ run('presentation.addNextSlide(0)');
 same('inserting a slide before B', run('links()'), Array(2).fill('ppaction://hlinksldjumpslide2'));
 run('presentation.Document_Undo()');
 check('undo insertion', 'ABCDE');
-run('AscCommon.History.Create_NewPoint(AscDFH.historydescription_Presentation_MoveSlidesToStart)');
-run('presentation.moveSlides([1], 0)');
-run('presentation.Recalculate()');
-check('move to start', 'BACDE');
-run('presentation.Document_Undo()');
-check('undo move to start', 'ABCDE');
+
+function checkMoveCommand(command, expected) {
+  run('editor.WordControl.GoToPage(1)');
+  run(command);
+  check(command, expected);
+  // A later action must not own the link rewrites from the move.
+  run('editor.WordControl.GoToPage(4)');
+  run('presentation.addNextSlide(0)');
+  same('append after ' + command, run('order()'), expected + '*');
+  same('links after append', run('links()'), Array(2).fill('ppaction://hlinksldjumpslide' + expected.indexOf('B')));
+  run('presentation.Document_Undo()');
+  check('undo append after ' + command, expected);
+  run('presentation.Document_Undo()');
+  check('undo ' + command, 'ABCDE');
+  run('presentation.Document_Redo()');
+  check('redo ' + command, expected);
+  run('presentation.Document_Undo()');
+}
+
+checkMoveCommand('presentation.moveSelectedSlidesToStart()', 'BACDE');
+checkMoveCommand('presentation.moveSelectedSlidesToEnd()', 'ACDEB');
 run('presentation.deleteSlides([target])');
 same('intentional deletion', run('order()'), 'ACDE');
 same('removed comment', run('target.slideComments.comments.length'), 0);
