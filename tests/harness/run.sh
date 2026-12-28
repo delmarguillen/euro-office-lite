@@ -1788,6 +1788,11 @@ observe_open_document() {
     probe_document "$pid" "$(dirname "$doc")"
     return
   fi
+  if [ "$action" = pptx-move-save ]; then
+    . "$HERE/pptx-move.sh" || return 1
+    slide_move_save "$pid" "$doc" "$source" "$sha_before" "$log_file"
+    return
+  fi
   if [ "$action" = layout-on-reopen ]; then
     probe_layout_on_reopen "$pid" "$doc" "$sha_before"
     return
@@ -1872,7 +1877,7 @@ record_skipped() {
 
 run_case() {
   local name=$1 started=$SECONDS expected dir source doc sha_before pid state ok shot="" reason
-  local launch_file app_log profile="" layout_first_closed=false
+  local launch_file app_log profile="" layout_first_closed=false profile_saved_hash=""
   OBSERVED=""
   DETAIL=""
   RESTARTED_PID=""
@@ -1913,7 +1918,8 @@ run_case() {
   # Only a case that needs it starts the app with its inspector open.
   LAUNCH_ENV=()
   wants_inspector && mapfile -t LAUNCH_ENV < <(inspector_env)
-  if [[ $(case_value action) = layout-on-reopen || $(case_value action) = layout-live ]]; then
+  if [[ $(case_value action) = layout-on-reopen || $(case_value action) = layout-live ||
+        $(case_value action) = pptx-move-save ]]; then
     if [ "$HARNESS_PLATFORM" != linux ] || ! profile=$(mktemp -d "${TMPDIR:-/tmp}/eol-layout.XXXXXXXX"); then
       OBSERVED=layout-profile-unavailable
       record_case "$name" false "$expected" "" $(( SECONDS - started ))
@@ -2000,7 +2006,11 @@ run_case() {
     put_back_user_files "$dir"
   fi
   if [ -n "$profile" ]; then
-    if file_changed "$doc" "$sha_before"; then
+    # A layout probe never writes. The slide drag writes once before reopening.
+    if [ "$(case_value action)" = pptx-move-save ] && [ "$ok" = true ] && file_changed "$doc" "$profile_saved_hash"; then
+      OBSERVED=slide-file-changed
+      ok=false
+    elif [ "$(case_value action)" != pptx-move-save ] && file_changed "$doc" "$sha_before"; then
       OBSERVED=layout-file-changed
       ok=false
     elif [ "$ok" = true ] && [ "${closed:-}" != closed ]; then

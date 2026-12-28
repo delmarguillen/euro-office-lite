@@ -336,6 +336,7 @@ wants_inspector_for() { ( . "$HARNESS/run.sh"; read_case "$HARNESS/cases/$1.toml
 test_presentation_edits_start_with_the_inspector() {
   wants_inspector_for odp-open || return 1
   wants_inspector_for pptx-edit-save || return 1
+  wants_inspector_for pptx-move-save || return 1
   wants_inspector_for docx-toc-fields || return 1
   ! wants_inspector_for potx-open || return 1
   ! wants_inspector_for docx-edit-save
@@ -1071,6 +1072,7 @@ check_with node "the Got it of the tip of a presentation is pressed" test_tip_cl
 check_with node "no tip, or a tip with another button: nothing pressed, and said" test_no_tip_or_another_button
 check "a document that is not a presentation is not asked for the tip" test_no_tip_outside_a_presentation
 check "the cases that edit a presentation start with the inspector" test_presentation_edits_start_with_the_inspector
+check "PPTX slide move: independent comment and link controls" python3 "$HARNESS/test_pptx_move.py"
 check_with node "a probe on a page without what it reads says what is missing" test_probe_names_what_is_missing
 check_with node "fonts.js: families, picks and drawn" test_fonts_probe
 check_with "pdffonts mutool pdftotext" "the state of a PDF: fonts, glyph 0 and text" test_pdf_state
