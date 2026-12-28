@@ -12,6 +12,8 @@ const results = [];
 // a function that throws).
 async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform, printers = []) {
   const sent = [];
+  const jobs = [];
+  const dialogs = [];
   const calls = [];
   const record = (command, answer) => (args) => {
     calls.push(command);
@@ -23,8 +25,15 @@ async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform, print
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
       list_printers: record('list_printers', typeof printers === 'function' ? printers : JSON.stringify(printers)),
-      print_to_printer: record('print_to_printer', ({ printer }) => { sent.push(printer); return 'ok'; }),
-      print_with_system_dialog: record('print_with_system_dialog', dialogAnswer),
+      print_to_printer: record('print_to_printer', (args) => {
+        jobs.push(args);
+        sent.push(args.printer);
+        return 'ok';
+      }),
+      print_with_system_dialog: record('print_with_system_dialog', (args) => {
+        dialogs.push(args);
+        return typeof dialogAnswer === 'function' ? dialogAnswer(args) : dialogAnswer;
+      }),
       open_pdf_viewer: record('open_pdf_viewer', viewerAnswer),
     },
   });
@@ -38,7 +47,7 @@ async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform, print
     DesktopOfflineAppDocumentEndSave(code) { this.endSaveCalls.push(code); },
   };
   bridge.sandbox.AscDesktopEditor._editorWindow = editorWindow;
-  return { bridge, calls, errors, editorWindow, sent };
+  return { bridge, calls, errors, editorWindow, sent, jobs, dialogs };
 }
 
 function afterThePdf(calls) {
@@ -179,6 +188,54 @@ for (const printer of [null, '']) {
   await desktop.Print(JSON.stringify({ nativeOptions: { printer, usesystemdialog: false } }));
   check(results, 'a Windows panel with no destination stops before conversion (' + JSON.stringify(printer) + ')',
     !test.calls.length && test.errors.length === 1 && !desktop._isPrinting, test.calls.join());
+  test.bridge.stopTimers();
+}
+
+// The direct Windows panel is the only route that forwards its copy count.
+// Every valid request still creates exactly one PDF and one print job.
+for (const [label, options, count, docType, platform] of [
+  ['two copies', { copies: 2 }, 2, 'word', 'Win32'],
+  ['explicit one', { copies: 1 }, 1, 'cell', 'Win32'],
+  ['upper bound', { copies: 999 }, 999, 'slide', 'Win32'],
+  ['PDF copies', { copies: 2 }, 2, 'pdf', 'Win32'],
+  ['absent count', {}, undefined, 'word', 'Win32'],
+  ['quick ignores panel count', { copies: 2, quickPrint: true }, undefined, 'word', 'Win32'],
+  ['Linux unchanged', { copies: 2 }, undefined, 'word', 'Linux x86_64'],
+  ['macOS unchanged', { copies: 2 }, undefined, 'word', 'MacIntel'],
+]) {
+  const test = await printingBridge('printed', 'ok', platform);
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  desktop._currentDocType = docType;
+  test.editorWindow.Asc.editor.getDocumentRenderer = () => ({ Save: () => new Uint8Array([1, 2]) });
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'Office', usesystemdialog: false, ...options } }));
+  const writes = docType === 'pdf' ? '' : 'write_editor_bin,';
+  const job = test.jobs[0];
+  check(results, 'direct print copy count: ' + label,
+    test.calls.join() === writes + 'print_document,print_to_printer' &&
+    test.jobs.length === 1 && job.printer === 'Office' && job.copies === count &&
+    ('copies' in job) === (count !== undefined) && !test.errors.length && !desktop._isPrinting,
+    JSON.stringify([test.calls, test.jobs, test.errors]));
+  test.bridge.stopTimers();
+}
+
+for (const copies of [0, -1, 1.5, 1000, 32767, '2', null, true, [2], {}]) {
+  const test = await printingBridge('printed', 'ok', 'Win32');
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'Office', copies } }));
+  check(results, 'reject invalid direct copies before serialization: ' + JSON.stringify(copies),
+    !test.calls.length && test.errors.length === 1 && /1\b.*999/.test(test.errors[0]) &&
+    test.editorWindow.endSaveCalls.join() === '1' && !desktop._isPrinting,
+    JSON.stringify([test.calls, test.errors]));
+  test.bridge.stopTimers();
+}
+
+{
+  const test = await printingBridge('printed', 'ok', 'Win32');
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'Office', usesystemdialog: true, copies: 1000 } }));
+  check(results, 'the Windows dialog owns its copy count',
+    afterThePdf(test.calls) === 'print_with_system_dialog' && !test.jobs.length && !test.errors.length &&
+    test.dialogs.length === 1 && test.dialogs[0].requested === true && !('copies' in test.dialogs[0]));
   test.bridge.stopTimers();
 }
 

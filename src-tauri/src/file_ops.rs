@@ -1370,10 +1370,11 @@ pub(crate) fn listed_printer(requested: &str, names: &[String]) -> Result<String
 pub async fn print_to_printer(
     state: State<'_, AppState>,
     printer: String,
+    copies: Option<i32>,
 ) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let result = match last_printed_pdf(last_print.as_deref(), &state.temp_dir) {
-        Ok(pdf) => send_to_printer(&printer, &pdf).await,
+        Ok(pdf) => send_to_printer(&printer, &pdf, copies).await,
         Err(e) => Err(e),
     };
     match &result {
@@ -1389,10 +1390,22 @@ pub async fn print_to_printer(
     result.map(|()| "ok".to_string())
 }
 
+// SumatraPDF accepts Nx only for 1..=999. Other counts silently fall back
+// to the driver settings. Preserve those settings when no count was supplied.
+#[cfg(any(target_os = "windows", test))]
+fn direct_print_settings(copies: Option<i32>) -> Result<String, String> {
+    match copies {
+        None => Ok("{}".to_string()),
+        Some(n @ 1..=999) => Ok(format!("{n}x")),
+        Some(_) => Err("The number of copies must be between 1 and 999".to_string()),
+    }
+}
+
 // Runs the SumatraPDF copy the printer plugin unpacks into the system temp
 // folder at startup. No shell sits between the arguments and the program.
 #[cfg(target_os = "windows")]
-async fn send_to_printer(printer: &str, pdf: &Path) -> Result<(), String> {
+async fn send_to_printer(printer: &str, pdf: &Path, copies: Option<i32>) -> Result<(), String> {
+    let settings = direct_print_settings(copies)?;
     let queues = discover_printers(false).await?;
     let printer = listed_printer(printer, &queues.names)?;
 
@@ -1402,7 +1415,7 @@ async fn send_to_printer(printer: &str, pdf: &Path) -> Result<(), String> {
         std::process::Command::new(&sumatra)
             .arg("-print-to")
             .arg(&printer)
-            .args(["-print-settings", "{}", "-silent"])
+            .args(["-print-settings", settings.as_str(), "-silent"])
             .arg(&target)
             .status()
     })
@@ -1417,7 +1430,7 @@ async fn send_to_printer(printer: &str, pdf: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn send_to_printer(_printer: &str, _pdf: &Path) -> Result<(), String> {
+async fn send_to_printer(_printer: &str, _pdf: &Path, _copies: Option<i32>) -> Result<(), String> {
     Err("Printing to a named printer is only available on Windows".to_string())
 }
 
@@ -3041,6 +3054,17 @@ mod tests {
             {"Name": "Microsoft Print to PDF", "IsDefault": false},
             {"Name": "Office \"Laser\"", "IsDefault": true}
         ]));
+    }
+
+    #[test]
+    fn direct_print_settings_only_override_an_explicit_valid_count() {
+        assert_eq!(direct_print_settings(None).unwrap(), "{}");
+        assert_eq!(direct_print_settings(Some(1)).unwrap(), "1x");
+        assert_eq!(direct_print_settings(Some(2)).unwrap(), "2x");
+        assert_eq!(direct_print_settings(Some(999)).unwrap(), "999x");
+        for copies in [-1, 0, 1000, 32767, i32::MAX] {
+            assert!(direct_print_settings(Some(copies)).is_err());
+        }
     }
 
     #[test]
