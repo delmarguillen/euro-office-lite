@@ -1,0 +1,12 @@
+# Drag B after C by thumbnail, save and reopen. The old editor loses the
+# comment on B and both jumps now lead to C (the old second position).
+description = "PPTX: moving a slide preserves its comment and incoming shape and text links"
+platforms = "linux"
+generate = "mkpptxmove.py"
+input = "move.pptx"
+input_sha256 = "19065c4c3547fe4e2785c1b7c0a33f64f452c63a9ce14ef2d7e528942a2c6b78"
+action = "pptx-move-save"
+probe = "pptx-move.js"
+expect = "slide-integrity-preserved"
+control_expect = "comment-lost-links-redirected"
+screenshot = "always"
