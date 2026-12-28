@@ -1,0 +1,52 @@
+Origin: own
+
+diff --git a/slide/Editor/Format/Presentation.js b/slide/Editor/Format/Presentation.js
+--- a/slide/Editor/Format/Presentation.js
++++ b/slide/Editor/Format/Presentation.js
+@@ -9356,7 +9356,7 @@
+ 		let deleted = [], i;
+ 		if (!bCopyOnMove) {
+ 			for (i = array.length - 1; i > -1; --i) {
+-				deleted.push(this.removeSlide(array[i], true));
++				deleted.push(this.removeSlide(array[i], true, true));
+ 			}
+ 
+ 			for (i = 0; i < array.length; ++i) {
+@@ -9762,11 +9762,11 @@
+ 	this.Document_UpdateInterfaceState();
+ };
+ 
+-CPresentation.prototype.removeSlide = function (pos, bNoCheck) {
++CPresentation.prototype.removeSlide = function (pos, bNoCheck, bMove) {
+ 	let oSlide = this.GetSlide(pos);
+-	return this.removeSlideByObject(oSlide, bNoCheck, pos);
+-};
+-CPresentation.prototype.removeSlideByObject = function (oSlide, bNoCheck, pos) {
++	return this.removeSlideByObject(oSlide, bNoCheck, pos, bMove);
++};
++CPresentation.prototype.removeSlideByObject = function (oSlide, bNoCheck, pos, bMove) {
+ 	if(!oSlide) return;
+ 	let nType = oSlide.getObjectType();
+ 	switch (nType) {
+@@ -9778,7 +9778,11 @@
+ 			if (Array.isArray(aSlideComments)) {
+ 				for (var i = aSlideComments.length - 1; i > -1; --i) {
+ 					var sId = aSlideComments[i].Id;
+-					oSlide.removeComment(sId, true);
++					// insertSlide re-adds the comment to the UI. Keep it on the slide during a move.
++					if (bMove)
++						this.Api.sync_RemoveComment(sId);
++					else
++						oSlide.removeComment(sId, true);
+ 				}
+ 			}
+ 			this.noteSlideOrderBeforeChange();
+@@ -10032,7 +10036,7 @@
+ 	var insert_pos = pos;
+ 	var removed_slides = [];
+ 	for (var i = slidesIndexes.length - 1; i > -1; --i) {
+-		removed_slides.push(this.removeSlide(slidesIndexes[i]));
++		removed_slides.push(this.removeSlide(slidesIndexes[i], false, true));
+ 	}
+ 	removed_slides.reverse();
+ 	for (i = 0; i < removed_slides.length; ++i) {
