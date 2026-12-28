@@ -779,6 +779,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Could not save the file.\n\nThe converter stopped before it finished. Try again.',
     pdfFontsErrorMsg: 'The PDF could not be created because the app could not prepare its fonts. Try again in a moment. If it keeps failing, restart Euro-Office Lite.',
     printError: 'Print failed', printErrorMsg: 'The document could not be printed. Please try again.',
+    printCopiesError: 'For direct printing, enter a whole number of copies from 1 to 999.',
     printBusy: 'Printing', printBusyMsg: 'This document is already being printed. Finish or cancel that print before starting another.',
     reviewViewSave: 'Final or Original view', reviewViewSaveMsg: 'To use Save As or Export, leave Final or Original view. Select Collaboration > Display Mode > Markup and balloons, then try again.',
     reviewViewNotLeftMsg: 'The document could not be saved because the editor could not exit Final or Original view. The file has not been changed.',
@@ -856,6 +857,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'No se pudo guardar el archivo.\n\nEl conversor se detuvo antes de terminar. Inténtelo de nuevo.',
     pdfFontsErrorMsg: 'No se pudo crear el PDF porque la aplicación no pudo preparar sus fuentes. Inténtelo de nuevo en un momento. Si sigue fallando, reinicie Euro-Office Lite.',
     printError: 'Error al imprimir', printErrorMsg: 'No se pudo imprimir el documento. Inténtelo de nuevo.',
+    printCopiesError: 'Para imprimir directamente, indique un número entero de copias entre 1 y 999.',
     printBusy: 'Imprimiendo', printBusyMsg: 'Este documento ya se está imprimiendo. Termine o cancele esa impresión antes de empezar otra.',
     reviewViewSave: 'Vista Final u Original', reviewViewSaveMsg: 'Para usar «Guardar como» o «Exportar», salga de la vista Final u Original. Seleccione Colaboración > Modo de visualización > Revisiones y globos y vuelva a intentarlo.',
     reviewViewNotLeftMsg: 'No se pudo guardar el documento porque el editor no pudo salir de la vista Final u Original. El archivo no se ha modificado.',
@@ -932,6 +934,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Impossible d\'enregistrer le fichier.\n\nLe convertisseur s\'est arrêté avant d\'avoir terminé. Réessayez.',
     pdfFontsErrorMsg: 'Impossible de créer le PDF, car l\'application n\'a pas pu préparer ses polices. Réessayez dans un instant. Si le problème persiste, redémarrez Euro-Office Lite.',
     printError: 'Échec de l\'impression', printErrorMsg: 'Impossible d\'imprimer le document. Veuillez réessayer.',
+    printCopiesError: 'En impression directe, saisissez un nombre entier de copies entre 1 et 999.',
     printBusy: 'Impression en cours', printBusyMsg: 'Ce document est déjà en cours d\'impression. Terminez ou annulez cette impression avant d\'en lancer une autre.',
     reviewViewSave: 'Affichage Final ou Original', reviewViewSaveMsg: 'Pour utiliser « Enregistrer sous » ou « Exporter », quittez l\'affichage Final ou Original. Sélectionnez Collaboration > Mode d\'affichage > Balisage et bulles, puis réessayez.',
     reviewViewNotLeftMsg: 'Le document n\'a pas pu être enregistré, car l\'éditeur n\'a pas pu quitter l\'affichage Final ou Original. Le fichier n\'a pas été modifié.',
@@ -1008,6 +1011,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Die Datei konnte nicht gespeichert werden.\n\nDer Konverter wurde beendet, bevor er fertig war. Versuchen Sie es erneut.',
     pdfFontsErrorMsg: 'Das PDF konnte nicht erstellt werden, weil die App ihre Schriftarten nicht vorbereiten konnte. Versuchen Sie es gleich noch einmal. Wenn der Fehler weiterhin auftritt, starten Sie Euro-Office Lite neu.',
     printError: 'Druckfehler', printErrorMsg: 'Das Dokument konnte nicht gedruckt werden. Bitte versuchen Sie es erneut.',
+    printCopiesError: 'Geben Sie für den Direktdruck eine ganze Kopienanzahl von 1 bis 999 ein.',
     printBusy: 'Druckvorgang läuft', printBusyMsg: 'Dieses Dokument wird bereits gedruckt. Schließen Sie diesen Druckvorgang ab oder brechen Sie ihn ab, bevor Sie einen weiteren starten.',
     reviewViewSave: 'Ansicht Endgültig oder Original', reviewViewSaveMsg: 'Um „Speichern als“ oder „Exportieren“ zu verwenden, verlassen Sie die Ansicht Endgültig oder Original. Wählen Sie Zusammenarbeit > Anzeigemodus > Markup und Sprechblasen und versuchen Sie es erneut.',
     reviewViewNotLeftMsg: 'Das Dokument konnte nicht gespeichert werden, weil der Editor die Ansicht Endgültig oder Original nicht verlassen konnte. Die Datei wurde nicht geändert.',
@@ -1084,6 +1088,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Impossibile salvare il file.\n\nIl convertitore si è interrotto prima di terminare. Riprova.',
     pdfFontsErrorMsg: 'Impossibile creare il PDF perché l\'app non è riuscita a preparare i suoi caratteri. Riprova tra un momento. Se il problema persiste, riavvia Euro-Office Lite.',
     printError: 'Errore di stampa', printErrorMsg: 'Impossibile stampare il documento. Riprova.',
+    printCopiesError: 'Per la stampa diretta, inserisci un numero intero di copie da 1 a 999.',
     printBusy: 'Stampa in corso', printBusyMsg: 'Questo documento è già in stampa. Completa o annulla quella stampa prima di avviarne un\'altra.',
     reviewViewSave: 'Vista Finale o Originale', reviewViewSaveMsg: 'Per usare «Salva come» o «Esporta», esci dalla vista Finale o Originale. Seleziona Collaborazione > Modalità visiva > Marcature e fumetti e riprova.',
     reviewViewNotLeftMsg: 'Impossibile salvare il documento perché l\'editor non è riuscito a uscire dalla vista Finale o Originale. Il file non è stato modificato.',
@@ -1160,6 +1165,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Não foi possível salvar o arquivo.\n\nO conversor parou antes de terminar. Tente novamente.',
     pdfFontsErrorMsg: 'Não foi possível criar o PDF porque o aplicativo não conseguiu preparar suas fontes. Tente novamente em instantes. Se o problema continuar, reinicie o Euro-Office Lite.',
     printError: 'Erro ao imprimir', printErrorMsg: 'Não foi possível imprimir o documento. Tente novamente.',
+    printCopiesError: 'Para impressão direta, insira um número inteiro de cópias entre 1 e 999.',
     printBusy: 'A imprimir', printBusyMsg: 'Este documento já está a ser impresso. Conclua ou cancele essa impressão antes de iniciar outra.',
     reviewViewSave: 'Visualização Final ou Original', reviewViewSaveMsg: 'Para usar “Salvar Como” ou “Exportar”, saia da visualização Final ou Original. Selecione Colaboração > Modo de exibição > Marcação e balões e tente novamente.',
     reviewViewNotLeftMsg: 'Não foi possível salvar o documento porque o editor não conseguiu sair da visualização Final ou Original. O arquivo não foi alterado.',
@@ -1236,6 +1242,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Не удалось сохранить файл.\n\nКонвертер остановился, не завершив работу. Повторите попытку.',
     pdfFontsErrorMsg: 'Не удалось создать PDF, так как приложению не удалось подготовить шрифты. Повторите попытку через несколько секунд. Если ошибка повторится, перезапустите Euro-Office Lite.',
     printError: 'Ошибка печати', printErrorMsg: 'Не удалось напечатать документ. Повторите попытку.',
+    printCopiesError: 'Для прямой печати укажите целое число копий от 1 до 999.',
     printBusy: 'Печать', printBusyMsg: 'Этот документ уже печатается. Завершите или отмените эту печать, прежде чем начинать новую.',
     reviewViewSave: 'Режим «Измененный документ» или «Исходный документ»', reviewViewSaveMsg: 'Чтобы использовать «Сохранить как» или «Экспорт», выйдите из режима «Измененный документ» или «Исходный документ». Выберите Совместная работа > Отображение > Исправления и выноски и повторите попытку.',
     reviewViewNotLeftMsg: 'Не удалось сохранить документ, так как редактору не удалось выйти из режима «Измененный документ» или «Исходный документ». Файл не изменен.',
@@ -1312,6 +1319,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'Не вдалося зберегти файл.\n\nКонвертер зупинився, не завершивши роботу. Спробуйте ще раз.',
     pdfFontsErrorMsg: 'Не вдалося створити PDF, оскільки застосунку не вдалося підготувати шрифти. Спробуйте ще раз за мить. Якщо помилка повториться, перезапустіть Euro-Office Lite.',
     printError: 'Помилка друку', printErrorMsg: 'Не вдалося надрукувати документ. Спробуйте ще раз.',
+    printCopiesError: 'Для прямого друку вкажіть цілу кількість копій від 1 до 999.',
     printBusy: 'Друк', printBusyMsg: 'Цей документ уже друкується. Завершіть або скасуйте цей друк, перш ніж починати новий.',
     reviewViewSave: 'Режим «Остаточний» або «Початковий»', reviewViewSaveMsg: 'Щоб скористатися «Зберегти як» або «Експорт», вийдіть із режиму «Остаточний» або «Початковий». Виберіть Співпраця > Режим показу > Виправлення та виноски та спробуйте ще раз.',
     reviewViewNotLeftMsg: 'Не вдалося зберегти документ, оскільки редактору не вдалося вийти з режиму «Остаточний» або «Початковий». Файл не змінено.',
@@ -1388,6 +1396,7 @@ var _UI_STRINGS = {
     saveConverterMsg: '无法保存文件。\n\n转换器在完成之前已停止。请重试。',
     pdfFontsErrorMsg: '无法创建 PDF，因为应用无法准备字体。请稍后重试。如果问题仍然存在，请重新启动 Euro-Office Lite。',
     printError: '打印错误', printErrorMsg: '无法打印文档。请重试。',
+    printCopiesError: '直接打印时，请输入 1 到 999 之间的整数作为打印份数。',
     printBusy: '正在打印', printBusyMsg: '此文档正在打印。请先完成或取消该打印，然后再开始新的打印。',
     reviewViewSave: '“最终状态”或“原始状态”视图', reviewViewSaveMsg: '要使用“另存为”或“导出”，请退出“最终状态”或“原始状态”视图。选择 协作 > 显示模式 > 标记和内容气球，然后重试。',
     reviewViewNotLeftMsg: '无法保存文档，因为编辑器无法退出“最终状态”或“原始状态”视图。文件未被更改。',
@@ -1464,6 +1473,7 @@ var _UI_STRINGS = {
     saveConverterMsg: 'ファイルを保存できませんでした。\n\nコンバーターが完了前に停止しました。もう一度お試しください。',
     pdfFontsErrorMsg: 'アプリがフォントを準備できなかったため、PDF を作成できませんでした。しばらくしてからもう一度お試しください。問題が解決しない場合は、Euro-Office Lite を再起動してください。',
     printError: '印刷エラー', printErrorMsg: 'ドキュメントを印刷できませんでした。もう一度お試しください。',
+    printCopiesError: '直接印刷する場合は、部数を 1 から 999 までの整数で入力してください。',
     printBusy: '印刷中', printBusyMsg: 'このドキュメントはすでに印刷中です。その印刷を完了するかキャンセルしてから、次の印刷を開始してください。',
     reviewViewSave: '「最終版」または「初版」表示', reviewViewSaveMsg: '「名前を付けて保存」または「エクスポート」を使用するには、「最終版」または「初版」表示を終了してください。共同編集 > 表示モード > マークアップとバルーン を選択してから、もう一度お試しください。',
     reviewViewNotLeftMsg: 'エディターが「最終版」または「初版」表示を終了できなかったため、ドキュメントを保存できませんでした。ファイルは変更されていません。',
@@ -2919,10 +2929,11 @@ async function _eoTellReviewViewNotLeft() {
 window._eoTellReviewViewNotLeft = _eoTellReviewViewNotLeft;
 
 // Without this a failed print looks like nothing happened.
-async function _eoTellPrintFailed(error) {
+async function _eoTellPrintFailed(error, invalidCopies) {
   try {
+    var message = _eoIsFontCacheError(error) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg');
     await window.__TAURI__.dialog.message(
-      _eoIsFontCacheError(error) ? _t('pdfFontsErrorMsg') : _t('printErrorMsg'),
+      invalidCopies ? _t('printCopiesError') : message,
       { title: _t('printError'), kind: 'error' }
     );
   } catch(dialogErr) {
@@ -5184,6 +5195,7 @@ window.AscDesktopEditor = {
     var systemDialog = false;
     var quick = false;
     var panel = false;
+    var copies;
     if (optionsJson) {
       try {
         var parsed = JSON.parse(optionsJson);
@@ -5193,6 +5205,7 @@ window.AscDesktopEditor = {
           quick = parsed.nativeOptions.quickPrint === true;
           panel = _isWindows && !quick && !systemDialog &&
             (parsed.nativeOptions.usesystemdialog === false || 'printer' in parsed.nativeOptions);
+          if (panel) copies = parsed.nativeOptions.copies;
           if (parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
         }
       } catch(e) {}
@@ -5216,6 +5229,9 @@ window.AscDesktopEditor = {
     var previous = _eoLastWrite;
     var print = _eoBeginPrint();
     var wasModified = _eoUnsavedChanges;
+    // SumatraPDF ignores counts outside this range even though the panel
+    // accepts larger numbers. Refuse them before writing the print PDF.
+    var invalidCopies = copies !== undefined && (!Number.isInteger(copies) || copies < 1 || copies > 999);
     var failure = null;
     try {
       if (previous) {
@@ -5223,6 +5239,7 @@ window.AscDesktopEditor = {
         if (_getEditor().editor !== ref.editor) return;
         wasModified = _eoUnsavedChanges;
       }
+      if (invalidCopies) throw new Error('Invalid direct print copy count');
       if (panel && !printerName) throw new Error('No printer selected');
       if (_isWindows && quick && !printerName && !systemDialog) {
         var queues = window._eoWindowsPrinters(await invoke('list_printers'));
@@ -5246,7 +5263,9 @@ window.AscDesktopEditor = {
       }
 
       if (printerName && !systemDialog) {
-        await invoke('print_to_printer', { printer: printerName });
+        var job = { printer: printerName };
+        if (copies !== undefined) job.copies = copies;
+        await invoke('print_to_printer', job);
       } else {
         var shown = await invoke('print_with_system_dialog', { requested: systemDialog });
         if (shown !== 'printed' && shown !== 'cancelled') {
@@ -5266,7 +5285,7 @@ window.AscDesktopEditor = {
     }
     // After the print has ended: a save that waited for it does not also
     // wait for this dialog to be closed.
-    if (failure) await _eoTellPrintFailed(failure);
+    if (failure) await _eoTellPrintFailed(failure, invalidCopies);
   },
   IsSupportNativePrint: () => true,
 
