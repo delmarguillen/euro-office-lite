@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: euro-office-lite <noreply@euro-office-lite.invalid>
+Date: Tue, 29 Dec 2026 13:25:00 -0600
+Subject: [PATCH 27/28] fix(OdfFile): keep shape clicks on named slides
+
+Enable the show action when an internal fragment resolves to a page.
+Leave other events and the external hyperlink path alone.
+
+Origin: own
+---
+diff --git a/OdfFile/Reader/Format/office_event_listeners.cpp b/OdfFile/Reader/Format/office_event_listeners.cpp
+--- a/OdfFile/Reader/Format/office_event_listeners.cpp
++++ b/OdfFile/Reader/Format/office_event_listeners.cpp
+@@ -117,7 +117,14 @@
+ 			{
+ 				std::wstring pptx_slide_name = L"slides/slide" + std::to_wstring(i + 1) + L".xml";
+ 
++				// A relationship alone does not emit the shape's click action.
++				const bool jump = attlist_.presentation_action_.get_value_or(L"") == L"show" &&
++					boost::algorithm::starts_with(*attlist_.xlink_attlist_.href_, L"#");
++				if (jump)
++					Context.get_slide_context().start_action(L"show");
+ 				Context.get_slide_context().set_link(pptx_slide_name, oox::_rels_type::typeSlide);
++				if (jump)
++					Context.get_slide_context().end_action();
+ 				found = true;
+ 				break;
+ 			}
