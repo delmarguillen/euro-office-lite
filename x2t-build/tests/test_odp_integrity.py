@@ -58,11 +58,12 @@ def fixture(output, order, annotation):
     rewrite(BLANK, output, change)
 
 
-def relationships(archive, part):
+def relationships(archive, part, slides_only=False):
     parent, filename = posixpath.split(part)
     xml = ET.fromstring(archive.read(f"{parent}/_rels/{filename}.rels"))
     return {r.get("Id"): posixpath.normpath(posixpath.join(parent, r.get("Target"))).lstrip("/")
-            for r in xml if r.get("TargetMode") != "External"}
+            for r in xml if r.get("TargetMode") != "External"
+            and (not slides_only or r.get("Type").endswith("/slide"))}
 
 
 def inspect(path, order):
@@ -82,9 +83,11 @@ def inspect(path, order):
                 if target.startswith("ppt/comments/"):
                     doc = ET.fromstring(z.read(target))
                     notes.extend((labels[part], el.text) for el in doc.findall(".//{*}text"))
+            internal = relationships(z, part, slides_only=True)
             for kind in ("cNvPr", "rPr"):
                 for click in slide.findall(".//{*}" + kind + "/{*}hlinkClick"):
-                    dest = labels.get(rels.get(click.get(RID)))
+                    rid = click.get(RID)
+                    dest = labels.get(internal.get(rid))
                     jumps.append((labels[part], kind, dest, click.get("action")))
         return notes, jumps, parts
 

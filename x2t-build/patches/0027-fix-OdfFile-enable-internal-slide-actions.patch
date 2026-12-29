@@ -4,7 +4,8 @@ Date: Tue, 29 Dec 2026 13:25:00 -0600
 Subject: [PATCH 27/28] fix(OdfFile): keep shape clicks on named slides
 
 Enable the show action when an internal fragment resolves to a page.
-Leave other events and the external hyperlink path alone.
+Use sibling paths for slide-to-slide relationships so Editor.bin keeps
+their internal type. Leave notes, layouts and external links alone.
 
 Origin: own
 ---
@@ -26,3 +27,22 @@ diff --git a/OdfFile/Reader/Format/office_event_listeners.cpp b/OdfFile/Reader/F
  				found = true;
  				break;
  			}
+diff --git a/OdfFile/Reader/Converter/pptx_conversion_context.cpp b/OdfFile/Reader/Converter/pptx_conversion_context.cpp
+--- a/OdfFile/Reader/Converter/pptx_conversion_context.cpp
++++ b/OdfFile/Reader/Converter/pptx_conversion_context.cpp
+@@ -632,5 +632,15 @@
+ 
+ 		get_slide_context().dump_rels(current_slide().Rels());//hyperlinks, mediaitems, ...
+ 
++		// Editor.bin recognizes a slide jump by its sibling filename. Only
++		// slide parts share that directory; notes and layouts need ../slides/.
++		const std::wstring slides = L"../slides/";
++		for (auto& rel : current_slide().Rels().relationships())
++		{
++			if (rel.type() == L"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" &&
++				rel.target_mode().empty() && rel.target().compare(0, slides.size(), slides) == 0)
++				rel = relationship(rel.id(), rel.type(), rel.target().substr(slides.size()));
++		}
++
+ 		get_slide_context().end_slide();
+ 	}
