@@ -25,15 +25,25 @@ def rewrite(source, output, change):
             dst.writestr(entry, change(entry.filename, src.read(entry)))
 
 
-def fixture(output, order, annotation):
+EXTERNAL = "https://example.invalid/test"
+
+
+def fixture(output, order, annotation, controls=False):
+    actions = {"A": ("show", "#Slide_2")}
+    if "X" in order:
+        actions["C"] = ("show", "#New")
+    if controls:
+        actions.update(B=("none", "#Slide_2"), C=("show", "#Missing"), D=("show", EXTERNAL))
+
     def page(label):
         click = ""
         content = label
         note = ""
-        if label == "A":
+        if label in actions:
+            action, href = actions[label]
             click = ('<office:event-listeners><presentation:event-listener '
-                     'script:event-name="dom:click" presentation:action="show" '
-                     'xlink:href="#Slide_2" xlink:type="simple" xlink:show="embed" '
+                     f'script:event-name="dom:click" presentation:action="{action}" '
+                     f'xlink:href="{href}" xlink:type="simple" xlink:show="embed" '
                      'xlink:actuate="onRequest"/></office:event-listeners>')
         if label == "B":
             note = (f'<{annotation}:annotation svg:x="10pt" svg:y="10pt" office:name="comment_1">'
@@ -96,8 +106,28 @@ def check(path, order, errors):
     notes, jumps, _ = inspect(path, order)
     if notes != [("B", "Review B")]:
         errors.append(f"{path.name}: comments {notes}")
-    if jumps != [(k, kind, "B", "ppaction://hlinksldjump") for k, kind in (("A", "cNvPr"), ("E", "rPr"))]:
+    expected = [("A", "cNvPr", "B")]
+    if "X" in order:
+        expected.append(("C", "cNvPr", "X"))
+    expected.append(("E", "rPr", "B"))
+    if jumps != [(*link, "ppaction://hlinksldjump") for link in expected]:
         errors.append(f"{path.name}: links {jumps}")
+
+
+def check_controls(path, errors):
+    # A non-show action must not become a jump. Preserve the existing external
+    # targets for an unresolved fragment and a URL without following either.
+    _, _, parts = inspect(path, "ABCDE")
+    with zipfile.ZipFile(path) as z:
+        for part, expected in zip(parts[1:4], ([], ["Missing"], [EXTERNAL])):
+            parent, filename = posixpath.split(part)
+            rels = ET.fromstring(z.read(f"{parent}/_rels/{filename}.rels"))
+            external = {r.get("Id"): r.get("Target") for r in rels
+                        if r.get("TargetMode") == "External" and r.get("Type").endswith("/hyperlink")}
+            slide = ET.fromstring(z.read(part))
+            clicks = slide.findall(".//{*}hlinkClick")
+            if any(c.get("action") for c in clicks) or [external.get(c.get(RID)) for c in clicks] != expected:
+                errors.append(f"{path.name}: unexpected action or link on {part}")
 
 
 def inserted(source, output, order):
@@ -118,17 +148,22 @@ def inserted(source, output, order):
 def run(exe, folder):
     folder.mkdir(parents=True, exist_ok=True)
     errors = []
-    for label, order, namespace in (("normal", "ABCDE", "office"),
+    for label, order, namespace in (("controls", "ABCDE", "office"),
+                                     ("normal", "ABCDE", "office"),
                                      ("legacy", "ABCDE", "officeooo"),
                                      ("insert", "AXBCDE", "office")):
         case = folder / label
         case.mkdir(exist_ok=True)
         src = case / "source.odp"
-        fixture(src, order, namespace)
+        fixture(src, order, namespace, controls=label == "controls")
         direct = case / (label + "-direct.pptx")
         via = case / (label + "-via.pptx")
         convert(exe, str(src), str(direct))
         save_through_bin(exe, str(src), str(via), "open")
+        if label == "controls":
+            check_controls(direct, errors)
+            check_controls(via, errors)
+            continue
         check(direct, order, errors)
         check(via, order, errors)
         if label == "legacy":
@@ -146,10 +181,14 @@ def run(exe, folder):
             if (len(set(names)) != len(order) or not all(names)
                     or names[order.index("B")] != "Slide_2" or names[order.index("C")] != "Slide_2_1"):
                 errors.append(f"{label}: page names {names}")
-            for tag, pos in (("event-listener", 0), ("a", -1)):
+            links = [("event-listener", "A", "B"), ("a", "E", "B")]
+            if label == "insert":
+                links.append(("event-listener", "C", "X"))
+            for tag, origin, target in links:
+                pos = order.index(origin)
                 targets = [e.get(HREF) for e in pages[pos].findall(".//{*}" + tag)]
-                if targets != ["#Slide_2"]:
-                    errors.append(f"{label}: {tag} {targets}")
+                if targets != [f"#{names[order.index(target)]}"]:
+                    errors.append(f"{label}: {origin} {tag} {targets}")
         reopened = case / (label + "-reopened.pptx")
         save_through_bin(exe, str(saved), str(reopened), "reopen")
         check(reopened, order, errors)
