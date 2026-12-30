@@ -86,6 +86,15 @@ fn open_pdf(path: &Path) -> Result<PdfDocument> {
     Ok(PdfDocument::LoadFromStreamAsync(&stream)?.get()?)
 }
 
+// Sumatra clamps out-of-range numbers. Check the final PDF before handing
+// it a page selection, on the same blocking worker that starts the job.
+pub(crate) fn page_count(path: &Path) -> Result<u32> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let _apartment = Apartment;
+    let pdf = open_pdf(path)?;
+    Ok(pdf.PageCount()?)
+}
+
 // Only a confirmed PrintDlg can supply a printer DC. Use it for the whole
 // job so the driver's paper settings, orientation and copies stay together.
 pub fn print(owner: isize, path: &Path, title: &str, trace: fn(&str)) -> Result<bool> {

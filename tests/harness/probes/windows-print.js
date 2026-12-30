@@ -73,6 +73,8 @@ function (args, editor, win, need) {
         return;
       }
       if (cmd === "print_to_printer") {
+        var expected = label === "direct" ? "1" : undefined;
+        if (params.pages !== expected) calls.push("unexpected-pages");
         calls.push("direct:" + params.printer);
         if (outcome === "error") throw Error("printer failed");
         return outcome || "ok";
@@ -96,9 +98,9 @@ function (args, editor, win, need) {
     for (var outcome of ["printed", "cancelled", "unavailable", "error"]) {
       await replay(outcome, request, outcome);
     }
-    await replay("direct", { printer: name, usesystemdialog: false });
+    await replay("direct", { printer: name, usesystemdialog: false, pages: "1" });
     await replay("quick", { printer: name, quickPrint: true });
-    await replay("direct-cancel", { printer: name }, "cancelled");
+    await replay("direct-cancel", { printer: name, pages: "all" }, "cancelled");
     await replay("quick-error", { printer: name, quickPrint: true }, "error");
     await replay("no-queues", { quickPrint: true }, "empty");
     await replay("timeout", { quickPrint: true }, "timeout");

@@ -1371,10 +1371,11 @@ pub async fn print_to_printer(
     state: State<'_, AppState>,
     printer: String,
     copies: Option<i32>,
+    pages: Option<String>,
 ) -> Result<String, String> {
     let last_print = state.last_print_pdf.lock().unwrap().clone();
     let result = match last_printed_pdf(last_print.as_deref(), &state.temp_dir) {
-        Ok(pdf) => send_to_printer(&printer, &pdf, copies).await,
+        Ok(pdf) => send_to_printer(&printer, &pdf, copies, pages).await,
         Err(e) => Err(e),
     };
     match &result {
@@ -1390,38 +1391,99 @@ pub async fn print_to_printer(
     result.map(|()| "ok".to_string())
 }
 
-// SumatraPDF accepts Nx only for 1..=999. Other counts silently fall back
-// to the driver settings. Preserve those settings when no count was supplied.
+// The panel accepts single pages, closed ranges and either end left open.
+// Build the command from checked numbers. Sumatra ignores unknown options
+// and prints the entire document if it recognizes no page ranges.
 #[cfg(any(target_os = "windows", test))]
-fn direct_print_settings(copies: Option<i32>) -> Result<String, String> {
-    match copies {
-        None => Ok("{}".to_string()),
-        Some(n @ 1..=999) => Ok(format!("{n}x")),
-        Some(_) => Err("The number of copies must be between 1 and 999".to_string()),
+fn direct_page_ranges(pages: &str, count: u32) -> Result<String, String> {
+    if count == 0 || count > i32::MAX as u32 {
+        return Err("Invalid print page count".to_string());
     }
+    let checked_page = |value: &str| -> Result<u32, String> {
+        let value = value.trim();
+        if !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Invalid page number".to_string());
+        }
+        let page = value.parse::<u32>().map_err(|_| "Invalid page number")?;
+        if page == 0 || page > count {
+            return Err("Page outside the print document".to_string());
+        }
+        Ok(page)
+    };
+
+    let mut ranges = Vec::new();
+    for item in pages.split(',') {
+        let Some((left, right)) = item.split_once('-') else {
+            ranges.push(checked_page(item)?.to_string());
+            continue;
+        };
+        let first = left.trim();
+        let last = right.trim();
+        if first.is_empty() && last.is_empty() {
+            return Err("Empty print range".to_string());
+        }
+        let from = if first.is_empty() { 1 } else { checked_page(first)? };
+        let to = if last.is_empty() { count } else { checked_page(last)? };
+        ranges.push(format!("{}-{}", from.min(to), from.max(to)));
+    }
+    Ok(ranges.join(","))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn direct_print_settings(copies: Option<i32>, selection: Option<(&str, u32)>) -> Result<String, String> {
+    let mut settings = Vec::new();
+    if let Some((pages, count)) = selection {
+        // Only validation before starting the print program can promise
+        // that nothing was sent to the printer.
+        let ranges = direct_page_ranges(pages, count).map_err(|_| "invalid-print-page-range")?;
+        settings.push(ranges);
+    }
+    // Sumatra silently ignores counts outside 1..=999.
+    if let Some(n) = copies {
+        if !(1..=999).contains(&n) {
+            return Err("The number of copies must be between 1 and 999".to_string());
+        }
+        settings.push(format!("{n}x"));
+    }
+    if settings.is_empty() {
+        return Ok("{}".to_string());
+    }
+    Ok(settings.join(","))
 }
 
 // Runs the SumatraPDF copy the printer plugin unpacks into the system temp
 // folder at startup. No shell sits between the arguments and the program.
 #[cfg(target_os = "windows")]
-async fn send_to_printer(printer: &str, pdf: &Path, copies: Option<i32>) -> Result<(), String> {
-    let settings = direct_print_settings(copies)?;
+async fn send_to_printer(
+    printer: &str,
+    pdf: &Path,
+    copies: Option<i32>,
+    pages: Option<String>,
+) -> Result<(), String> {
     let queues = discover_printers(false).await?;
     let printer = listed_printer(printer, &queues.names)?;
 
     let sumatra = std::env::temp_dir().join("sm.exe");
     let target = pdf.to_path_buf();
     let status = tauri::async_runtime::spawn_blocking(move || {
+        let selection = match pages.as_deref() {
+            Some(range) => {
+                let count = crate::print_windows::page_count(&target).map_err(|e| e.to_string())?;
+                Some((range, count))
+            }
+            None => None,
+        };
+        let settings = direct_print_settings(copies, selection)?;
         std::process::Command::new(&sumatra)
             .arg("-print-to")
             .arg(&printer)
             .args(["-print-settings", settings.as_str(), "-silent"])
             .arg(&target)
             .status()
+            .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())??;
     if status.success() {
         Ok(())
     } else {
@@ -1430,7 +1492,12 @@ async fn send_to_printer(printer: &str, pdf: &Path, copies: Option<i32>) -> Resu
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn send_to_printer(_printer: &str, _pdf: &Path, _copies: Option<i32>) -> Result<(), String> {
+async fn send_to_printer(
+    _printer: &str,
+    _pdf: &Path,
+    _copies: Option<i32>,
+    _pages: Option<String>,
+) -> Result<(), String> {
     Err("Printing to a named printer is only available on Windows".to_string())
 }
 
@@ -3058,12 +3125,28 @@ mod tests {
 
     #[test]
     fn direct_print_settings_only_override_an_explicit_valid_count() {
-        assert_eq!(direct_print_settings(None).unwrap(), "{}");
-        assert_eq!(direct_print_settings(Some(1)).unwrap(), "1x");
-        assert_eq!(direct_print_settings(Some(2)).unwrap(), "2x");
-        assert_eq!(direct_print_settings(Some(999)).unwrap(), "999x");
+        assert_eq!(direct_print_settings(None, None).unwrap(), "{}");
+        assert_eq!(direct_print_settings(Some(1), None).unwrap(), "1x");
+        assert_eq!(direct_print_settings(Some(2), None).unwrap(), "2x");
+        assert_eq!(direct_print_settings(Some(999), None).unwrap(), "999x");
         for copies in [-1, 0, 1000, 32767, i32::MAX] {
-            assert!(direct_print_settings(Some(copies)).is_err());
+            assert!(direct_print_settings(Some(copies), None).is_err());
+        }
+    }
+
+    #[test]
+    fn direct_print_uses_checked_pages_of_the_final_pdf() {
+        assert_eq!(direct_print_settings(Some(1), Some(("2", 3))).unwrap(), "2,1x");
+        assert_eq!(direct_print_settings(Some(2), Some(("2-4", 5))).unwrap(), "2-4,2x");
+        assert_eq!(direct_print_settings(None, Some((" -2, 04 ,7-5,9- ", 10))).unwrap(), "1-2,4,5-7,9-10");
+        assert!(direct_print_settings(None, Some(("1-", 0))).is_err());
+        assert!(direct_print_settings(None, Some(("1-", u32::MAX))).is_err());
+        for pages in [
+            "", " ", "-", " - ", "all", "0", "4", "2,4", "2-4", "5-", "-0", "1--2", "1-2-3",
+            "2,", ",2", "1,,2", "1,2x", "1,odd", "+1", "2.0", "2 3", "2\0", "4294967297",
+        ] {
+            let error = direct_print_settings(Some(2), Some((pages, 3))).unwrap_err();
+            assert_eq!(error, "invalid-print-page-range", "{pages:?}");
         }
     }
 
