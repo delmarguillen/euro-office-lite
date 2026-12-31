@@ -12,7 +12,7 @@ async function setup(platform) {
   const bridge = await loadBridge({ platform, invoke: {
     list_printers: () => new Promise((resolve, reject) => { r.queues = { resolve, reject }; }),
     print_document: () => 'ok',
-    print_to_printer: () => { r.printed = true; return 'ok'; },
+    print_to_printer: () => { r.printed = true; return r.delivery || 'ok'; },
     current_document: () => ({ name: 'old.docx' }),
     set_document_modified: ({ modified }) => { r.modified = modified; },
     write_editor_bin: ({ data }) => { r.bin = Buffer.from(data, 'base64').toString(); return 'ok'; },
@@ -70,6 +70,53 @@ async function setup(platform) {
 }
 
 const target = { name: 'saved.docx', token: 'saved' };
+
+// A completed Save As owns the SDK history, even when the printer is
+// still busy. A subsequent edit invalidates a pending Close request.
+for (const failed of [false, true]) {
+  for (const later of ['edit', 'undo']) {
+    const r = await setup('Win32');
+    r.edit('A');
+    let deliver;
+    r.delivery = new Promise((resolve, reject) => {
+      deliver = () => failed ? reject(Error('Printer failed')) : resolve('ok');
+    });
+    const finishPrint = await quickPrint(r);
+    const pending = finishPrint(false);
+    await tick();
+    const label = 'Save As before ' + (failed ? 'printer failure' : 'delivery') + ', then ' + later;
+    const writing = r.save();
+    await tick();
+    r.picks[0]?.(target);
+    await tick();
+    check(results, label + ': the saved point advances before delivery ends',
+      r.printed && r.disk === 'A' && r.history.UserSavedIndex === 1 && !r.modified &&
+      r.bridge.run('AscDesktopEditor._isPrinting && !_eoWrites.size && !_eoUnsavedChanges'));
+    const closing = r.bridge.run('_eoRequestClose(true)');
+    await tick();
+    r.edit('B');
+    if (later === 'undo') r.undo();
+    await tick();
+    const dirty = later === 'edit';
+    check(results, label + ': the delivery guards Close but does not own the modified flag',
+      !r.exits && r.modified === dirty && r.bridge.run('_eoUnsavedChanges') === dirty);
+    deliver();
+    await pending;
+    // Allow a bridge that held the save until delivery to finish, too.
+    r.picks[0]?.(target);
+    await writing;
+    await closing;
+    check(results, label + ': only the save moved history, the stale Close was refused',
+      !r.exits && r.disk === 'A' && r.history.UserSavedIndex === 1 &&
+      r.history.Have_Changes(undefined, true) === dirty && r.modified === dirty &&
+      r.bridge.run('_eoUnsavedChanges') === dirty);
+    if (dirty) r.undo();
+    await tick();
+    await r.bridge.run('_eoRequestClose(true)');
+    check(results, label + ': Close works again at the saved point', r.exits === 1 && !r.modified);
+    r.stop();
+  }
+}
 
 for (const injectStaleIndex of [false, true]) {
   const r = await setup();

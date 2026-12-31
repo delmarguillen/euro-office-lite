@@ -1,7 +1,6 @@
-// Ctrl+S while a print runs, which on Linux is for as long as the print
-// dialog is open. A print and a save hand the document to the backend in the
-// same file, so the save waits: it is made when the print ends, however it
-// ends, and until then the document still counts as unsaved.
+// Ctrl+S while a print runs. A save must not replace the print's input.
+// Windows direct and quick printing release that input before the driver
+// answers. Close and the next print must still wait for the output PDF.
 //
 // The fake backend keeps what the Rust side keeps (AppState.modified and
 // AppState.saves_pending) and reads them as app_quit::has_unsaved_changes
@@ -25,31 +24,43 @@ async function settleAll() {
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
-// A bridge with report.docx open and a print whose dialog is open: `dialog`
-// closes it, with the answer of the backend or with its error.
-async function printing({ modified, windowsQuick = false, sheet = false }) {
-  const backend = { modified: false, savesPending: 0, reports: [] };
+// The dialog or printer lookup waits for `dialog`. Each of the other
+// phases can be held separately to exercise both orders of completion.
+async function printing({ modified, windowsQuick = false, windowsPanel, sheet = false, pdf = false, held = {} }) {
+  const backend = { modified: false, savesPending: 0, reports: [], invalidId: false };
+  const ids = new Set();
+  let nextId = 0;
   const commands = [];
   const errors = [];
   const dialog = deferred();
   const record = (command, answer) => () => { commands.push(command); return answer; };
   const bridge = await loadBridge({
-    platform: windowsQuick ? 'Win32' : 'Linux x86_64',
+    platform: windowsQuick || windowsPanel ? 'Win32' : 'Linux x86_64',
     invoke: {
       set_document_modified: ({ modified }) => {
         backend.modified = modified;
         backend.reports.push(modified);
       },
-      set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
-      write_editor_bin: record('write_editor_bin', 'ok'),
-      print_document: record('print_document', 'ok'),
+      set_save_pending: ({ pending, id }) => {
+        if (pending) ids.add(++nextId);
+        else if (!ids.delete(id)) backend.invalidId = true;
+        backend.savesPending = ids.size;
+        return pending ? nextId : null;
+      },
+      write_editor_bin: record('write_editor_bin', held.input?.promise ?? 'ok'),
+      print_document: record('print_document', held.convert?.promise ?? 'ok'),
       list_printers: record('list_printers', dialog.promise),
-      print_to_printer: record('print_to_printer', 'ok'),
+      print_to_printer: record('print_to_printer', held.driver?.promise ?? 'ok'),
       print_with_system_dialog: record('print_with_system_dialog', dialog.promise),
       current_document: () => ({ token: 'tok-current', name: 'report.docx' }),
       force_close: record('force_close', 'ok'),
-      save_file: record('save_file', 'ok'),
-      pick_save_target: record('pick_save_target', null),
+      save_file: record('save_file', held.write?.promise ?? 'ok'),
+      save_pdf: record('save_pdf', 'ok'),
+      pick_save_target: record('pick_save_target', held.target ?? null),
+      save_file_as: ({ copy }) => {
+        commands.push(copy ? 'export' : 'save_file_as');
+        return copy ? 'copy' : 'ok';
+      },
     },
   });
   bridge.sandbox.__TAURI__.dialog = {
@@ -63,13 +74,21 @@ async function printing({ modified, windowsQuick = false, sheet = false }) {
   const editor = bridge.sandbox.AscDesktopEditor;
   editor._editorWindow = editorWindow;
   editor._currentDocType = sheet ? 'cell' : 'word';
+  if (pdf) {
+    editor._currentDocType = 'pdf';
+    editorWindow.Asc.editor.getDocumentRenderer = () => ({ Save: () => new Uint8Array([1]) });
+  }
   if (sheet) await attachSheet(bridge, editorWindow, modified);
   if (modified) editor.onDocumentModifiedChanged(true);
-  editor.Print(windowsQuick ? JSON.stringify({ nativeOptions: { quickPrint: true } }) : undefined);
+  const nativeOptions = windowsQuick ? { quickPrint: true } : {
+    printer: 'Office', pages: 'all', usesystemdialog: windowsPanel === 'dialog',
+  };
+  const startPrint = () => editor.Print(windowsQuick || windowsPanel ? JSON.stringify({ nativeOptions }) : undefined);
+  if (!held.manual) startPrint();
   await settleAll();
   const backendUnsaved = () => backend.modified || backend.savesPending > 0;
   const pageUnsaved = () => !!bridge.run('_eoHasUnsavedChanges()');
-  return { bridge, editor, editorWindow, backend, commands, errors, dialog, backendUnsaved, pageUnsaved };
+  return { bridge, editor, editorWindow, backend, commands, errors, dialog, backendUnsaved, pageUnsaved, startPrint };
 }
 
 // What sdkjs does on Ctrl+S: it reports the document as saved, then asks the
@@ -371,6 +390,151 @@ for (const failed of [false, true]) {
     !run.pageUnsaved() && !run.backendUnsaved() && prompts === 1 &&
     run.commands.filter(name => name === 'force_close').length === 1);
   bridge.stopTimers();
+}
+
+const queues = JSON.stringify([{ Name: 'Office', IsDefault: true }]);
+function deliveryOnly(run) {
+  return run.editor._isPrinting && run.backend.savesPending === 1 &&
+    run.bridge.run('_eoSavesPending === 1 && !_eoWrites.size && _eoHasUnsavedChanges()');
+}
+
+function released(run) {
+  return !run.editor._isPrinting && !run.backend.savesPending && !run.backend.invalidId &&
+    run.bridge.run('!_eoPrintRunning && !_eoWrites.size && !_eoSavesPending');
+}
+
+// The save can start on either side of the release. None of the earlier
+// phases may let it overwrite the input being converted.
+for (const failConversion of [false, true]) {
+  const held = { input: deferred(), convert: deferred(), driver: deferred() };
+  const run = await printing({ modified: true, windowsQuick: true, held });
+  const trace = () => run.commands.join();
+  await pressSave(run);
+  check(results, 'save held during queue lookup', trace() === 'list_printers' && run.backend.savesPending === 2);
+  run.dialog.resolve(queues);
+  await settleAll();
+  check(results, 'save held during print serialization', trace() === 'list_printers,write_editor_bin', trace());
+  held.input.resolve('ok');
+  await settleAll();
+  check(results, 'save held during conversion', trace() === 'list_printers,write_editor_bin,print_document', trace());
+  if (failConversion) held.convert.reject(Error('Conversion failed'));
+  else held.convert.resolve('ok');
+  await settleAll();
+  check(results, 'conversion releases the queued save, failure=' + failConversion,
+    trace().endsWith('write_editor_bin,save_file') && run.editorWindow.endSaveCalls.join() === '0' &&
+    (failConversion ? released(run) && !run.commands.includes('print_to_printer') : deliveryOnly(run)), trace());
+  held.driver.resolve('ok');
+  await settleAll();
+  check(results, 'no second completion after conversion, failure=' + failConversion,
+    released(run) && !run.backendUnsaved() && !run.pageUnsaved() &&
+    run.errors.length === Number(failConversion) && run.editorWindow.endSaveCalls.join() === '0');
+  run.bridge.stopTimers();
+}
+
+for (const action of ['save', 'save as', 'export', 'cancel', 'failed save', 'pdf']) {
+  for (const failed of [false, true]) {
+    const held = { driver: deferred() };
+    if (action === 'save as' || action === 'export') held.target = { name: 'new.docx', token: 'target' };
+    if (action === 'failed save') held.write = deferred();
+    const run = await printing({ modified: true, windowsPanel: 'direct', held, pdf: action === 'pdf' });
+    const label = action + ' during ' + (failed ? 'failed delivery' : 'successful delivery');
+    const dirty = ['cancel', 'failed save', 'export'].includes(action);
+    if (action === 'export') {
+      run.editor.onDocumentModifiedChanged(false);
+      run.bridge.sandbox._eoRequestExport(() => {
+        run.editor.LocalFileSave('saveas=true', '', null, DOCX, '');
+      });
+    } else {
+      await pressSave(run, ['save as', 'cancel'].includes(action) ? 'saveas=true' : '');
+    }
+    held.write?.resolve('not acknowledged');
+    await settleAll();
+    const expected = { 'save as': 'save_file_as', export: 'export', cancel: 'pick_save_target', pdf: 'save_pdf' };
+    check(results, label + ': save resolves before the printer',
+      run.commands.at(-1) === (expected[action] || 'save_file') && deliveryOnly(run) &&
+      run.backend.modified === dirty && run.editorWindow.endSaveCalls.join() === String(Number(dirty)),
+      run.commands.join());
+    if (failed) held.driver.reject(Error('Driver failed'));
+    else held.driver.resolve('ok');
+    await settleAll();
+    check(results, label + ': late completion cannot alter the save result or retry',
+      released(run) && run.backendUnsaved() === dirty && run.pageUnsaved() === dirty &&
+      run.commands.filter(name => name === 'print_to_printer').length === 1 &&
+      run.errors.length === Number(failed) + Number(action === 'failed save') &&
+      run.editorWindow.endSaveCalls.join() === String(Number(dirty)), run.commands.join());
+    run.bridge.stopTimers();
+  }
+}
+
+{
+  const held = { manual: true, write: deferred(), driver: deferred() };
+  const run = await printing({ modified: true, windowsPanel: 'direct', held });
+  await pressSave(run);
+  run.startPrint();
+  await pressSave(run);
+  check(results, 'a print and the next save wait for an earlier write',
+    run.commands.join() === 'write_editor_bin,save_file' && run.backend.savesPending === 3);
+  held.write.resolve('ok');
+  await settleAll();
+  check(results, 'earlier write, print, later write keep their order',
+    run.commands.join() === 'write_editor_bin,save_file,write_editor_bin,print_document,print_to_printer,write_editor_bin,save_file' &&
+    deliveryOnly(run), run.commands.join());
+  held.driver.resolve('ok');
+  await settleAll();
+  check(results, 'the two writes have their own completions', released(run) &&
+    run.editorWindow.endSaveCalls.join() === '0,0' && !run.backendUnsaved());
+  run.bridge.stopTimers();
+}
+
+{
+  const run = await printing({ modified: true, windowsPanel: 'dialog' });
+  await pressSave(run);
+  check(results, 'the native Windows dialog still holds the save',
+    run.commands.join() === 'write_editor_bin,print_document,print_with_system_dialog');
+  run.dialog.resolve('cancelled');
+  await settleAll();
+  check(results, 'the Windows dialog releases the save on dismissal',
+    run.commands.at(-1) === 'save_file' && released(run) && !run.backendUnsaved());
+  run.bridge.stopTimers();
+}
+
+for (const failed of [false, true]) {
+  const held = { driver: deferred(), write: deferred() };
+  const run = await printing({ modified: true, windowsQuick: true, held });
+  run.dialog.resolve(queues);
+  await settleAll();
+  await pressSave(run);
+  check(results, 'a later write starts during quick delivery',
+    run.commands.at(-1) === 'save_file' && run.backend.savesPending === 2);
+  if (failed) held.driver.reject(Error('Driver failed'));
+  else held.driver.resolve('ok');
+  await settleAll();
+  check(results, 'driver completion leaves the write protected, failure=' + failed,
+    !run.editor._isPrinting && !run.editorWindow.endSaveCalls.length &&
+    run.backend.savesPending === 1 && run.pageUnsaved());
+  held.write.resolve('ok');
+  await settleAll();
+  check(results, 'the write alone ends the save after the driver, failure=' + failed,
+    run.editorWindow.endSaveCalls.join() === '0' && !run.backendUnsaved() && !run.pageUnsaved() && released(run));
+  run.bridge.stopTimers();
+}
+
+{
+  const held = { driver: deferred() };
+  const run = await printing({ modified: false, windowsPanel: 'direct', held });
+  run.startPrint();
+  const closing = run.bridge.run('_eoRequestClose(true)');
+  await settleAll();
+  check(results, 'even a clean delivery protects the PDF from Close and another print',
+    deliveryOnly(run) && !run.backend.modified && !run.commands.includes('force_close') &&
+    run.commands.filter(name => name === 'print_document').length === 1 && run.errors.length === 1);
+  held.driver.resolve('ok');
+  await closing;
+  await settleAll();
+  check(results, 'a clean document closes once after the printer answers',
+    released(run) && run.editorWindow.endSaveCalls.join() === '0' &&
+    run.commands.join() === 'write_editor_bin,print_document,print_to_printer,force_close', run.commands.join());
+  run.bridge.stopTimers();
 }
 
 finish(results);

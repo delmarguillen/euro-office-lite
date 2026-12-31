@@ -2711,9 +2711,12 @@ function _eoWatchCellEdit(api) {
 function _eoReportModified() {
   function report() {
     var modified = window.AscDesktopEditor._isModified || _eoEditingCell;
-    // A real undo, unlike the clean report at save start, has no pending
-    // write. Cancelling a later Save As must not resurrect that old edit.
-    if (!modified && !_eoSavesPending) _eoMarkSavedChanges();
+    // An undo can clear the mark when no write is pending. After a save
+    // takes over EndSave, delivery alone guards Close without preventing
+    // a later undo from clearing the mark.
+    var print = _eoPrintRunning;
+    var deliveryOnly = print && print.delivering && print.hasSave && _eoSavesPending === 1;
+    if (!modified && (!_eoSavesPending || deliveryOnly)) _eoMarkSavedChanges();
     invoke('set_document_modified', { modified: modified }).catch(function(){});
   }
   // sdkjs reports a clean document just before it starts LocalFileSave.
@@ -2776,8 +2779,8 @@ function _eoMarkSavedChanges() {
 // ends (set_save_pending false). Nothing else ends one, in either place.
 var _eoSavesPending = 0;
 
-function _eoBeginSave(writesFile) {
-  if (!writesFile && !_eoUnsavedChanges) return false;
+function _eoBeginSave(required) {
+  if (!required && !_eoUnsavedChanges) return false;
   _eoSavesPending += 1;
   // Rust issues a unique ID, including across reloads. An old completion
   // cannot remove an operation the next page has started.
@@ -2835,10 +2838,8 @@ async function _eoFailSave(ref, err, wasModified) {
 
 // A print and a save hand the document to the backend in the same file of
 // the instance folder (Editor.bin; for a PDF, the pdf_save folder), and x2t
-// reads it for both. They take turns: a save asked for while a print runs is
-// made when the print ends.
+// reads it for both. A save waits for the print to release that input.
 var _eoPrintRunning = null;
-var _eoSavesWaitingForPrint = 0;
 // Whether the print that runs has already refused another one with a notice.
 var _eoPrintBusyTold = false;
 
@@ -2881,7 +2882,8 @@ function _eoWindowsPrinters(raw) {
 window._eoWindowsPrinters = _eoWindowsPrinters;
 
 function _eoBeginPrint() {
-  var print = {};
+  var print = { delivering: false, hasSave: false };
+  print.inputDone = new Promise(function(resolve) { print.releaseInput = resolve; });
   print.ended = new Promise(function(resolve) { print.end = resolve; });
   _eoPrintRunning = print;
   _eoPrintBusyTold = false;
@@ -2892,26 +2894,25 @@ function _eoBeginPrint() {
 function _eoEndPrint(print) {
   _eoPrintRunning = null;
   window.AscDesktopEditor._isPrinting = false;
+  if (!print.delivering) print.releaseInput();
   print.end();
 }
 
 async function _eoWaitForPrint() {
-  if (!_eoPrintRunning) return;
-  window._eoLog('[SAVE] waiting for the print to end');
-  _eoSavesWaitingForPrint += 1;
-  try {
-    await _eoPrintRunning.ended;
-  } finally {
-    _eoSavesWaitingForPrint -= 1;
-  }
+  var print = _eoPrintRunning;
+  if (!print) return;
+  // LocalFileSave has already reserved its own pending ID. It owns the
+  // SDK save result even if it finishes before the printer responds.
+  print.hasSave = true;
+  if (!print.delivering) window._eoLog('[SAVE] waiting for print input');
+  await print.inputDone;
 }
 
 // Tells sdkjs how a print ended, the way a save is ended, and puts back the
-// modified mark a print that went well would otherwise take away. Not while a
-// save waits for this print: sdkjs has that save open, and how it ends says
-// whether the document is saved.
+// modified mark a print that went well would otherwise take away. A later
+// save has its own EndSave and must never get a second one from this job.
 function _eoReportPrintEnd(ref, code, wasModified) {
-  if (_eoSavesWaitingForPrint > 0 || _getEditor().editor !== ref.editor) return;
+  if (_eoPrintRunning.hasSave || _getEditor().editor !== ref.editor) return;
   if (_isWindows) {
     var current = _eoRevision();
     var history = current.history;
@@ -5281,8 +5282,8 @@ window.AscDesktopEditor = {
     // Counted with the saves while it runs. sdkjs reports nothing as saved
     // for a print: asc_Print calls this without going through asc_Save.
     var begun = _eoBeginSave();
-    // Only wait for saves already ahead of this print. Later saves see
-    // _eoPrintRunning and wait for us, never the other way around.
+    // Only wait for saves already ahead of this print. Later saves
+    // wait for the shared input, never the other way around.
     var previous = _eoLastWrite;
     var panelRevision = panel && previous ? _eoRevision() : null;
     var print = _eoBeginPrint();
@@ -5362,6 +5363,13 @@ window.AscDesktopEditor = {
         var job = { printer: printerName };
         if (copies !== undefined) job.copies = copies;
         if (pages !== undefined) job.pages = pages;
+        if (_isWindows) {
+          // Only print_output.pdf is needed now. Keep a pending ID even
+          // for a clean document so native Close cannot remove that PDF.
+          if (!begun) begun = _eoBeginSave(true);
+          print.delivering = true;
+          print.releaseInput();
+        }
         await invoke('print_to_printer', job);
       } else {
         var shown = await invoke('print_with_system_dialog', { requested: systemDialog });
