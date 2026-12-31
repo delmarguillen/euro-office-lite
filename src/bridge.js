@@ -2917,11 +2917,17 @@ function _eoReportPrintEnd(ref, code, wasModified) {
     var history = current.history;
     // A print counts as pending, so a genuine undo cannot clear the mark
     // until now. Require both the editor and the user history to agree.
-    if (!window.AscDesktopEditor._isModified && !_eoEditingCell && !_eoUnwritten &&
+    var atSavedPoint = !window.AscDesktopEditor._isModified && !_eoUnwritten &&
         history && !_eoDetachedHistories.has(history) && !_eoWrites.size &&
         typeof history.Is_UserSaveMode === 'function' && history.Is_UserSaveMode() &&
-        typeof history.Have_Changes === 'function' && history.Have_Changes(undefined, true) === false) {
+        typeof history.Have_Changes === 'function' && history.Have_Changes(undefined, true) === false;
+    if (!_eoEditingCell && atSavedPoint) {
       _eoMarkSavedChanges();
+    } else if (_eoEditingCell && atSavedPoint && wasModified && _eoUnsavedChanges) {
+      // Undo reached the saved point, but a cell edit is still pending.
+      // Keep the unsaved flag and tell the backend it is modified until
+      // the editor reports whether the user committed or cancelled it.
+      _eoReportModified();
     } else {
       _eoRestoreModified(wasModified || _eoUnsavedChanges);
     }

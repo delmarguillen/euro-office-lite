@@ -8,7 +8,7 @@
 // does. sdkjs calls onDocumentModifiedChanged(false) as a save begins.
 //
 // Run: node scripts/test-bridge-save-during-print.mjs [path/to/bridge.js]
-import { check, finish, loadBridge } from './bridge-test-harness.mjs';
+import { check, finish, loadBridge, loadSdkjsSnippet } from './bridge-test-harness.mjs';
 
 const results = [];
 const DOCX = 65;
@@ -27,8 +27,8 @@ async function settleAll() {
 
 // A bridge with report.docx open and a print whose dialog is open: `dialog`
 // closes it, with the answer of the backend or with its error.
-async function printing({ modified, windowsQuick = false }) {
-  const backend = { modified: false, savesPending: 0 };
+async function printing({ modified, windowsQuick = false, sheet = false }) {
+  const backend = { modified: false, savesPending: 0, reports: [] };
   const commands = [];
   const errors = [];
   const dialog = deferred();
@@ -36,7 +36,10 @@ async function printing({ modified, windowsQuick = false }) {
   const bridge = await loadBridge({
     platform: windowsQuick ? 'Win32' : 'Linux x86_64',
     invoke: {
-      set_document_modified: ({ modified }) => { backend.modified = modified; },
+      set_document_modified: ({ modified }) => {
+        backend.modified = modified;
+        backend.reports.push(modified);
+      },
       set_save_pending: ({ pending }) => { backend.savesPending += pending ? 1 : -1; },
       write_editor_bin: record('write_editor_bin', 'ok'),
       print_document: record('print_document', 'ok'),
@@ -59,7 +62,8 @@ async function printing({ modified, windowsQuick = false }) {
   };
   const editor = bridge.sandbox.AscDesktopEditor;
   editor._editorWindow = editorWindow;
-  editor._currentDocType = 'word';
+  editor._currentDocType = sheet ? 'cell' : 'word';
+  if (sheet) await attachSheet(bridge, editorWindow);
   if (modified) editor.onDocumentModifiedChanged(true);
   editor.Print(windowsQuick ? JSON.stringify({ nativeOptions: { quickPrint: true } }) : undefined);
   await settleAll();
@@ -245,6 +249,84 @@ for (const failed of [false, true]) {
     outcome === Number(failed) && prompts === 1 && !run.commands.includes('force_close') && run.pageUnsaved() &&
     run.backendUnsaved() && !run.editor._isPrinting, run.commands.join());
   run.bridge.stopTimers();
+}
+
+// Use the spreadsheet SDK's user-save check, with one edit that can be
+// undone while Windows is resolving the printer. Cell input has its own
+// editStart/editEnd notifications before it reaches the workbook history.
+async function attachSheet(bridge, frame) {
+  bridge.run('var AscCommon = { CHistory: function() {} };');
+  await loadSdkjsSnippet(bridge, 'src/sdkjs/cell/Local/api.js',
+    'AscCommon.CHistory.prototype.Have_Changes = function(IsNotUserSave, IsNoSavedNoModifyed)', '\n\t};');
+  frame.AscCommon = bridge.sandbox.AscCommon;
+  const history = frame.AscCommon.History = new frame.AscCommon.CHistory();
+  Object.assign(history, {
+    Index: 0, UserSavedIndex: null, ForceSave: false, Points: [{ Items: [{}] }],
+    Is_UserSaveMode: () => true,
+  });
+  const states = frame.Asc.c_oAscCellEditorState = { editStart: 1, editEnd: 0 };
+  const api = frame.Asc.editor;
+  const desktop = bridge.sandbox.AscDesktopEditor;
+  const report = () => desktop.onDocumentModifiedChanged(history.Have_Changes(undefined, true));
+  let notify;
+  api.asc_registerCallback = (name, cb) => { if (name === 'asc_onEditCell') notify = cb; };
+  api.asc_closeCellEditor = (cancel) => {
+    if (!cancel) {
+      history.Points[0] = { Items: [{}] };
+      history.Index = 0;
+    }
+    notify(states.editEnd);
+    report();
+    return true;
+  };
+  frame.undoAndType = () => {
+    history.Index = -1;
+    report();
+    notify(states.editStart);
+  };
+  frame.DesktopOfflineAppDocumentEndSave = (code) => {
+    frame.endSaveCalls.push(code);
+    if (code) history.UserSavedIndex = api.LastUserSavedIndex;
+    report();
+  };
+  desktop.CreateEditorApi(api);
+}
+
+for (const failed of [false, true]) {
+  for (const action of ['cancel', 'commit', 'unwritten', 'detached']) {
+    const run = await printing({ modified: true, windowsQuick: true, sheet: true });
+    const { editorWindow, bridge, backend } = run;
+    const label = (failed ? 'print error' : 'print success') + ', undo, type, ' + action;
+    editorWindow.undoAndType();
+    await settleAll();
+    if (action === 'unwritten') bridge.run('_eoUnwritten = _eoRevision()');
+    if (action === 'detached') bridge.run('_eoDetachedHistories.add(AscCommon.History)');
+    const firstReport = backend.reports.length;
+    check(results, label + ': cell protects both sides before print ends',
+      backend.modified && run.pageUnsaved() && bridge.run('_eoEditingCell'));
+    if (failed) run.dialog.reject(new Error('Printer lookup timed out'));
+    else run.dialog.resolve(JSON.stringify([{ Name: 'Office', IsDefault: true }]));
+    await settleAll();
+    check(results, label + ': no clean signal while the cell is open',
+      !run.editor._isPrinting && !backend.savesPending && backend.modified && run.pageUnsaved() &&
+      bridge.run('_eoEditingCell && _eoUnsavedChanges') && backend.reports.slice(firstReport).every(Boolean) &&
+      editorWindow.endSaveCalls.join() === String(Number(failed)) && run.errors.length === Number(failed));
+    let prompts = 0;
+    bridge.sandbox.__TAURI__.dialog.message = async (_, options) => {
+      if (options?.buttons?.yes) prompts++;
+      return options?.buttons?.cancel;
+    };
+    await bridge.run('_eoRequestClose(true)');
+    check(results, label + ': cancelling Close preserves the active edit',
+      prompts === 1 && !run.commands.includes('force_close') && backend.modified && bridge.run('_eoEditingCell'));
+    editorWindow.Asc.editor.asc_closeCellEditor(action !== 'commit');
+    await settleAll();
+    const dirty = action !== 'cancel';
+    check(results, label + ': only a cancelled edit on a clean history clears the notice',
+      !bridge.run('_eoEditingCell') && run.pageUnsaved() === dirty && run.backendUnsaved() === dirty &&
+      bridge.run('_eoUnsavedChanges') === dirty && (dirty || !bridge.run('_eoUnwritten')));
+    run.bridge.stopTimers();
+  }
 }
 
 finish(results);
