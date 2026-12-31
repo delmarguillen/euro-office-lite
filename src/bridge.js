@@ -1683,7 +1683,7 @@ function _eoWithSheetsOfPrintPanel(args, picked) {
 
 // The spreadsheet panel reuses its settings. Keep the choice made at the
 // click, before waiting for a save, even if the panel reopens meanwhile.
-function _eoWindowsSheetChoice(picked) {
+function _eoWindowsSheetChoice(picked, editor) {
   if (!picked) throw new Error('Missing spreadsheet print settings');
   var type = picked.asc_getPrintType();
   var choice = { type: type, ignore: picked.asc_getIgnorePrintArea() };
@@ -1696,6 +1696,10 @@ function _eoWindowsSheetChoice(picked) {
       throw new Error('Expected a single active sheet');
     }
     choice.active = tabs[0];
+    choice.id = editor.asc_getActiveWorksheetId();
+    if (choice.active !== editor.asc_getActiveWorksheetIndex() || choice.id == null || choice.id === '') {
+      throw new Error('Cannot identify the selected sheet');
+    }
   } else if (type !== EO_PRINT_ENTIRE_WORKBOOK) {
     throw new Error('Unsupported spreadsheet print selection');
   }
@@ -5247,13 +5251,13 @@ window.AscDesktopEditor = {
           // The system link also carries the printer selected in the panel.
           systemDialog = _isWindows && parsed.nativeOptions.usesystemdialog === true;
           quick = parsed.nativeOptions.quickPrint === true;
-          panel = _isWindows && !quick && !systemDialog &&
-            (parsed.nativeOptions.usesystemdialog === false || 'printer' in parsed.nativeOptions);
+          panel = _isWindows && !quick && !systemDialog;
+          // An incomplete panel request must not inherit an earlier destination.
+          if (panel || parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
           if (panel) {
             copies = parsed.nativeOptions.copies;
             pages = parsed.nativeOptions.pages;
           }
-          if (parsed.nativeOptions.printer) printerName = parsed.nativeOptions.printer;
         }
       } catch(e) {}
     }
@@ -5274,6 +5278,7 @@ window.AscDesktopEditor = {
     // Only wait for saves already ahead of this print. Later saves see
     // _eoPrintRunning and wait for us, never the other way around.
     var previous = _eoLastWrite;
+    var panelRevision = panel && previous ? _eoRevision() : null;
     var print = _eoBeginPrint();
     var wasModified = _eoUnsavedChanges;
     // SumatraPDF ignores counts outside this range even though the panel
@@ -5284,7 +5289,7 @@ window.AscDesktopEditor = {
     if ((panel || systemDialog) && window.AscDesktopEditor._currentDocType === 'cell') {
       // Even a refused print must wait its turn before calling EndSave.
       try {
-        sheet = _eoWindowsSheetChoice(picked);
+        sheet = _eoWindowsSheetChoice(picked, ref.editor);
       } catch(e) {
         selectionError = e || new Error('Invalid spreadsheet print settings');
       }
@@ -5312,7 +5317,7 @@ window.AscDesktopEditor = {
           throw selectionError;
         }
       }
-      if (_isWindows && quick && !printerName && !systemDialog) {
+      if (_isWindows && quick && !systemDialog && (!printerName || chosenAtStart)) {
         var queues = window._eoWindowsPrinters(await invoke('list_printers'));
         if (_getEditor().editor !== ref.editor) return;
         printerName = chosenAtStart || queues.current;
@@ -5323,12 +5328,20 @@ window.AscDesktopEditor = {
       // A failed exit from Final or Original can leave a partially undone
       // document. Never serialize that intermediate state for printing.
       if (ref.editor.__eoReviewViewNotLeft) throw new Error('Review view exit failed');
+      // A save may advance the saved marker without moving the history point.
+      // Page numbers belong to the revision visible when the panel was used.
+      if (pages !== undefined && panelRevision && !_eoSameRevision(panelRevision)) {
+        selectionError = new Error('The document changed after pages were selected');
+        throw selectionError;
+      }
       // The backend keeps the PDF it wrote; the two commands below take no path.
       if (window.AscDesktopEditor._currentDocType === 'pdf') {
         // A PDF prints as itself, with the editor's changes applied.
         await invoke('print_document', { pdfChanges: _eoPdfChanges(ref) });
       } else {
-        if (sheet && sheet.active !== undefined && sheet.active !== ref.editor.asc_getActiveWorksheetIndex()) {
+        if (sheet && sheet.active !== undefined &&
+            (sheet.active !== ref.editor.asc_getActiveWorksheetIndex() ||
+             sheet.id !== ref.editor.asc_getActiveWorksheetId())) {
           selectionError = new Error('The selected sheet is no longer active');
           throw selectionError;
         }

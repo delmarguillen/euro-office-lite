@@ -56,6 +56,7 @@ async function printingBridge(dialogAnswer, viewerAnswer = 'ok', platform, print
 // nativeOptions through Print. Page indices are zero-based or null.
 function pickSheets(test, type, tabs, start, end, ignore = false) {
   test.editorWindow.Asc.editor.asc_getActiveWorksheetIndex = () => 0;
+  test.editorWindow.Asc.editor.asc_getActiveWorksheetId = () => 'sheet-1';
   test.editorWindow.AscDesktopEditor_PrintOptions = {
     advancedOptions: {
       asc_getPrintType: () => type,
@@ -65,6 +66,18 @@ function pickSheets(test, type, tabs, start, end, ignore = false) {
       asc_getEndPageIndex: () => end,
     },
   };
+}
+
+// Hold the request at the save that already owns Editor.bin.
+async function printAfterWrite(test, nativeOptions, duringWrite) {
+  let release;
+  const shell = test.bridge.sandbox;
+  shell._eoLastWrite = { done: new Promise(resolve => { release = resolve; }) };
+  const pending = shell.AscDesktopEditor.Print(JSON.stringify({ nativeOptions }));
+  duringWrite();
+  release();
+  await pending;
+  shell._eoLastWrite = null;
 }
 
 function afterThePdf(calls) {
@@ -168,6 +181,18 @@ for (const [label, rows, chosen, expected] of [
   test.bridge.stopTimers();
 }
 
+for (const [chosen, expected] of [['First', 'First'], ['Removed', null], [null, 'Second']]) {
+  const test = await printingBridge('unavailable', 'ok', 'Win32', second);
+  test.editorWindow._eoChosenPrinter = chosen;
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'Second', quickPrint: true } }));
+  check(results, 'named quick print respects the session choice: ' + chosen,
+    test.sent.join() === (expected || '') && test.errors.length === Number(!expected) &&
+    (!chosen || test.calls[0] === 'list_printers') && (expected || test.calls.length === 1) &&
+    !desktop._isPrinting, test.calls.join());
+  test.bridge.stopTimers();
+}
+
 for (const [chosen, later, expected] of [
   [null, 'First', 'Second'],
   ['First', 'Second', 'First'],
@@ -205,6 +230,16 @@ for (const printer of [null, '']) {
   await desktop.Print(JSON.stringify({ nativeOptions: { printer, usesystemdialog: false } }));
   check(results, 'a Windows panel with no destination stops before conversion (' + JSON.stringify(printer) + ')',
     !test.calls.length && test.errors.length === 1 && !desktop._isPrinting, test.calls.join());
+  test.bridge.stopTimers();
+}
+
+for (const nativeOptions of [{}, { pages: '2' }, { pages: 'all', copies: 2 }]) {
+  const test = await printingBridge('printed', 'ok', 'Win32');
+  const desktop = test.bridge.sandbox.AscDesktopEditor;
+  desktop._pendingPrinter = 'Previous';
+  await desktop.Print(JSON.stringify({ nativeOptions }));
+  check(results, 'incomplete Windows panel does not reuse a destination: ' + JSON.stringify(nativeOptions),
+    !test.calls.length && test.errors.length === 1 && !desktop._isPrinting);
   test.bridge.stopTimers();
 }
 
@@ -345,17 +380,12 @@ for (const [error, expected] of [
   const test = await printingBridge('printed', 'ok', 'Win32');
   const desktop = test.bridge.sandbox.AscDesktopEditor;
   desktop._currentDocType = 'cell';
-  const panel = JSON.stringify({ nativeOptions: { printer: 'Office', usesystemdialog: false } });
-  let release;
-  test.bridge.sandbox._eoLastWrite = { done: new Promise(resolve => { release = resolve; }) };
   pickSheets(test, 0, [0], 1, 1);
   const settings = test.editorWindow.AscDesktopEditor_PrintOptions.advancedOptions;
-  const pending = desktop.Print(panel);
-  settings.asc_getPrintType = () => 1;
-  settings.asc_getStartPageIndex = settings.asc_getEndPageIndex = () => null;
-  release();
-  await pending;
-  test.bridge.sandbox._eoLastWrite = null;
+  await printAfterWrite(test, { printer: 'Office', usesystemdialog: false }, () => {
+    settings.asc_getPrintType = () => 1;
+    settings.asc_getStartPageIndex = settings.asc_getEndPageIndex = () => null;
+  });
   check(results, 'a pending print keeps its sheet and page despite changes during a save',
     test.jobs.length === 1 && test.jobs[0].pages === '2-2' &&
     test.pdfs.length === 1 && !test.pdfs[0].allSheets && !test.errors.length);
@@ -365,6 +395,49 @@ for (const [error, expected] of [
     test.dialogs.length === 1 && test.dialogs[0].requested && !('pages' in test.dialogs[0]) &&
     test.pdfs.length === 2 && !test.pdfs[1].allSheets && !('pages' in test.pdfs[1]));
   test.bridge.stopTimers();
+}
+
+for (const usesystemdialog of [false, true]) {
+  for (const change of ['switch', 'replace', 'missing id']) {
+    const test = await printingBridge('printed', 'ok', 'Win32');
+    const desktop = test.bridge.sandbox.AscDesktopEditor;
+    desktop._currentDocType = 'cell';
+    pickSheets(test, 0, [0], null, null);
+    const editor = test.editorWindow.Asc.editor;
+    if (change === 'missing id') editor.asc_getActiveWorksheetId = () => undefined;
+    await printAfterWrite(test, { printer: 'Office', usesystemdialog }, () => {
+      if (change === 'switch') editor.asc_getActiveWorksheetIndex = () => 1;
+      if (change === 'replace') editor.asc_getActiveWorksheetId = () => 'sheet-2';
+    });
+    check(results, 'refuse changed sheet ' + JSON.stringify({ usesystemdialog, change }),
+      !test.calls.length && test.errors.length === 1 && !desktop._isPrinting &&
+      test.errors[0] === test.bridge.run("_t('printSelectionError')"));
+    test.bridge.stopTimers();
+  }
+}
+
+for (const type of ['word', 'slide', 'pdf', 'cell']) {
+  for (const change of ['save', 'edit', 'replace']) {
+    const test = await printingBridge('printed', 'ok', 'Win32');
+    const desktop = test.bridge.sandbox.AscDesktopEditor;
+    desktop._currentDocType = type;
+    const history = { Index: 0, Points: [{ Items: [{}] }], UserSavedIndex: -1 };
+    test.editorWindow.AscCommon = { History: history };
+    test.editorWindow.Asc.editor.getDocumentRenderer = () => ({ Save: () => new Uint8Array([1, 2]) });
+    const nativeOptions = { printer: 'Office', usesystemdialog: false };
+    if (type === 'cell') pickSheets(test, 1, null, 1, 1);
+    else nativeOptions.pages = '2';
+    await printAfterWrite(test, nativeOptions, () => {
+      history.UserSavedIndex = 0;
+      if (change === 'edit') history.Points[0].Items.push({});
+      if (change === 'replace') history.Points[0] = { Items: [{}] };
+    });
+    const expected = change === 'save'
+      ? test.jobs.length === 1 && test.jobs[0].pages === (type === 'cell' ? '2-2' : '2') && !test.errors.length
+      : !test.calls.length && test.errors.length === 1 && test.errors[0] === test.bridge.run("_t('printSelectionError')");
+    check(results, type + ' range after a pending write: ' + change, expected && !desktop._isPrinting, test.calls.join());
+    test.bridge.stopTimers();
+  }
 }
 
 for (const [platform, options] of [
