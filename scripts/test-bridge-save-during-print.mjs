@@ -27,7 +27,7 @@ async function settleAll() {
 // The dialog or printer lookup waits for `dialog`. Each of the other
 // phases can be held separately to exercise both orders of completion.
 async function printing({ modified, windowsQuick = false, windowsPanel, sheet = false, pdf = false, held = {} }) {
-  const backend = { modified: false, savesPending: 0, starts: 0, reports: [], invalidId: false };
+  const backend = { modified: false, savesPending: 0, starts: 0, releases: [], reports: [], invalidId: false };
   const ids = new Set();
   let nextId = 0;
   const commands = [];
@@ -46,7 +46,10 @@ async function printing({ modified, windowsQuick = false, windowsPanel, sheet = 
           backend.starts++;
           id = backend.starts === 1 && held.registration ? await held.registration.promise : ++nextId;
           if (Number.isSafeInteger(id) && id > 0) ids.add(id);
-        } else if (!ids.delete(id)) backend.invalidId = true;
+        } else {
+          backend.releases.push(id);
+          if (!ids.delete(id)) backend.invalidId = true;
+        }
         backend.savesPending = ids.size;
         return pending ? id : null;
       },
@@ -449,6 +452,71 @@ for (const modified of [false, true]) {
     !run.commands.includes('print_to_printer') && run.errors.length === 1 && run.backend.starts === 1 &&
     run.editorWindow.endSaveCalls.join() === '1' && released(run) && run.backendUnsaved() && run.pageUnsaved());
   run.bridge.stopTimers();
+}
+
+// Advance just the five-second registration timer without waiting in real time.
+function registrationClock({ sandbox }) {
+  const { setTimeout, clearTimeout } = sandbox;
+  const clock = { starts: 0, clears: 0 };
+  sandbox.setTimeout = (fn, ms) => {
+    if (ms !== 5000) return setTimeout(fn, ms);
+    clock.starts++;
+    clock.fire = fn;
+    return clock;
+  };
+  sandbox.clearTimeout = id => {
+    if (id !== clock) return clearTimeout(id);
+    clock.clears++;
+    clock.fire = null;
+  };
+  return clock;
+}
+
+for (const quick of [false, true]) {
+  for (const arrival of ['on time', 'late before save ends', 'late after save ends', 'never']) {
+    const held = { manual: true, convert: deferred(), registration: deferred(), write: deferred(), driver: deferred() };
+    const run = await printing({ modified: quick, windowsQuick: quick, windowsPanel: 'direct', held });
+    const { backend, bridge, commands } = run;
+    const clock = registrationClock(bridge);
+    const label = (quick ? 'quick' : 'direct') + ' registration ' + arrival;
+    let ended = false;
+    run.startPrint().then(() => { ended = true; });
+    run.dialog.resolve(queues);
+    await settleAll();
+    check(results, label + ': no deadline for conversion',
+      !clock.starts && commands.at(-1) === 'print_document');
+    held.convert.resolve('ok');
+    await settleAll();
+    await pressSave(run);
+    check(results, label + ': only the registration is timed',
+      clock.starts === 1 && clock.fire && !ended && !commands.includes('save_file') && backend.savesPending === 1);
+    const timely = arrival === 'on time';
+    if (timely) held.registration.resolve(101);
+    else clock.fire?.();
+    await settleAll();
+    check(results, label + ': the save proceeds independently and the deadline is cleared',
+      clock.clears === 1 && !clock.fire && ended === !timely && run.editor._isPrinting === timely &&
+      run.errors.length === Number(!timely) && commands.at(-1) === 'save_file' && !backend.releases.length &&
+      backend.savesPending === 1 + Number(timely) && bridge.run('_eoSavesPending') === 1 + Number(timely));
+    const earlyRelease = arrival === 'late before save ends';
+    if (earlyRelease) held.registration.resolve(101);
+    await settleAll();
+    check(results, label + ': a late ID never releases the pending save',
+      backend.releases.join() === (earlyRelease ? '101' : '') && backend.savesPending === 1 + Number(timely) &&
+      !run.editorWindow.endSaveCalls.length && run.pageUnsaved());
+    held.write.resolve('ok');
+    await settleAll();
+    if (arrival === 'late after save ends') held.registration.resolve(101);
+    held.driver.resolve('ok');
+    await settleAll();
+    const expected = earlyRelease ? '101,1' : arrival === 'never' ? '1' : '1,101';
+    check(results, label + ': each known ID released once, no late delivery or second EndSave',
+      ended && released(run) && !run.pageUnsaved() && !run.backendUnsaved() &&
+      backend.starts === 2 && backend.releases.join() === expected && run.errors.length === Number(!timely) &&
+      commands.filter(name => name === 'print_to_printer').length === Number(timely) &&
+      run.editorWindow.endSaveCalls.join() === '0' && clock.starts === 1 && clock.clears === 1, commands.join());
+    bridge.stopTimers();
+  }
 }
 
 // The save can start on either side of the release. None of the earlier

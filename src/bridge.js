@@ -2711,10 +2711,12 @@ function _eoWatchCellEdit(api) {
 function _eoReportModified() {
   function report() {
     var modified = window.AscDesktopEditor._isModified || _eoEditingCell;
-    // A print alone protects Close, even before the first Save As. A
-    // genuine undo before that picker must not become an edit on Cancel.
+    // During delivery one counter belongs to print. Any save still in
+    // _eoWrites after its counter drops has already applied its result
+    // and is only waiting for the backend to acknowledge the release.
     var print = _eoPrintRunning;
-    var printOnly = print && print.direct && _eoSavesPending === 1;
+    var printOnly = print && print.direct && _eoSavesPending === 1 &&
+      (!_eoWrites.size || (print.delivering && print.hasSave));
     if (!modified && (!_eoSavesPending || (printOnly && _eoAtSavedPrintPoint(_eoRevision().history)))) {
       _eoMarkSavedChanges();
     }
@@ -2914,11 +2916,10 @@ async function _eoWaitForPrint() {
   await print.inputDone;
 }
 
-// Require the editor and the user history to agree. An outstanding write
-// or a lost saved point cannot establish a clean document.
+// Require the editor and the user history to agree, with no lost saved point.
 function _eoAtSavedPrintPoint(history) {
   return !window.AscDesktopEditor._isModified && !_eoUnwritten &&
-    history && !_eoDetachedHistories.has(history) && !_eoWrites.size &&
+    history && !_eoDetachedHistories.has(history) &&
     typeof history.Is_UserSaveMode === 'function' && history.Is_UserSaveMode() &&
     typeof history.Have_Changes === 'function' && history.Have_Changes(undefined, true) === false;
 }
@@ -2931,7 +2932,7 @@ function _eoReportPrintEnd(ref, code, wasModified) {
   if (_isWindows) {
     var current = _eoRevision();
     var history = current.history;
-    var atSavedPoint = _eoAtSavedPrintPoint(history);
+    var atSavedPoint = !_eoWrites.size && _eoAtSavedPrintPoint(history);
     if (!_eoEditingCell && atSavedPoint) {
       _eoMarkSavedChanges();
     } else if (_eoEditingCell && atSavedPoint && wasModified && (_eoUnsavedChanges || _eoPrintRunning.direct)) {
@@ -2951,6 +2952,24 @@ function _eoReportPrintEnd(ref, code, wasModified) {
     ref.ew.DesktopOfflineAppDocumentEndSave(code);
   }
   if (code === 0) _eoRestoreModified(wasModified);
+}
+
+// Only time the wait for a native ID once the PDF is ready. A late ID
+// still belongs to this job, but must never start a delivery.
+async function _eoConfirmPrintRegistration(print, begun) {
+  var timer;
+  try {
+    var timeout = new Promise(function(resolve, reject) {
+      timer = setTimeout(function() {
+        print.registrationTimedOut = true;
+        reject(new Error('Print registration timed out'));
+      }, 5000);
+    });
+    var id = await Promise.race([begun, timeout]);
+    if (!_eoValidPendingId(id)) throw new Error('Print registration failed');
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // A second print would write over the PDF the first one is still printing,
@@ -5378,7 +5397,7 @@ window.AscDesktopEditor = {
           // Only print_output.pdf is needed now. Keep a pending ID even
           // for a clean document so native Close cannot remove that PDF.
           if (!begun) begun = _eoBeginSave(true);
-          if (!_eoValidPendingId(await begun)) throw new Error('Print registration failed');
+          await _eoConfirmPrintRegistration(print, begun);
           if (_getEditor().editor !== ref.editor) return;
           print.delivering = true;
           print.releaseInput();
@@ -5399,7 +5418,10 @@ window.AscDesktopEditor = {
       _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
       _eoEndPrint(print);
-      await _eoEndSave(begun, print.direct);
+      // Drop the local counter now. If registration timed out, the
+      // backend release can finish later without delaying the error.
+      var release = _eoEndSave(begun, print.direct);
+      if (!print.registrationTimedOut) await release;
     }
     // After the print has ended: a save that waited for it does not also
     // wait for this dialog to be closed.

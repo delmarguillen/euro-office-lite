@@ -7,7 +7,7 @@ const results = [];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const local = 'src/sdkjs/word/Local/api.js';
 
-async function setup(platform) {
+async function setup(platform, invoke = {}) {
   const r = { disk: 'original', picks: [], exits: 0, modified: false };
   const bridge = await loadBridge({ platform, invoke: {
     list_printers: () => new Promise((resolve, reject) => { r.queues = { resolve, reject }; }),
@@ -19,6 +19,7 @@ async function setup(platform) {
     pick_save_target: () => new Promise(resolve => r.picks.push(resolve)),
     save_file_as: ({ copy }) => { if (!copy) r.disk = r.bin; return copy ? 'copy' : 'ok'; },
     force_close: () => { r.exits++; },
+    ...invoke,
   } });
   bridge.sandbox.__TAURI__.dialog = { message: async (_, { buttons }) => buttons?.cancel };
   await loadSdkjsSnippet(bridge, 'src/sdkjs/word/Editor/History.js',
@@ -118,6 +119,57 @@ for (const phase of ['lookup', 'delivery']) {
         preserved() && r.exits === Number(undo) && r.bridge.run('!_eoSavesPending && !_eoPrintRunning'));
       r.stop();
     }
+  }
+}
+
+// The first picker has restored X. Its release acknowledgment is delayed,
+// but an undo here must count before the next picker captures the mark.
+for (const failed of [false, true]) {
+  for (const editAgain of [false, true]) {
+    let nextId = 0, release, deliver;
+    const r = await setup('Win32', {
+      set_save_pending: ({ pending, id }) => {
+        if (pending) return ++nextId;
+        if (id === 2) return new Promise(resolve => { release = resolve; });
+        return null;
+      },
+    });
+    const label = 'Undo during save release, edit again=' + editAgain + ', failure=' + failed;
+    r.delivery = new Promise((resolve, reject) => {
+      deliver = () => failed ? reject(Error('Printer failed')) : resolve('ok');
+    });
+    const nativeOptions = { printer: 'Office', pages: 'all', usesystemdialog: false };
+    const printing = r.bridge.sandbox.AscDesktopEditor.Print(JSON.stringify({ nativeOptions }));
+    await tick();
+    r.edit('X');
+    const first = r.save();
+    await tick();
+    r.picks[0]?.(null);
+    await tick();
+    check(results, label + ': the first cancellation restored the pending edit',
+      r.printed && release && r.modified && r.history.UserSavedIndex === 0 &&
+      r.bridge.run('!!_eoUnwritten && _eoWrites.size === 1 && _eoSavesPending === 1'));
+    r.undo();
+    await tick();
+    check(results, label + ': only print protects Close after undo',
+      !r.modified && r.bridge.run('!_eoUnsavedChanges && !_eoUnwritten && _eoHasUnsavedChanges()'));
+    if (editAgain) r.edit('Y');
+    release?.();
+    await first;
+    const second = r.save();
+    await tick();
+    r.picks[1]?.(null);
+    await second;
+    check(results, label + ': a second cancellation preserves exactly the current edits',
+      r.picks.length === 2 && r.modified === editAgain && r.bridge.run('!!_eoUnwritten') === editAgain &&
+      r.bridge.run('_eoUnsavedChanges') === editAgain && r.bridge.run('_eoSavesPending === 1 && !_eoWrites.size'));
+    deliver();
+    await printing;
+    await r.bridge.run('_eoRequestClose(true)');
+    check(results, label + ': a clean close is possible only without the new edit',
+      r.exits === Number(!editAgain) && r.disk === 'original' && r.modified === editAgain &&
+      r.history.UserSavedIndex === 0 && r.history.Have_Changes(undefined, true) === editAgain);
+    r.stop();
   }
 }
 
