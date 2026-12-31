@@ -63,7 +63,7 @@ async function printing({ modified, windowsQuick = false, sheet = false }) {
   const editor = bridge.sandbox.AscDesktopEditor;
   editor._editorWindow = editorWindow;
   editor._currentDocType = sheet ? 'cell' : 'word';
-  if (sheet) await attachSheet(bridge, editorWindow);
+  if (sheet) await attachSheet(bridge, editorWindow, modified);
   if (modified) editor.onDocumentModifiedChanged(true);
   editor.Print(windowsQuick ? JSON.stringify({ nativeOptions: { quickPrint: true } }) : undefined);
   await settleAll();
@@ -254,14 +254,15 @@ for (const failed of [false, true]) {
 // Use the spreadsheet SDK's user-save check, with one edit that can be
 // undone while Windows is resolving the printer. Cell input has its own
 // editStart/editEnd notifications before it reaches the workbook history.
-async function attachSheet(bridge, frame) {
+async function attachSheet(bridge, frame, modified) {
   bridge.run('var AscCommon = { CHistory: function() {} };');
   await loadSdkjsSnippet(bridge, 'src/sdkjs/cell/Local/api.js',
     'AscCommon.CHistory.prototype.Have_Changes = function(IsNotUserSave, IsNoSavedNoModifyed)', '\n\t};');
   frame.AscCommon = bridge.sandbox.AscCommon;
   const history = frame.AscCommon.History = new frame.AscCommon.CHistory();
   Object.assign(history, {
-    Index: 0, UserSavedIndex: null, ForceSave: false, Points: [{ Items: [{}] }],
+    Index: modified ? 0 : -1, UserSavedIndex: null, ForceSave: false,
+    Points: modified ? [{ Items: [{}] }] : [],
     Is_UserSaveMode: () => true,
   });
   const states = frame.Asc.c_oAscCellEditorState = { editStart: 1, editEnd: 0 };
@@ -279,11 +280,11 @@ async function attachSheet(bridge, frame) {
     report();
     return true;
   };
-  frame.undoAndType = () => {
+  frame.undo = () => {
     history.Index = -1;
     report();
-    notify(states.editStart);
   };
+  frame.startTyping = () => notify(states.editStart);
   frame.DesktopOfflineAppDocumentEndSave = (code) => {
     frame.endSaveCalls.push(code);
     if (code) history.UserSavedIndex = api.LastUserSavedIndex;
@@ -297,7 +298,8 @@ for (const failed of [false, true]) {
     const run = await printing({ modified: true, windowsQuick: true, sheet: true });
     const { editorWindow, bridge, backend } = run;
     const label = (failed ? 'print error' : 'print success') + ', undo, type, ' + action;
-    editorWindow.undoAndType();
+    editorWindow.undo();
+    editorWindow.startTyping();
     await settleAll();
     if (action === 'unwritten') bridge.run('_eoUnwritten = _eoRevision()');
     if (action === 'detached') bridge.run('_eoDetachedHistories.add(AscCommon.History)');
@@ -327,6 +329,48 @@ for (const failed of [false, true]) {
       bridge.run('_eoUnsavedChanges') === dirty && (dirty || !bridge.run('_eoUnwritten')));
     run.bridge.stopTimers();
   }
+}
+
+// Start clean, commit A while the queue lookup waits, then start B. A
+// clean notification at B's cancellation must not discard A. A real undo
+// of A must still let the user close without a second prompt.
+for (const failed of [false, true]) {
+  const run = await printing({ modified: false, windowsQuick: true, sheet: true });
+  const { editorWindow, bridge, backend, editor } = run;
+  const api = editorWindow.Asc.editor;
+  const label = (failed ? 'print error' : 'print success') + ' with A committed and B open';
+  check(results, label + ': initially clean during queue lookup',
+    run.commands.join() === 'list_printers' && !run.pageUnsaved() && !run.backendUnsaved());
+  editorWindow.startTyping();
+  api.asc_closeCellEditor(false);
+  await settleAll();
+  editorWindow.startTyping();
+  const firstReport = backend.reports.length;
+  if (failed) run.dialog.reject(new Error('Printer lookup timed out'));
+  else run.dialog.resolve(JSON.stringify([{ Name: 'Office', IsDefault: true }]));
+  await settleAll();
+  check(results, label + ': B stays open and protected',
+    !editor._isPrinting && editorWindow.endSaveCalls.join() === String(Number(failed)) &&
+    run.errors.length === Number(failed) && bridge.run('_eoEditingCell') && backend.modified);
+  api.asc_closeCellEditor(true);
+  editor.onDocumentModifiedChanged(false);
+  await settleAll();
+  let prompts = 0;
+  bridge.sandbox.__TAURI__.dialog.message = async (_, options) => {
+    if (options?.buttons?.yes) prompts++;
+    return options?.buttons?.cancel;
+  };
+  await bridge.run('_eoRequestClose(true)');
+  check(results, label + ': cancelling B leaves A unsaved and Close asks',
+    !bridge.run('_eoEditingCell') && run.pageUnsaved() && backend.modified &&
+    backend.reports.slice(firstReport).every(Boolean) && prompts === 1 && !run.commands.includes('force_close'));
+  editorWindow.undo();
+  await settleAll();
+  await bridge.run('_eoRequestClose(true)');
+  check(results, label + ': undoing A permits a clean close',
+    !run.pageUnsaved() && !run.backendUnsaved() && prompts === 1 &&
+    run.commands.filter(name => name === 'force_close').length === 1);
+  bridge.stopTimers();
 }
 
 finish(results);

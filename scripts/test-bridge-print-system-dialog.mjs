@@ -3,7 +3,7 @@
 // the PDF viewer only when the backend has no such dialog.
 //
 // Run: node scripts/test-bridge-print-system-dialog.mjs [path/to/bridge.js]
-import { check, finish, loadBridge } from './bridge-test-harness.mjs';
+import { check, finish, loadBridge, loadSdkjsSnippet } from './bridge-test-harness.mjs';
 
 const results = [];
 
@@ -214,14 +214,48 @@ for (const [chosen, later, expected] of [
   test.bridge.stopTimers();
 }
 
-{
-  const test = await printingBridge('printed', 'ok', 'Win32', second);
-  const desktop = test.bridge.sandbox.AscDesktopEditor;
-  test.editorWindow.Asc.editor.__eoReviewViewNotLeft = true;
-  await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'First', pages: 'all' } }));
-  check(results, 'a failed review exit blocks serialization and dispatch',
-    test.calls.length === 0 && test.errors.length === 1 && !desktop._isPrinting, test.calls.join());
-  test.bridge.stopTimers();
+// Exercise the SDK's exit up to the first operation after undo. The bridge
+// must refuse to print that intermediate state on every desktop platform.
+for (const platform of ['Win32', 'MacIntel', 'Linux x86_64']) {
+  for (const view of ['Final', 'Original']) {
+    const test = await printingBridge('printed', 'ok', platform, second);
+    const { bridge, editorWindow } = test;
+    const desktop = bridge.sandbox.AscDesktopEditor;
+    desktop._currentDocType = 'word';
+    bridge.sandbox.Asc = editorWindow.Asc;
+    const modes = editorWindow.Asc.c_oAscDisplayModeInReview = { Edit: 0, Final: 1, Original: 2, Simple: 3 };
+    bridge.run('function CDocument() {}');
+    for (const method of ['IsViewModeInReview', 'EndViewModeInReview', 'SetDisplayModeInReview']) {
+      await loadSdkjsSnippet(bridge, 'src/sdkjs/word/Editor/Document.js',
+        'CDocument.prototype.' + method + ' = function(', '\n};');
+    }
+    const doc = bridge.run('new CDocument()');
+    const api = editorWindow.Asc.editor;
+    api.WordControl = { m_oLogicDocument: doc };
+    let serializations = 0;
+    api.asc_nativeGetFile = () => { serializations++; return 'bin'; };
+    doc.ViewModeInReview = { mode: modes[view] };
+    doc.sendEvent = () => {};
+    doc.CollaborativeEditing = { Set_GlobalLock() {} };
+    doc.History = { Index: 1, Clear_Redo() { throw new Error('Failed after undo'); } };
+    doc.Document_Undo = () => { doc.History.Index--; };
+    desktop.onDocumentModifiedChanged(true);
+    const label = platform + ' after failed ' + view + ' exit';
+    check(results, label + ': the bridge detects a partial undo',
+      !bridge.run('_eoLeaveReviewView(Asc.editor)') && doc.History.Index === 0 &&
+      api.__eoReviewViewNotLeft && bridge.logs.some(line => line.includes('Failed after undo')));
+    if (platform === 'Win32') {
+      await desktop.Print(JSON.stringify({ nativeOptions: { printer: 'First', pages: 'all', usesystemdialog: false } }));
+    } else {
+      await desktop.Print();
+    }
+    check(results, label + ': no serialization, conversion or dispatch',
+      serializations === 0 && test.calls.length === 0 && doc.History.Index === 0, test.calls.join());
+    check(results, label + ': one error, printing released, edits protected',
+      test.errors.length === 1 && editorWindow.endSaveCalls.join() === '1' && !desktop._isPrinting &&
+      bridge.run('!_eoPrintRunning && !_eoSavesPending && _eoHasUnsavedChanges()'));
+    bridge.stopTimers();
+  }
 }
 
 for (const printer of [null, '']) {
