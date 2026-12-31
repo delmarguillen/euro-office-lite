@@ -316,11 +316,12 @@ async function attachSheet(bridge, frame, modified) {
 }
 
 for (const failed of [false, true]) {
-  for (const action of ['cancel', 'commit', 'unwritten', 'detached']) {
+  for (const action of ['cancel', 'cancel after undo settles', 'commit', 'unwritten', 'detached']) {
     const run = await printing({ modified: true, windowsQuick: true, sheet: true });
     const { editorWindow, bridge, backend } = run;
     const label = (failed ? 'print error' : 'print success') + ', undo, type, ' + action;
     editorWindow.undo();
+    if (action === 'cancel after undo settles') await settleAll();
     editorWindow.startTyping();
     await settleAll();
     if (action === 'unwritten') bridge.run('_eoUnwritten = _eoRevision()');
@@ -345,7 +346,7 @@ for (const failed of [false, true]) {
       prompts === 1 && !run.commands.includes('force_close') && backend.modified && bridge.run('_eoEditingCell'));
     editorWindow.Asc.editor.asc_closeCellEditor(action !== 'commit');
     await settleAll();
-    const dirty = action !== 'cancel';
+    const dirty = !action.startsWith('cancel');
     check(results, label + ': only a cancelled edit on a clean history clears the notice',
       !bridge.run('_eoEditingCell') && run.pageUnsaved() === dirty && run.backendUnsaved() === dirty &&
       bridge.run('_eoUnsavedChanges') === dirty && (dirty || !bridge.run('_eoUnwritten')));

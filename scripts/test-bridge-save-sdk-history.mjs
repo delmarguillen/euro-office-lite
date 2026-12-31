@@ -71,6 +71,56 @@ async function setup(platform) {
 
 const target = { name: 'saved.docx', token: 'saved' };
 
+// Cancelling the first Save As during a print must preserve an edit, but
+// cannot resurrect one already undone during lookup or driver delivery.
+for (const phase of ['lookup', 'delivery']) {
+  for (const failed of [false, true]) {
+    for (const undo of [false, true]) {
+      const r = await setup('Win32');
+      const label = 'Cancel Save As, edit during ' + phase + ', undo=' + undo + ', failure=' + failed;
+      let deliver, finishPrint, pending;
+      r.delivery = new Promise((resolve, reject) => {
+        deliver = () => failed ? reject(Error('Printer failed')) : resolve('ok');
+      });
+      if (phase === 'lookup') {
+        r.edit('A');
+        finishPrint = await quickPrint(r);
+      } else {
+        const nativeOptions = { printer: 'Office', pages: 'all', usesystemdialog: false };
+        pending = r.bridge.sandbox.AscDesktopEditor.Print(JSON.stringify({ nativeOptions }));
+        await tick();
+        r.edit('A');
+      }
+      if (undo) r.undo();
+      await tick();
+      const writing = r.save();
+      await tick();
+      if (finishPrint) {
+        check(results, label + ': picker waits for lookup', !r.picks.length);
+        pending = finishPrint(false);
+        await tick();
+      }
+      r.picks[0]?.(null);
+      await tick();
+      const preserved = () => r.modified === !undo && r.history.UserSavedIndex === 0 &&
+        r.history.Have_Changes(undefined, true) === !undo && r.disk === 'original' &&
+        r.bridge.run('_eoUnsavedChanges') === !undo && r.bridge.run('!!_eoUnwritten') === !undo;
+      check(results, label + ': original save point restored before delivery ends',
+        r.printed && r.picks.length === 1 && preserved() &&
+        r.bridge.run('AscDesktopEditor._isPrinting && !_eoWrites.size && _eoSavesPending === 1'));
+      if (r.printed) deliver();
+      await pending;
+      r.picks[0]?.(null);
+      await writing;
+      await tick();
+      await r.bridge.run('_eoRequestClose(true)');
+      check(results, label + ': only the undone document closes without prompting',
+        preserved() && r.exits === Number(undo) && r.bridge.run('!_eoSavesPending && !_eoPrintRunning'));
+      r.stop();
+    }
+  }
+}
+
 // A completed Save As owns the SDK history, even when the printer is
 // still busy. A subsequent edit invalidates a pending Close request.
 for (const failed of [false, true]) {
