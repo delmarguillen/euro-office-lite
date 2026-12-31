@@ -22,8 +22,10 @@ export async function loadBridge({ platform = 'Linux x86_64', invoke = {}, fetch
   const timers = new Set();
   // What the bridge listens for, so a check can send it a backend event.
   const listeners = new Map();
+  let nextSaveId = 0;
   const handlers = {
     js_log: () => null,
+    set_save_pending: ({ pending }) => pending ? ++nextSaveId : null,
     take_pending_open_file: () => null,
     ...invoke,
   };

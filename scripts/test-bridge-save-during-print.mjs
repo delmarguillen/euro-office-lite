@@ -27,7 +27,7 @@ async function settleAll() {
 // The dialog or printer lookup waits for `dialog`. Each of the other
 // phases can be held separately to exercise both orders of completion.
 async function printing({ modified, windowsQuick = false, windowsPanel, sheet = false, pdf = false, held = {} }) {
-  const backend = { modified: false, savesPending: 0, reports: [], invalidId: false };
+  const backend = { modified: false, savesPending: 0, starts: 0, reports: [], invalidId: false };
   const ids = new Set();
   let nextId = 0;
   const commands = [];
@@ -41,11 +41,14 @@ async function printing({ modified, windowsQuick = false, windowsPanel, sheet = 
         backend.modified = modified;
         backend.reports.push(modified);
       },
-      set_save_pending: ({ pending, id }) => {
-        if (pending) ids.add(++nextId);
-        else if (!ids.delete(id)) backend.invalidId = true;
+      set_save_pending: async ({ pending, id }) => {
+        if (pending) {
+          backend.starts++;
+          id = backend.starts === 1 && held.registration ? await held.registration.promise : ++nextId;
+          if (Number.isSafeInteger(id) && id > 0) ids.add(id);
+        } else if (!ids.delete(id)) backend.invalidId = true;
         backend.savesPending = ids.size;
-        return pending ? nextId : null;
+        return pending ? id : null;
       },
       write_editor_bin: record('write_editor_bin', held.input?.promise ?? 'ok'),
       print_document: record('print_document', held.convert?.promise ?? 'ok'),
@@ -401,6 +404,50 @@ function deliveryOnly(run) {
 function released(run) {
   return !run.editor._isPrinting && !run.backend.savesPending && !run.backend.invalidId &&
     run.bridge.run('!_eoPrintRunning && !_eoWrites.size && !_eoSavesPending');
+}
+
+// A printer must not see the job before native Close protects its PDF.
+// A waiting save has a separate ID (1) even if registration fails.
+for (const modified of [false, true]) {
+  for (const id of ['reject', undefined, null, 0, -1, '1', 1.5, 2 ** 53, 101]) {
+    const held = { registration: deferred(), write: deferred(), driver: deferred() };
+    const run = await printing({ modified, windowsQuick: modified, windowsPanel: 'direct', held });
+    const label = (modified ? 'dirty quick' : 'clean direct') + ', registration ' + String(id);
+    run.dialog.resolve(queues);
+    await settleAll();
+    await pressSave(run);
+    check(results, label + ': registration holds both delivery and the next write',
+      run.commands.at(-1) === 'print_document' && run.backend.savesPending === 1 &&
+      run.bridge.run('_eoSavesPending === 2') && !run.editorWindow.endSaveCalls.length, run.commands.join());
+    if (id === 'reject') held.registration.reject(Error('Could not register print'));
+    else held.registration.resolve(id);
+    await settleAll();
+    const accepted = id === 101;
+    const attempts = () => run.commands.filter(name => name === 'print_to_printer').length;
+    check(results, label + ': only a valid ID allows printing, the write stays protected',
+      attempts() === Number(accepted) && run.commands.at(-1) === 'save_file' &&
+      run.editor._isPrinting === accepted && !run.editorWindow.endSaveCalls.length &&
+      run.bridge.run('_eoSavesPending') === 1 + Number(accepted) &&
+      run.backend.savesPending === 1 + Number(accepted) && !run.backend.invalidId, run.commands.join());
+    held.write.resolve('ok');
+    held.driver.resolve('ok');
+    await settleAll();
+    check(results, label + ': no retries, leaked IDs or duplicate EndSave',
+      attempts() === Number(accepted) && run.backend.starts === 2 && run.errors.length === Number(!accepted) &&
+      run.editorWindow.endSaveCalls.join() === '0' && released(run) && !run.pageUnsaved() && !run.backendUnsaved());
+    run.bridge.stopTimers();
+  }
+}
+
+{
+  const held = { registration: deferred() };
+  const run = await printing({ modified: true, windowsPanel: 'direct', held });
+  held.registration.reject(Error('Could not register print'));
+  await settleAll();
+  check(results, 'a rejected registration alone leaves the original edit protected',
+    !run.commands.includes('print_to_printer') && run.errors.length === 1 && run.backend.starts === 1 &&
+    run.editorWindow.endSaveCalls.join() === '1' && released(run) && run.backendUnsaved() && run.pageUnsaved());
+  run.bridge.stopTimers();
 }
 
 // The save can start on either side of the release. None of the earlier

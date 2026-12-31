@@ -2787,12 +2787,17 @@ function _eoBeginSave(required) {
   return invoke('set_save_pending', { pending: true }).catch(function(){});
 }
 
+function _eoValidPendingId(id) {
+  return Number.isSafeInteger(id) && id > 0;
+}
+
 // Called after the save's outcome is applied: a failure has already put the
 // modified flag back (_eoRestoreModified), so the backend never sees both off.
-async function _eoEndSave(begun) {
+async function _eoEndSave(begun, requireId) {
   if (!begun) return;
   _eoSavesPending -= 1;
   var id = await begun;
+  if (requireId && !_eoValidPendingId(id)) return;
   await invoke('set_save_pending', { pending: false, id: id }).catch(function(){});
 }
 
@@ -2881,8 +2886,8 @@ function _eoWindowsPrinters(raw) {
 }
 window._eoWindowsPrinters = _eoWindowsPrinters;
 
-function _eoBeginPrint() {
-  var print = { delivering: false, hasSave: false };
+function _eoBeginPrint(direct) {
+  var print = { direct: direct, delivering: false, hasSave: false };
   print.inputDone = new Promise(function(resolve) { print.releaseInput = resolve; });
   print.ended = new Promise(function(resolve) { print.end = resolve; });
   _eoPrintRunning = print;
@@ -5286,7 +5291,7 @@ window.AscDesktopEditor = {
     // wait for the shared input, never the other way around.
     var previous = _eoLastWrite;
     var panelRevision = panel && previous ? _eoRevision() : null;
-    var print = _eoBeginPrint();
+    var print = _eoBeginPrint(_isWindows && !systemDialog && !!(panel || quick || printerName));
     var wasModified = _eoUnsavedChanges;
     // SumatraPDF ignores counts outside this range even though the panel
     // accepts larger numbers. Refuse them before writing the print PDF.
@@ -5363,10 +5368,12 @@ window.AscDesktopEditor = {
         var job = { printer: printerName };
         if (copies !== undefined) job.copies = copies;
         if (pages !== undefined) job.pages = pages;
-        if (_isWindows) {
+        if (print.direct) {
           // Only print_output.pdf is needed now. Keep a pending ID even
           // for a clean document so native Close cannot remove that PDF.
           if (!begun) begun = _eoBeginSave(true);
+          if (!_eoValidPendingId(await begun)) throw new Error('Print registration failed');
+          if (_getEditor().editor !== ref.editor) return;
           print.delivering = true;
           print.releaseInput();
         }
@@ -5386,7 +5393,7 @@ window.AscDesktopEditor = {
       _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
       _eoEndPrint(print);
-      await _eoEndSave(begun);
+      await _eoEndSave(begun, print.direct);
     }
     // After the print has ended: a save that waited for it does not also
     // wait for this dialog to be closed.
