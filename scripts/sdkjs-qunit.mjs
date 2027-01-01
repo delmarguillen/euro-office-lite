@@ -74,10 +74,43 @@ function cdnFile(url) {
   return require.resolve(CDN[pathname]);
 }
 
+const numFormatURL = pathToFileURL(path.join(testsDir, 'cell/spreadsheet-calculation/NumFormatParse.js'));
+
+// Remove this override when the SDK uses its date helper for all four
+// yearless inputs. Leave the parser and explicitly dated cases untouched.
+function numFormatSource() {
+  let source = readFileSync(numFormatURL, 'utf8');
+  const january = "['2-Jan', 46024,";
+  if (!source.includes('function getDateSerial(month, day)') || source.split(january).length !== 2) {
+    fail('NumFormatParse.js changed: review the yearless date override');
+  }
+  source = source.replace(january, "['2-Jan', getDateSerial(1, 2),");
+  for (const [input, serial, date] of [
+    ['1/2', 46024, 'getDateSerial(1, 2)'],
+    ['1/11', 46033, 'getDateSerial(1, 11)'],
+    ['3/4', 46085, 'getDateSerial(3, 4)'],
+  ]) {
+    const key = `['${input}',`;
+    const start = source.indexOf(key);
+    const end = source.indexOf('}]', start);
+    const row = source.slice(start, end);
+    const expected = new RegExp(`v: ${serial}(?=\\s*})`, 'g');
+    const unique = start >= 0 && start === source.lastIndexOf(key);
+    if (!unique || end < 0 || row.includes("['", key.length) || row.match(expected)?.length !== 7) {
+      fail(`NumFormatParse.js changed: review the date expectations for ${input}`);
+    }
+    source = source.slice(0, start) + row.replace(expected, `v: ${date}`) + source.slice(end);
+  }
+  return source;
+}
+
 async function serveOffline(page, refused) {
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const url = request.url();
+    if (url === numFormatURL.href) {
+      return request.respond({ status: 200, contentType: 'application/javascript', body: numFormatSource() });
+    }
     if (!/^https?:/.test(url)) return request.continue();
     const file = cdnFile(url);
     if (!file) {
