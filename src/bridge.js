@@ -1600,15 +1600,18 @@ window._eoSetLang = function(code) {
 
 // ── end i18n ──
 
-// Hands the open document to the backend as Editor.bin.
-async function _eoWriteEditorBin(ref) {
+function _eoEditorBinData(ref) {
   var binData = ref.editor.asc_nativeGetFile();
   if (!binData) {
     // The caller's catch tells the user and releases the editor.
     throw new Error('Print aborted: asc_nativeGetFile returned no data');
   }
-  var b64 = typeof binData === 'string' ? btoa(binData) : _eoBytesToBase64(new Uint8Array(binData));
-  await invoke('write_editor_bin', { data: b64 });
+  return typeof binData === 'string' ? btoa(binData) : _eoBytesToBase64(new Uint8Array(binData));
+}
+
+// Hands the open document or a quick-print snapshot to the backend as Editor.bin.
+async function _eoWriteEditorBin(ref, data = _eoEditorBinData(ref)) {
+  await invoke('write_editor_bin', { data: data });
 }
 
 function _eoBytesToBase64(bytes) {
@@ -5315,7 +5318,8 @@ window.AscDesktopEditor = {
     // Only wait for saves already ahead of this print. Later saves
     // wait for the shared input, never the other way around.
     var previous = _eoLastWrite;
-    var panelRevision = panel && previous ? _eoRevision() : null;
+    var quickWindows = _isWindows && quick && !systemDialog;
+    var printRevision = (panel || quickWindows) && previous ? _eoRevision() : null;
     var print = _eoBeginPrint(_isWindows && !systemDialog && !!(panel || quick || printerName));
     var wasModified = _eoUnsavedChanges;
     // SumatraPDF ignores counts outside this range even though the panel
@@ -5332,12 +5336,28 @@ window.AscDesktopEditor = {
       }
     }
     var failure = null;
+    var snapshot;
     try {
+      var pdf = window.AscDesktopEditor._currentDocType === 'pdf';
+      var printArgs;
+      var snapshotError;
+      if (quickWindows) {
+        // Freeze bytes and options before any wait. Edits may not reach History.
+        // Only memory is private here. Even errors must wait for the prior save.
+        try {
+          if (ref.editor.__eoReviewViewNotLeft) throw new Error('Review view exit failed');
+          snapshot = pdf ? _eoPdfChanges(ref) : _eoEditorBinData(ref);
+          if (!pdf) printArgs = _eoWithSheetsOfPrintPanel(_eoWithSheetLocale(ref, {}), picked);
+        } catch(e) {
+          snapshotError = e || new Error('Quick print could not read the document');
+        }
+      }
       if (previous) {
         await previous.done.catch(function(){});
         if (_getEditor().editor !== ref.editor) return;
         wasModified = _eoUnsavedChanges;
       }
+      if (snapshotError) throw snapshotError;
       if (invalidCopies) throw new Error('Invalid direct print copy count');
       if (panel && !printerName) throw new Error('No printer selected');
       if ((panel || systemDialog) && parsed.printOptions && parsed.printOptions.selection) {
@@ -5354,27 +5374,33 @@ window.AscDesktopEditor = {
           throw selectionError;
         }
       }
-      if (_isWindows && quick && !systemDialog && (!printerName || chosenAtStart)) {
-        var queues = window._eoWindowsPrinters(await invoke('list_printers'));
-        if (_getEditor().editor !== ref.editor) return;
-        printerName = chosenAtStart || queues.current;
-        if (!queues.list.some(function(row) { return row.name === printerName; })) {
-          throw new Error('No available printer for quick print');
-        }
-      }
       // A failed exit from Final or Original can leave a partially undone
       // document. Never serialize that intermediate state for printing.
       if (ref.editor.__eoReviewViewNotLeft) throw new Error('Review view exit failed');
       // A save may advance the saved marker without moving the history point.
       // Page numbers belong to the revision visible when the panel was used.
-      if (pages !== undefined && panelRevision && !_eoSameRevision(panelRevision)) {
+      if (printRevision && (quickWindows || pages !== undefined) && !_eoSameRevision(printRevision)) {
+        if (quickWindows) throw new Error('The document changed while quick print waited for a save');
         selectionError = new Error('The document changed after pages were selected');
         throw selectionError;
       }
+      if (quickWindows && (!printerName || chosenAtStart)) {
+        var queues = window._eoWindowsPrinters(await invoke('list_printers'));
+        if (_getEditor().editor !== ref.editor) return;
+        if (ref.editor.__eoReviewViewNotLeft) throw new Error('Review view exit failed');
+        printerName = chosenAtStart || queues.current;
+        if (!queues.list.some(function(row) { return row.name === printerName; })) {
+          throw new Error('No available printer for quick print');
+        }
+      }
       // The backend keeps the PDF it wrote; the two commands below take no path.
-      if (window.AscDesktopEditor._currentDocType === 'pdf') {
+      if (pdf) {
         // A PDF prints as itself, with the editor's changes applied.
-        await invoke('print_document', { pdfChanges: _eoPdfChanges(ref) });
+        var conversion = invoke('print_document', {
+          pdfChanges: snapshot === undefined ? _eoPdfChanges(ref) : snapshot
+        });
+        snapshot = undefined;
+        await conversion;
       } else {
         if (sheet && sheet.active !== undefined &&
             (sheet.active !== ref.editor.asc_getActiveWorksheetIndex() ||
@@ -5382,10 +5408,14 @@ window.AscDesktopEditor = {
           selectionError = new Error('The selected sheet is no longer active');
           throw selectionError;
         }
-        await _eoWriteEditorBin(ref);
-        var printArgs = _eoWithSheetLocale(ref, {});
-        if (sheet) _eoWithAllSheets(printArgs, sheet.type, sheet.ignore);
-        else _eoWithSheetsOfPrintPanel(printArgs, picked);
+        var writing = _eoWriteEditorBin(ref, snapshot);
+        snapshot = undefined;
+        await writing;
+        if (!printArgs) {
+          printArgs = _eoWithSheetLocale(ref, {});
+          if (sheet) _eoWithAllSheets(printArgs, sheet.type, sheet.ignore);
+          else _eoWithSheetsOfPrintPanel(printArgs, picked);
+        }
         await invoke('print_document', printArgs);
       }
 
@@ -5417,6 +5447,7 @@ window.AscDesktopEditor = {
       failure = e;
       _eoReportPrintEnd(ref, 1, wasModified);
     } finally {
+      snapshot = undefined;
       _eoEndPrint(print);
       // Drop the local counter now. If registration timed out, the
       // backend release can finish later without delaying the error.

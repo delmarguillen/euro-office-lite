@@ -33,7 +33,13 @@ async function printing({ modified, windowsQuick = false, windowsPanel, sheet = 
   const commands = [];
   const errors = [];
   const dialog = deferred();
-  const record = (command, answer) => () => { commands.push(command); return answer; };
+  backend.inputs = [];
+  const record = (command, answer) => (args) => {
+    commands.push(command);
+    if (command === 'write_editor_bin') backend.inputs.push(args.data);
+    if (command === 'print_document' && args.pdfChanges !== undefined) backend.inputs.push(args.pdfChanges);
+    return answer;
+  };
   const bridge = await loadBridge({
     platform: windowsQuick || windowsPanel ? 'Win32' : 'Linux x86_64',
     invoke: {
@@ -61,7 +67,7 @@ async function printing({ modified, windowsQuick = false, windowsPanel, sheet = 
       current_document: () => ({ token: 'tok-current', name: 'report.docx' }),
       force_close: record('force_close', 'ok'),
       save_file: record('save_file', held.write?.promise ?? 'ok'),
-      save_pdf: record('save_pdf', 'ok'),
+      save_pdf: record('save_pdf', held.write?.promise ?? 'ok'),
       pick_save_target: record('pick_save_target', held.target ?? null),
       save_file_as: ({ copy }) => {
         commands.push(copy ? 'export' : 'save_file_as');
@@ -190,7 +196,7 @@ function checkSaved(run, when) {
 for (const saveAs of [false, true]) {
   const run = await printing({ modified: true, windowsQuick: true });
   await pressSave(run, saveAs ? 'saveas=true;' : '');
-  check(results, 'Windows save waits for discovery without serializing the print',
+  check(results, 'Windows save waits for discovery without writing the print input',
     run.commands.join() === 'list_printers', run.commands.join());
   if (run.commands.includes('list_printers')) run.dialog.reject(new Error('Printer lookup timed out'));
   else run.dialog.resolve('cancelled');
@@ -408,6 +414,86 @@ function deliveryOnly(run) {
 function released(run) {
   return !run.editor._isPrinting && !run.backend.savesPending && !run.backend.invalidId &&
     run.bridge.run('!_eoPrintRunning && !_eoWrites.size && !_eoSavesPending');
+}
+
+// The editor can reuse the same byte buffer and make edits without a new
+// History point. Only the bytes at the click may reach the printer.
+for (const type of ['word', 'cell', 'slide', 'pdf']) {
+  for (const mode of ['reported', 'unreported', 'unreported during save']) {
+    const label = type + ' quick print, edit ' + mode;
+    const notify = mode === 'reported';
+    const saving = mode === 'unreported during save';
+    const held = { manual: true, write: saving ? deferred() : null };
+    const run = await printing({ modified: !notify, windowsQuick: true, pdf: type === 'pdf', held });
+    run.editor._currentDocType = type;
+    if (saving) {
+      await pressSave(run);
+      run.backend.inputs.length = 0;
+    }
+    const bytes = new Uint8Array([65]);
+    let reads = 0;
+    const capture = () => { reads++; return bytes; };
+    const api = run.editorWindow.Asc.editor;
+    api.asc_nativeGetFile = capture;
+    api.getDocumentRenderer = () => ({ Save: capture });
+    const job = run.startPrint();
+    const expected = saving ? (type === 'pdf' ? 'save_pdf' : 'write_editor_bin,save_file') : 'list_printers';
+    check(results, label + ': captured in memory before waiting',
+      reads === 1 && run.commands.join() === expected, run.commands.join());
+    bytes[0] = 66;
+    if (notify) run.editor.onDocumentModifiedChanged(true);
+    if (saving) held.write.resolve('ok');
+    run.dialog.resolve(queues);
+    await job;
+    await settleAll();
+    check(results, label + ': sent A exactly once and retained B',
+      reads === 1 && run.backend.inputs.join() === 'QQ==' && bytes[0] === 66 &&
+      run.commands.filter(cmd => cmd === 'print_to_printer').length === 1 &&
+      released(run) && !run.errors.length, run.commands.join());
+    if (!saving) checkStillUnsaved(run, label);
+    run.bridge.stopTimers();
+  }
+}
+
+for (const before of [true, false]) {
+  const run = await printing({ modified: true, windowsQuick: true, held: { manual: true } });
+  const api = run.editorWindow.Asc.editor;
+  let reads = 0;
+  api.asc_nativeGetFile = () => { reads++; return 'bin'; };
+  api.__eoReviewViewNotLeft = before;
+  const job = run.startPrint();
+  api.__eoReviewViewNotLeft = true;
+  run.dialog.resolve(queues);
+  await job;
+  await settleAll();
+  check(results, 'failed review exit ' + (before ? 'before' : 'during') + ' discovery prevents output',
+    reads === Number(!before) && run.commands.join() === (before ? '' : 'list_printers') &&
+    released(run) && run.errors.length === 1, run.commands.join());
+  run.bridge.stopTimers();
+}
+
+// A reported revision change invalidates the snapshot. Capture errors
+// also wait for the earlier save before allowing EndSave or an alert.
+for (const fail of [false, true]) {
+  const held = { manual: true, write: deferred() };
+  const run = await printing({ modified: true, windowsQuick: true, held });
+  await pressSave(run);
+  let reads = 0;
+  run.editorWindow.Asc.editor.asc_nativeGetFile = () => { reads++; return fail ? null : 'bin'; };
+  const job = run.startPrint();
+  await settleAll();
+  check(results, 'quick print waits for the earlier write even after a capture failure',
+    reads === 1 && !run.editorWindow.endSaveCalls.length && !run.errors.length && run.editor._isPrinting);
+  if (!fail) run.editor.onDocumentModifiedChanged(true);
+  held.write.resolve('ok');
+  run.dialog.resolve(queues);
+  await job;
+  await settleAll();
+  check(results, 'quick print refuses ' + (fail ? 'failed capture' : 'changed revision') + ' after a save',
+    reads === 1 && run.commands.join() === 'write_editor_bin,save_file' &&
+    released(run) && run.errors.length === 1, run.commands.join());
+  if (!fail) checkStillUnsaved(run, 'quick print refused after a save');
+  run.bridge.stopTimers();
 }
 
 // A printer must not see the job before native Close protects its PDF.
