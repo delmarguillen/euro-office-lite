@@ -15,6 +15,8 @@ from test_journey_macos import png
 from test_release_results import round_data
 
 SHA = 'a' * 40
+LINUX_CASES = 78
+FUNCTIONAL_CASES = 370
 RENDER = png()
 EXTRACTED = '/home/runner/work/_temp/harness/previous/data/usr/bin/euro-office-lite'
 
@@ -206,10 +208,28 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertTrue(data['summary']['automated_complete'], [r for r in data['rows'] if r['decision'] != 'passed'][:1])
         self.assertEqual(data['summary']['visual_review'], 'pending')
         self.assertEqual(data['runs']['linux']['wall_seconds'], 60)
-        self.assertEqual(len(data['rows']), 352 + 24 + 108 + 162 + 18)
-        for group, n in [('functional', 352), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
+        self.assertEqual(len(data['rows']), FUNCTIONAL_CASES + 24 + 108 + 162 + 18)
+        for group, n in [('functional', FUNCTIONAL_CASES), ('upgrade', 24), ('control', 108), ('journey', 18), ('f1', 6)]:
             self.assertEqual(data['summary']['groups'][group], dict(expected=n, passed=n))
         self.assertFalse(matrix.aggregate(self.root, 'f'*40)['summary']['automated_complete'])
+
+    def test_platform_drift_blocks_matching_reports_even_if_total_is_unchanged(self):
+        inventory = matrix.results.inventory
+
+        def shifted(system):
+            cases = inventory(system)
+            cases['xlsx-table-header'] = system == 'linux'
+            return cases
+
+        with patch.object(matrix.results, 'inventory', shifted):
+            for number, system in enumerate(('linux', 'windows', 'macos'), 1):
+                archive(self.root, system, number)
+            data = matrix.aggregate(self.root, SHA)
+
+        self.assertEqual(data['summary']['groups']['functional']['expected'], FUNCTIONAL_CASES)
+        self.assertEqual(data['summary']['errors'], ['functional inventory changed'])
+        self.assertFalse(data['summary']['automated_complete'])
+        self.assertFalse(any(row['credited'] for row in data['rows']))
 
     def test_missing_round_does_not_use_previous_attempt(self):
         archive(self.root, 'linux', 1)
@@ -234,7 +254,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         index(self.base)
         data = matrix.aggregate(self.root)
         rows = [r for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64']
-        self.assertEqual(sum(r['credited'] for r in rows if r['group'] == 'functional'), 74)
+        self.assertEqual(sum(r['credited'] for r in rows if r['group'] == 'functional'), LINUX_CASES)
         self.assertTrue(all(r['decision'] == 'blocked' and not r['credited']
                             for r in rows if r['group'] == 'upgrade'))
         self.assertFalse(data['summary']['automated_complete'])
@@ -279,7 +299,7 @@ class ReleaseMatrixTest(unittest.TestCase):
             self.assertEqual(data['runs']['linux']['attempt'], 2)
             self.assertTrue(data['summary']['errors'])
             self.assertTrue(all(r['decision'] == 'passed' for r in data['rows'] if r['system'] == 'linux'))
-            self.assertEqual(data['summary']['groups']['functional']['passed'], 148 if cancel_run else 74)
+            self.assertEqual(data['summary']['groups']['functional']['passed'], 2 * LINUX_CASES if cancel_run else LINUX_CASES)
 
     def test_cli_requires_one_unambiguous_revision_source(self):
         heads = self.root / 'expected.json'
@@ -365,7 +385,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         index(self.base)
         data = matrix.aggregate(self.root)
         self.assertIn('upgrade-linux x86_64 unsuccessful or incomplete', data['summary']['errors'])
-        self.assertEqual(data['summary']['groups']['functional']['passed'], 148)
+        self.assertEqual(data['summary']['groups']['functional']['passed'], 2 * LINUX_CASES)
         self.assertEqual(data['summary']['groups']['journey']['passed'], 3)
         details = {(r['editor'], r['stage']): (r['observed'], r['seconds'], r['decision'])
                    for r in data['rows'] if r['system'] == 'linux' and r['arch'] == 'x86_64'
@@ -379,7 +399,7 @@ class ReleaseMatrixTest(unittest.TestCase):
     def test_only_previous_linux_functional_binary_is_extracted(self):
         archive(self.root, 'linux', 1)
         file = self.base / 'harness-linux-x86_64-result-2/result.json'
-        self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 148)
+        self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 2 * LINUX_CASES)
         original = matrix.read(file)
         for role, change in [('previous', dict(path=EXES['linux'])), ('target', dict(path=EXTRACTED)),
                              ('previous', dict(path='/other/../' + EXTRACTED.lstrip('/'))),
@@ -388,7 +408,7 @@ class ReleaseMatrixTest(unittest.TestCase):
                 item = dict(original['official'][role], **change)
                 write(file, dict(original, official=dict(original['official'], **{role: item})))
                 index(self.base)
-                self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], 74)
+                self.assertEqual(matrix.aggregate(self.root)['summary']['groups']['functional']['passed'], LINUX_CASES)
 
     def test_application_identity_on_every_system(self):
         for number, system in enumerate(('linux', 'windows', 'macos'), 1):
@@ -412,7 +432,7 @@ class ReleaseMatrixTest(unittest.TestCase):
         next(a for a in artifacts if a['name'].startswith('pilot-linux-aarch64'))['workflow_run']['id'] = 42
         write(listing, artifacts)
         reasons = matrix.aggregate(self.root)['summary']['reasons']
-        self.assertEqual(reasons['report date outside run'], 74)
+        self.assertEqual(reasons['report date outside run'], LINUX_CASES)
         self.assertEqual(reasons['wrong file size or digest'], 1)
         self.assertIn('wrong artifact origin or digest', reasons)
 
