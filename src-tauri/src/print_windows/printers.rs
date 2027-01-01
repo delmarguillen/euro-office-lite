@@ -39,25 +39,53 @@ pub fn discover(panel: bool) -> Reply {
     })
 }
 
-// A blocked spooler may outlive the timeout. Keep its slot occupied until it
-// actually returns. Panel callers share the original deadline, while a send
-// requires a fresh enumeration and never consumes a pending panel snapshot.
+const TIMEOUT: &str = "Printer lookup timed out";
+
+impl Pending {
+    fn wait(&self, deadline: Instant) -> Result<(), String> {
+        let until = deadline.min(self.deadline);
+        let reply = self.result.lock().unwrap();
+        let remaining = until.saturating_duration_since(Instant::now());
+        let (reply, _) = self
+            .ready
+            .wait_timeout_while(reply, remaining, |result| result.is_none())
+            .unwrap();
+        if reply.is_none() || Instant::now() >= until {
+            return Err(TIMEOUT.into());
+        }
+        Ok(())
+    }
+}
+
+// A blocked spooler owns the slot until it actually returns. Only panels
+// share results. Waiting for the slot and reading use one caller budget.
 pub(super) fn query(
     running: &'static InFlight,
     panel: bool,
     limit: Duration,
     read: impl FnOnce() -> Reply + Send + 'static,
 ) -> Reply {
-    const TIMEOUT: &str = "Printer lookup timed out";
-    let mut slot = running.lock().unwrap();
-    let pending = if let Some(active) = slot.as_ref() {
-        if !panel || !active.panel {
-            return Err("Printer lookup already in progress".into());
+    let deadline = Instant::now() + limit;
+    let pending = loop {
+        let mut slot = running.lock().unwrap();
+        if Instant::now() >= deadline {
+            return Err(TIMEOUT.into());
         }
-        Arc::clone(active)
-    } else {
+        if let Some(active) = slot.as_ref() {
+            if panel && active.panel {
+                break Arc::clone(active);
+            }
+            if Instant::now() >= active.deadline {
+                return Err("Printer lookup already in progress".into());
+            }
+            let active = Arc::clone(active);
+            drop(slot);
+            // Even a failed enumeration frees the slot for a fresh lookup.
+            active.wait(deadline)?;
+            continue;
+        }
         let pending = Arc::new(Pending {
-            deadline: Instant::now() + limit,
+            deadline,
             panel,
             result: Mutex::new(None),
             ready: Condvar::new(),
@@ -66,23 +94,22 @@ pub(super) fn query(
         std::thread::Builder::new()
             .name("printer-list".into())
             .spawn(move || {
-                let reply = read();
+                let reply = if Instant::now() < worker.deadline {
+                    read()
+                } else {
+                    Err(TIMEOUT.into())
+                };
                 *running.lock().unwrap() = None;
                 *worker.result.lock().unwrap() = Some(reply);
                 worker.ready.notify_all();
             })
             .map_err(|e| e.to_string())?;
         *slot = Some(Arc::clone(&pending));
-        pending
+        break pending;
     };
-    drop(slot);
+    pending.wait(deadline)?;
     let reply = pending.result.lock().unwrap();
-    let remaining = pending.deadline.saturating_duration_since(Instant::now());
-    let (reply, _) = pending
-        .ready
-        .wait_timeout_while(reply, remaining, |result| result.is_none())
-        .unwrap();
-    if Instant::now() >= pending.deadline {
+    if Instant::now() >= deadline.min(pending.deadline) {
         return Err(TIMEOUT.into());
     }
     reply.clone().ok_or_else(|| TIMEOUT.to_string())?

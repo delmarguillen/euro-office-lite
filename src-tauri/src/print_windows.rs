@@ -486,13 +486,106 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_lookups_share_only_panel_results() {
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::time::{Duration, Instant};
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let limit = Duration::from_secs(3);
+        for (first_panel, next_panel, fail) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let (started, ready) = mpsc::channel();
+            let (release, held) = mpsc::channel();
+            let first = std::thread::spawn(move || {
+                printers::query(&SLOT, first_panel, limit, move || {
+                    started.send(()).unwrap();
+                    held.recv_timeout(limit).unwrap();
+                    if fail {
+                        return Err("Offline".into());
+                    }
+                    Ok(printers::Queues {
+                        names: vec!["Old".into()],
+                        default: first_panel.then(|| "Old".into()),
+                    })
+                })
+            });
+            ready.recv_timeout(limit).unwrap();
+            let next = std::thread::spawn(move || {
+                printers::query(&SLOT, next_panel, limit, move || {
+                    Ok(printers::Queues {
+                        names: vec!["Fresh".into()],
+                        default: next_panel.then(|| "Fresh".into()),
+                    })
+                })
+            });
+            // Hold the first read until both callers reference the same
+            // pending lookup, alongside the slot and worker. No timed sleeps.
+            let until = Instant::now() + limit;
+            while Arc::strong_count(SLOT.lock().unwrap().as_ref().unwrap()) < 4 {
+                assert!(Instant::now() < until && !next.is_finished());
+                std::thread::yield_now();
+            }
+            release.send(()).unwrap();
+            let original = first.join().unwrap();
+            let result = next.join().unwrap().unwrap();
+            if fail {
+                assert_eq!(original.unwrap_err(), "Offline");
+            } else {
+                assert_eq!(original.unwrap().names, ["Old"]);
+            }
+            let expected = if first_panel && next_panel { "Old" } else { "Fresh" };
+            assert_eq!(result.names, [expected]);
+            assert_eq!(result.default.as_deref(), next_panel.then_some(expected));
+        }
+    }
+
+    #[test]
+    fn waiting_caller_cannot_outlive_its_own_budget() {
+        use std::sync::{mpsc, Mutex};
+        use std::time::Duration;
+        static SLOT: printers::InFlight = Mutex::new(None);
+        let limit = Duration::from_secs(3);
+        let (started, ready) = mpsc::channel();
+        let (release, held) = mpsc::channel();
+        let first = std::thread::spawn(move || {
+            printers::query(&SLOT, true, limit, move || {
+                started.send(()).unwrap();
+                held.recv_timeout(limit).unwrap();
+                Err("Offline".into())
+            })
+        });
+        ready.recv_timeout(limit).unwrap();
+        for panel in [true, false] {
+            let (called, reads) = mpsc::channel();
+            let retry = printers::query(&SLOT, panel, Duration::from_millis(30), move || {
+                called.send(()).unwrap();
+                Err("Unexpected second reader".into())
+            });
+            assert_eq!(retry.unwrap_err(), "Printer lookup timed out");
+            assert!(reads.try_recv().is_err());
+        }
+        release.send(()).unwrap();
+        assert_eq!(first.join().unwrap().unwrap_err(), "Offline");
+    }
+
+    #[test]
     fn late_discovery_cannot_dispatch_or_start_another_worker() {
         use std::sync::{mpsc, Mutex};
         use std::time::Duration;
         static SLOT: printers::InFlight = Mutex::new(None);
+        let expired = printers::query(&SLOT, true, Duration::ZERO, || {
+            Err("Unexpected reader".into())
+        });
+        assert_eq!(expired.unwrap_err(), "Printer lookup timed out");
+        assert!(SLOT.lock().unwrap().is_none());
+
         let (release, held) = mpsc::channel();
-        let lookup = printers::query(&SLOT, true, Duration::ZERO, move || {
-            held.recv().unwrap();
+        let lookup = printers::query(&SLOT, true, Duration::from_millis(500), move || {
+            held.recv_timeout(Duration::from_secs(3)).unwrap();
             Ok(printers::Queues {
                 names: vec!["Late".into()],
                 default: Some("Late".into()),
